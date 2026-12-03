@@ -1,0 +1,111 @@
+# PostShelf AI エージェント連携 (MCP) ガイド
+
+PostShelf に保存したブックマークとフォルダを、Claude Code・Codex などの AI エージェントから MCP (Model Context Protocol) 経由で直接読み取れるようにする、上級者向けの任意機能です。既定はオフです。
+
+> [!NOTE]
+> 接続した AI エージェントが、読み取ったポストやフォルダの情報を外部の AI サービスへ送ることがあります。PostShelf 自体は外部サーバーへデータを送信しませんが、連携するエージェントの扱いに注意してください。
+
+## 1. できること・できないこと
+
+- **読み取り**: アカウント一覧、フォルダ一覧、ポストの検索、1 件の詳細 (引用元を含む)、全データの書き出し (`postshelf://export`)
+- **フォルダ分け (任意・既定オフ)**: フォルダの作成、保存済みポストのフォルダへの追加・取り外し
+  - 管理画面の設定で「AI エージェントにフォルダ分けを許す」をオンにしたときだけ有効になります
+- **できないこと**: ポストの削除、フォルダの削除・名前変更、アカウントの操作、X (x.com) へのアクセス
+
+## 2. 動作条件
+
+- **ブラウザ**: Google Chrome 130 以上 (Edge・Chromium は今後の対応予定)
+- **Node.js**: バージョン 20 以上 (`node -v` で確認)
+- **ネットワーク**: 接続できるのは同じ PC (`127.0.0.1`) と、設定で許可した場合の Tailscale (`100.64.0.0/10`、`fd7a:115c:a1e4::/48`) だけです。`0.0.0.0` では待ち受けません
+
+## 3. セットアップ
+
+### 手順 1: ホスト (`postshelf-mcp`) を登録する (初回のみ)
+
+GitHub Releases から入手した `postshelf-mcp.mjs` (またはリポジトリでビルドした `mcp/dist/postshelf-mcp.mjs`) を使い、ターミナルで次のコマンドを 1 回だけ実行します。管理者権限は不要です。
+
+```bash
+node postshelf-mcp.mjs install
+```
+
+実行すると、ホスト本体を所定の場所へコピーし、Chrome の Native Messaging ホスト (`com.tabunugoku.postshelf`) として登録します。
+
+- **Windows**: `%LOCALAPPDATA%\PostShelf\mcp` にコピーし、`HKCU\Software\Google\Chrome\NativeMessagingHosts\com.tabunugoku.postshelf` に登録 (起動用の `.cmd` から `install` 時の Node の絶対パスを呼びます)
+- **macOS**: `~/.postshelf-mcp` にコピーし、`~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.tabunugoku.postshelf.json` に登録
+- **Linux**: `~/.postshelf-mcp` にコピーし、`~/.config/google-chrome/NativeMessagingHosts/com.tabunugoku.postshelf.json` に登録
+
+接続できる拡張機能は、PostShelf の固定拡張 ID (`aglgbnegdnodlmbmlfmaagjkneokagnc`) だけに制限されます。
+
+### 手順 2: PostShelf の設定でオンにする
+
+1. PostShelf の管理画面 → **設定** → **AI エージェント連携 (MCP)** を開きます
+2. **AI エージェント連携を使う** をオンにします
+3. Chrome が `nativeMessaging` の権限を求めたら許可します
+4. 接続の状態が「つながっています」に変わり、**接続先の URL** と **認証トークン** が表示されます
+   - 認証トークンはホスト側 (`~/.postshelf-mcp/config.json`、POSIX では権限 `0600`) にだけ保存され、拡張機能のデータやエクスポート JSON には含まれません
+
+## 4. AI エージェントへの登録例
+
+すべての要求に `Authorization: Bearer <認証トークン>` ヘッダーが必要です。
+
+### Claude Code
+
+管理画面に表示された URL と認証トークンを使い、Streamable HTTP サーバーとして登録します。
+
+```bash
+claude mcp add --transport http postshelf http://127.0.0.1:17322/mcp --header "Authorization: Bearer <認証トークン>"
+```
+
+### Codex CLI
+
+`~/.codex/config.toml` に MCP サーバーとして追加します (トークンは環境変数またはヘッダー設定で渡してください)。
+
+```toml
+[mcp_servers.postshelf]
+url = "http://127.0.0.1:17322/mcp"
+bearer_token_env_var = "POSTSHELF_MCP_TOKEN"
+```
+
+### stdio モード (`postshelf-mcp stdio`)
+
+HTTP に対応していないクライアントから `node postshelf-mcp.mjs stdio` を指定した場合、ローカルの HTTP ホストへ中継します。Chrome が閉じている、または PostShelf の設定がオフのときは「PostShelf を開いた Chrome で、AI エージェント連携をオンにしてください」と案内を返します。
+
+## 5. Tailscale 経由での接続
+
+別の端末 (ノート PC やリモートサーバーなど) の AI エージェントから接続したい場合:
+
+1. 両方の端末で Tailscale に接続します
+2. PostShelf の設定で **Tailscale 経由の接続を許す** をオンにします
+3. 管理画面に表示される Tailscale の IP (`http://100.x.y.z:17322/mcp`) または MagicDNS 名を使って登録します
+
+> [!IMPORTANT]
+> Tailscale の ACL (アクセス制御リスト) で、PostShelf のポート (既定 `17322`) へ接続できる端末を自分専用のものに絞ることを強く推奨します。
+
+## 6. 公開される MCP ツールとリソース
+
+| 種類 | 名前 | 概要 |
+|---|---|---|
+| Tool (読み取り) | `list_accounts` | 保存済みアカウントの一覧と件数 |
+| Tool (読み取り) | `list_folders` | フォルダのツリーと件数 (`accountId` で絞り込み可) |
+| Tool (読み取り) | `search_posts` | 本文・投稿者・フォルダ・期間・メディア有無で絞り込み (最大 200 件、カーソル対応) |
+| Tool (読み取り) | `get_post` | 1 ポストの全項目 (引用元を含む) |
+| Resource (読み取り) | `postshelf://export` | `exportData()` と同じ形式の全データ JSON |
+| Tool (書き込み) | `create_folder` | フォルダを作成 (3 段上限などの制約に従う) |
+| Tool (書き込み) | `add_to_folders` | 保存済みポストをフォルダに追加 (1 回 500 件まで) |
+| Tool (書き込み) | `remove_from_folders` | 保存済みポストからフォルダを外す (1 回 500 件まで) |
+
+## 7. うまくいかないとき
+
+- **「ホストが登録されていません」と出る**: 手順 1 の `node postshelf-mcp.mjs install` を実行してから、管理画面の「つなぎ直す」を押してください。
+- **「ポート 17322 は使用中です」と出る**: 同じ PC で別の Chrome プロファイルがすでにオンにしているか、他のアプリがそのポートを使っています。設定で別のポート番号に変更してください。
+- **エージェントから接続できない**: PostShelf を入れた Chrome が起動していて、設定がオンになっているか確認してください。Chrome を閉じるとホストも自動で終了し、次に Chrome を開くと自動で起動します。
+- **トークンを変えたい**: 管理画面の「トークンを作り直す」を押します。古いトークンは即座に無効になります。
+
+## 8. アンインストール
+
+1. PostShelf の設定で **AI エージェント連携を使う** をオフにします (`nativeMessaging` の権限も返還されます)
+2. ターミナルで次を実行して、ホストの登録を削除します:
+
+```bash
+node postshelf-mcp.mjs uninstall
+```
