@@ -209,6 +209,11 @@ export interface McpRpcMap {
 
 export type McpRpcMethod = keyof McpRpcMap;
 
+/** アカウント・フォルダ・ポストの ID として使えるか (空でなく、':' を含まない文字列。保存キー bm:<accountId>:<tweetId> を壊さないため) */
+export function isValidMcpId(id: unknown): id is string {
+  return typeof id === 'string' && id !== '' && !id.includes(':');
+}
+
 export type McpRpcErrorCode =
   | 'WRITE_DISABLED'
   | 'INVALID_PARAMS'
@@ -234,12 +239,16 @@ export type McpRpcRequestMessage<M extends McpRpcMethod = McpRpcMethod> = {
     id: string;
     method: K;
     params: McpRpcMap[K]['params'];
+    /** ホスト側の RPC タイムアウト絶対期限 (Epoch ms)。拡張側はこれを超えた保存・送信を中断する */
+    deadlineMs?: number;
   };
 }[M];
 
 /** ホスト → 拡張: 状態通知 (token は拡張のメモリ表示専用。storage には保存しない) */
 export interface McpHostStatusMessage {
   type: 'host_status';
+  /** 対応する config / rotate_token 要求の ID (古い応答や遅延通知の区別に使う) */
+  requestId?: string;
   state: McpHostRuntimeState;
   port: number;
   urls: string[];
@@ -255,6 +264,8 @@ export type HostToExtensionMessage = McpRpcRequestMessage | McpHostStatusMessage
 /** 拡張 → ホスト: 初期設定・設定変更 */
 export interface McpConfigMessage {
   type: 'config';
+  /** この設定反映に対応する host_status を照合するための要求 ID */
+  requestId?: string;
   protocolVersion: number;
   port: number;
   tailscale: boolean;
@@ -322,6 +333,6 @@ export interface McpBridgeStatus {
 /** 管理画面 → service worker の制御メッセージ */
 export type McpControlMessage =
   | { type: 'mcpStatus' }
-  | { type: 'mcpConnect' }
+  | { type: 'mcpConnect'; /** true のときだけ既存ポートを閉じて強制再接続する (既定は未接続時のみ接続) */ force?: boolean }
   | { type: 'mcpDisconnect' }
   | { type: 'mcpRotateToken' };
