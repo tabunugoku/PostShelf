@@ -1,0 +1,327 @@
+/**
+ * PostShelf AI エージェント連携 (MCP、v86) の共有プロトコル定義。
+ * Chrome 拡張 (`src/`) と Native Messaging ホスト (`mcp/`) の両方から参照するため、
+ * DOM・Chrome API・i18n には一切依存しない純粋な型と定数だけを置く。
+ */
+
+/** Chrome Native Messaging のホスト名 (変更禁止。checks.mjs でも検証する) */
+export const MCP_HOST_NAME = 'com.tabunugoku.postshelf';
+
+/** 固定の Chrome 拡張 ID (`static/manifest.json` の `key` から決まる) */
+export const MCP_EXTENSION_ID = 'aglgbnegdnodlmbmlfmaagjkneokagnc';
+
+/** Native Messaging プロトコルのバージョン */
+export const MCP_PROTOCOL_VERSION = 1;
+
+/** MCP HTTP サーバーの既定ポートと許容範囲 (非特権ポートのみ) */
+export const MCP_DEFAULT_PORT = 17322;
+export const MCP_MIN_PORT = 1024;
+export const MCP_MAX_PORT = 65535;
+
+/** `search_posts` の件数上限と既定値 */
+export const MCP_SEARCH_DEFAULT_LIMIT = 50;
+export const MCP_SEARCH_MAX_LIMIT = 200;
+
+/** 書き込みツール (`add_to_folders` / `remove_from_folders`) で 1 回に扱えるポスト数の上限 */
+export const MCP_WRITE_MAX_POSTS = 500;
+
+/** ホスト → 拡張の 1 RPC 要求のタイムアウト (ms) */
+export const MCP_RPC_TIMEOUT_MS = 10_000;
+
+/** ホスト → 拡張の 1 メッセージの上限 (Chrome 仕様の 1 MB) */
+export const MCP_HOST_TO_EXT_MAX_BYTES = 1024 * 1024;
+
+/**
+ * 拡張 → ホストの分割応答 (`rpc_chunk`) 1 チャンクの文字数上限。
+ * 拡張 → ホストの 64 MB 上限に対し、UTF-8 最悪 3 バイト/文字＋JSON エスケープでも十分収まる大きさにする。
+ */
+export const MCP_EXPORT_CHUNK_CHARS = 4_000_000;
+
+// ---- 共有データ型 (JSON シリアライズ可能) ----
+
+/** `list_accounts` が返すアカウントの要約 */
+export interface McpAccountSummary {
+  id: string;
+  handle: string;
+  displayName?: string;
+  postCount: number;
+  folderCount: number;
+}
+
+/** `list_folders`・`create_folder` が返すフォルダの情報 */
+export interface McpFolderSummary {
+  id: string;
+  accountId: string;
+  name: string;
+  parentId?: string;
+  order: number;
+  postCount: number;
+}
+
+/** `search_posts` の入力パラメータ */
+export interface McpSearchPostsParams {
+  accountId?: string;
+  folderId?: string;
+  query?: string;
+  author?: string;
+  since?: string;
+  until?: string;
+  hasMedia?: boolean;
+  limit?: number;
+  cursor?: string;
+}
+
+/** `search_posts` が返す 1 ポストの要約 */
+export interface McpPostSummary {
+  accountId: string;
+  tweetId: string;
+  folderIds: string[];
+  savedAt: number;
+  text: string;
+  author: string;
+  handle: string;
+  createdAt?: string;
+  url: string;
+  mediaCount: number;
+  hasVideo?: boolean;
+  hasLink?: boolean;
+  hasQuote: boolean;
+  truncated?: boolean;
+  translated?: true;
+}
+
+/** `search_posts` の戻り値 */
+export interface McpSearchPostsResult {
+  posts: McpPostSummary[];
+  total: number;
+  nextCursor?: string;
+}
+
+/** 本文の装飾・リンク断片 (`src/shared/segments.ts` と互換) */
+export type McpSegment =
+  | { type: 'text'; text: string }
+  | { type: 'link'; text: string; url: string };
+
+/** 引用元ポストの項目 (`src/shared/models.ts` の QuoteSnapshot と互換) */
+export interface McpQuoteDetail {
+  author: string;
+  handle: string;
+  avatar?: string;
+  text: string;
+  segments?: McpSegment[];
+  media: string[];
+  createdAt?: string;
+  url?: string;
+  translated?: true;
+  hasVideo?: true;
+  videoPoster?: string;
+}
+
+/** `get_post` が返す 1 ポストの全項目 (`src/shared/models.ts` の Bookmark と互換) */
+export interface McpPostDetail {
+  accountId: string;
+  tweetId: string;
+  folderIds: string[];
+  savedAt: number;
+  snapshot: {
+    text: string;
+    author: string;
+    handle: string;
+    avatar?: string;
+    media: string[];
+    createdAt?: string;
+    url: string;
+    hasVideo?: boolean;
+    hasLink?: boolean;
+    videoPoster?: string;
+    truncated?: boolean;
+    translated?: true;
+    segments?: McpSegment[];
+    quote?: McpQuoteDetail;
+  };
+}
+
+/** `create_folder` の入力パラメータ */
+export interface McpCreateFolderParams {
+  accountId: string;
+  name: string;
+  parentId?: string;
+  icon?: string;
+  color?: string;
+}
+
+/** `add_to_folders` / `remove_from_folders` の入力パラメータ */
+export interface McpChangeFoldersParams {
+  accountId: string;
+  tweetIds: string[];
+  folderIds: string[];
+}
+
+/** `add_to_folders` / `remove_from_folders` の戻り値 */
+export interface McpChangeFoldersResult {
+  updated: number;
+  missingTweetIds: string[];
+}
+
+/** 分割応答が完了したことを示す RPC 結果 */
+export interface McpChunkedResult {
+  chunked: true;
+  total: number;
+}
+
+// ---- RPC メソッド・エラー定義 ----
+
+/** ホスト → 拡張の RPC メソッドごとのパラメータと結果の対応表 */
+export interface McpRpcMap {
+  list_accounts: {
+    params: Record<string, never>;
+    result: { accounts: McpAccountSummary[] };
+  };
+  list_folders: {
+    params: { accountId?: string };
+    result: { folders: McpFolderSummary[] };
+  };
+  search_posts: {
+    params: McpSearchPostsParams;
+    result: McpSearchPostsResult;
+  };
+  get_post: {
+    params: { accountId: string; tweetId: string };
+    result: { post: McpPostDetail | null };
+  };
+  export_data: {
+    params: Record<string, never>;
+    result: McpChunkedResult;
+  };
+  create_folder: {
+    params: McpCreateFolderParams;
+    result: { folder: McpFolderSummary };
+  };
+  add_to_folders: {
+    params: McpChangeFoldersParams;
+    result: McpChangeFoldersResult;
+  };
+  remove_from_folders: {
+    params: McpChangeFoldersParams;
+    result: McpChangeFoldersResult;
+  };
+}
+
+export type McpRpcMethod = keyof McpRpcMap;
+
+export type McpRpcErrorCode =
+  | 'WRITE_DISABLED'
+  | 'INVALID_PARAMS'
+  | 'NOT_FOUND'
+  | 'FORBIDDEN_FOLDER'
+  | 'DEPTH_EXCEEDED'
+  | 'INTERNAL_ERROR';
+
+export interface McpRpcError {
+  code: McpRpcErrorCode;
+  message: string;
+}
+
+// ---- Native Messaging のメッセージ型 ----
+
+/** ホスト側 HTTP サーバーの実行状態 */
+export type McpHostRuntimeState = 'listening' | 'port_in_use' | 'error';
+
+/** ホスト → 拡張: RPC 要求 */
+export type McpRpcRequestMessage<M extends McpRpcMethod = McpRpcMethod> = {
+  [K in M]: {
+    type: 'rpc_request';
+    id: string;
+    method: K;
+    params: McpRpcMap[K]['params'];
+  };
+}[M];
+
+/** ホスト → 拡張: 状態通知 (token は拡張のメモリ表示専用。storage には保存しない) */
+export interface McpHostStatusMessage {
+  type: 'host_status';
+  state: McpHostRuntimeState;
+  port: number;
+  urls: string[];
+  token?: string;
+  tailscaleIps?: string[];
+  tailscaleDnsName?: string;
+  message?: string;
+}
+
+/** ホスト → 拡張の全メッセージ */
+export type HostToExtensionMessage = McpRpcRequestMessage | McpHostStatusMessage;
+
+/** 拡張 → ホスト: 初期設定・設定変更 */
+export interface McpConfigMessage {
+  type: 'config';
+  protocolVersion: number;
+  port: number;
+  tailscale: boolean;
+}
+
+/** 拡張 → ホスト: Bearer トークンの再生成要求 */
+export interface McpRotateTokenMessage {
+  type: 'rotate_token';
+  id: string;
+}
+
+/** 拡張 → ホスト: 分割応答の 1 チャンク (export_data 等で 64 MB 上限を避けるため) */
+export interface McpRpcChunkMessage {
+  type: 'rpc_chunk';
+  id: string;
+  index: number;
+  total: number;
+  data: string;
+}
+
+/** 拡張 → ホスト: RPC 応答 */
+export type McpRpcResponseMessage =
+  | {
+    type: 'rpc_response';
+    id: string;
+    ok: true;
+    result: McpRpcMap[McpRpcMethod]['result'];
+  }
+  | {
+    type: 'rpc_response';
+    id: string;
+    ok: false;
+    error: McpRpcError;
+  };
+
+/** 拡張 → ホストの全メッセージ */
+export type ExtensionToHostMessage =
+  | McpConfigMessage
+  | McpRotateTokenMessage
+  | McpRpcChunkMessage
+  | McpRpcResponseMessage;
+
+// ---- 拡張内部 (service worker ↔ 管理画面) の状態・メッセージ型 ----
+
+export type McpConnectionState =
+  | 'disabled'
+  | 'permission_missing'
+  | 'connecting'
+  | 'connected'
+  | 'host_not_installed'
+  | 'port_in_use'
+  | 'error';
+
+/** 管理画面に表示する接続状態 (token は service worker のメモリにのみ保持し、storage には保存しない) */
+export interface McpBridgeStatus {
+  state: McpConnectionState;
+  port: number;
+  urls: string[];
+  token?: string;
+  tailscaleIps?: string[];
+  tailscaleDnsName?: string;
+  errorMessage?: string;
+}
+
+/** 管理画面 → service worker の制御メッセージ */
+export type McpControlMessage =
+  | { type: 'mcpStatus' }
+  | { type: 'mcpConnect' }
+  | { type: 'mcpDisconnect' }
+  | { type: 'mcpRotateToken' };
