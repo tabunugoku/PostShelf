@@ -5,6 +5,7 @@ import { runStorageMigration } from '../shared/storage';
 import { AUTO_CAP, FullTextQueue, MANUAL_CAP, cleanupAtStartup, cleanupLegacyTabs, manualItems } from './fulltext';
 import { McpBridge } from './mcpbridge';
 import { isTrustedControlSender } from './mcpsender';
+import { handleStorageOp, isTrustedStorageSender } from './storageOps';
 
 // AI エージェント連携 (MCP、v86)。設定がオンで権限があるときだけ、ホストへ接続する (src/background/mcpbridge.ts)
 const mcpBridge = new McpBridge();
@@ -101,6 +102,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       ? Promise.resolve({ ok: true, status: mcpBridge.getStatus() })
       : handleMcpControl(mcpType, msg?.force === true);
     void run.then(sendResponse, (error: unknown) => sendResponse({ ok: false, error: String(error) }));
+    return true;
+  }
+  // x.com / twitter.com の content script からの保存書き込みを、service worker の同じ排他キューで代理実行する
+  if (msg?.type === 'storageOp') {
+    if (!isTrustedStorageSender(sender, chrome.runtime.id)) {
+      sendResponse({ ok: false, message: 'forbidden' });
+      return false;
+    }
+    void handleStorageOp(msg.op, msg.payload).then(
+      sendResponse,
+      (error: unknown) => sendResponse({ ok: false, message: String(error) }),
+    );
     return true;
   }
   if (msg?.type === 'migrateStorage') migrateStorage();

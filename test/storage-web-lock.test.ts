@@ -1,6 +1,7 @@
 // 版: v86
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as storage from '../src/shared/storage';
+import { handleStorageOp, isTrustedStorageSender } from '../src/background/storageOps';
 import { INBOX_ID, UNKNOWN_ACCOUNT_ID, type Bookmark } from '../src/shared/models';
 import { installChromeMock } from './chrome-mock';
 import { seedBookmarks } from './stored-bookmarks';
@@ -37,12 +38,103 @@ it('拡張のページでは、保存の書き込みは postshelf:storage のロ
   expect(request).toHaveBeenCalledWith('postshelf:storage', expect.any(Function));
 });
 
-it('x.com のページ (拡張のページではない) では、ロックを使わない', async () => {
+it('x.com のページ (拡張のページではない) では、ページのロックを使わず、sendMessage があれば worker へ委譲する', async () => {
   vi.stubGlobal('location', { protocol: 'https:' });
   const request = vi.fn(async (_name: string, callback: () => unknown) => callback());
   Object.defineProperty(navigator, 'locks', { value: { request }, configurable: true });
   await storage.createFolder({ name: '架空の棚' });
   expect(request).not.toHaveBeenCalled();
+
+  const relayed: unknown[] = [];
+  (chrome.runtime as any).sendMessage = vi.fn(async (msg: { type: string; op: string; payload: unknown }) => {
+    relayed.push(msg);
+    // service worker (chrome-extension:) 側で代理実行する
+    vi.stubGlobal('location', { protocol: 'chrome-extension:' });
+    try {
+      return await handleStorageOp(msg.op, msg.payload);
+    } finally {
+      vi.stubGlobal('location', { protocol: 'https:' });
+    }
+  });
+  const created = await storage.createFolder({ name: '委譲した棚' });
+  expect(created.name).toBe('委譲した棚');
+  expect(relayed).toHaveLength(1);
+  expect(request).toHaveBeenCalledWith('postshelf:storage', expect.any(Function));
+});
+
+it('x.com のポップオーバー削除と MCP 仕分けが重なっても、同じ worker キューで排他し削除済みポストが復活しない (T7 High)', async () => {
+  data.folders = [{ id: 'sample_f1', accountId: 'sample_a', name: '架空の棚', icon: 'ti-folder', order: 0 }];
+  seedBookmarks(data, [bookmark('t1', 'sample_a', [INBOX_ID], 10)]);
+  // service worker の Web Locks キューを模擬する (ロック名ごとに 1 つずつ順に実行)
+  const queues = new Map<string, Promise<unknown>>();
+  const request = vi.fn((name: string, callback: () => Promise<unknown>) => {
+    const prev = queues.get(name) ?? Promise.resolve();
+    const next = prev.then(() => callback(), () => callback());
+    queues.set(name, next.catch(() => undefined));
+    return next;
+  });
+  Object.defineProperty(navigator, 'locks', { value: { request }, configurable: true });
+
+  // x.com content script の sendMessage を service worker の handleStorageOp へつなぐ
+  (chrome.runtime as any).sendMessage = vi.fn(async (msg: { op: string; payload: unknown }) => {
+    const prevLocation = globalThis.location;
+    vi.stubGlobal('location', { protocol: 'chrome-extension:' });
+    try {
+      return await handleStorageOp(msg.op, msg.payload);
+    } finally {
+      vi.stubGlobal('location', prevLocation);
+    }
+  });
+
+  // 先に x.com 側から削除を開始し、続いて service worker 側から MCP の仕分けを並行起動する
+  vi.stubGlobal('location', { protocol: 'https:' });
+  const removeTask = storage.removeBookmark('t1');
+  vi.stubGlobal('location', { protocol: 'chrome-extension:' });
+  const mcpTask = storage.changeFoldersOf('sample_a', ['t1'], { add: ['sample_f1'] });
+
+  const [, mcpRes] = await Promise.all([removeTask, mcpTask]);
+  expect(mcpRes.missingTweetIds).toEqual(['t1']);
+  expect(await storage.getBookmarkOf('sample_a', 't1')).toBeUndefined();
+});
+
+it('x.com からのフォルダ作成と MCP からのフォルダ作成が同時でも、同じキューで排他され両方残る (T7 High)', async () => {
+  const queues = new Map<string, Promise<unknown>>();
+  const request = vi.fn((name: string, callback: () => Promise<unknown>) => {
+    const prev = queues.get(name) ?? Promise.resolve();
+    const next = prev.then(() => callback(), () => callback());
+    queues.set(name, next.catch(() => undefined));
+    return next;
+  });
+  Object.defineProperty(navigator, 'locks', { value: { request }, configurable: true });
+  (chrome.runtime as any).sendMessage = vi.fn(async (msg: { op: string; payload: unknown }) => {
+    const prevLocation = globalThis.location;
+    vi.stubGlobal('location', { protocol: 'chrome-extension:' });
+    try {
+      return await handleStorageOp(msg.op, msg.payload);
+    } finally {
+      vi.stubGlobal('location', prevLocation);
+    }
+  });
+
+  vi.stubGlobal('location', { protocol: 'https:' });
+  const contentCreate = storage.createFolder({ name: 'ポップオーバーの棚' });
+  vi.stubGlobal('location', { protocol: 'chrome-extension:' });
+  const mcpCreate = storage.createFolderOf('sample_a', { name: 'MCP の棚' });
+
+  await Promise.all([contentCreate, mcpCreate]);
+  const names = (await storage.listFoldersOf('sample_a')).map((f) => f.name);
+  expect(names).toContain('ポップオーバーの棚');
+  expect(names).toContain('MCP の棚');
+});
+
+it('storageOp の送信元検査は、自拡張の x.com / twitter.com タブと自拡張ページだけを許可する', () => {
+  const selfId = 'aglgbnegdnodlmbmlfmaagjkneokagnc';
+  expect(isTrustedStorageSender({ id: selfId, url: 'https://x.com/home', tab: { id: 1 } as any }, selfId)).toBe(true);
+  expect(isTrustedStorageSender({ id: selfId, url: 'https://twitter.com/i/bookmarks', tab: { id: 2 } as any }, selfId)).toBe(true);
+  expect(isTrustedStorageSender({ id: selfId, url: `chrome-extension://${selfId}/manager.html` }, selfId)).toBe(true);
+  expect(isTrustedStorageSender({ id: 'other-ext', url: 'https://x.com/home', tab: { id: 1 } as any }, selfId)).toBe(false);
+  expect(isTrustedStorageSender({ id: selfId, url: 'https://example.com/', tab: { id: 1 } as any }, selfId)).toBe(false);
+  expect(isTrustedStorageSender({ id: selfId, url: 'https://x.com/home' }, selfId)).toBe(false);
 });
 
 it('navigator.locks が無いときは、そのまま書き込む (jsdom などの環境)', async () => {

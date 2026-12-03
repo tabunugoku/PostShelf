@@ -93,4 +93,3 @@ describe('保存の直前の同期の確認と書き出しの 1 回の読み出�
     expect(out.bookmarks.map((b) => `${b.accountId}:${b.tweetId}`).sort()).toEqual(['sample_a:1', 'sample_b:1']);
   });
 });
-

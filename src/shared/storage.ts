@@ -97,10 +97,45 @@ function serial<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/**
+ * x.com / twitter.com の content script から呼ばれた書き込みか。
+ * content script は x.com オリジンで動くため、chrome-extension: の navigator.locks を共有できない。
+ * そこで、書き込みを background service worker の同じキュー (serial + postshelf:storage) へ委譲する。
+ */
+function shouldRelayToBackground(): boolean {
+  return globalThis.location?.protocol === 'https:' && typeof chrome?.runtime?.sendMessage === 'function';
+}
+
+export type StorageOpName =
+  | 'createFolder'
+  | 'updateFolder'
+  | 'setBookmarkFolders'
+  | 'removeBookmark'
+  | 'addCollected'
+  | 'fillMissing'
+  | 'refreshFullText'
+  | 'noteAccount';
+
+export type StorageOpReply<T = unknown> =
+  | { ok: true; value: T }
+  | { ok: false; message: string; storageError?: boolean };
+
+async function relayStorageOp<T>(op: StorageOpName, payload: Record<string, unknown>): Promise<T> {
+  const reply = (await chrome.runtime.sendMessage({ type: 'storageOp', op, payload })) as StorageOpReply<T> | undefined;
+  if (!reply || typeof reply !== 'object') {
+    throw new Error(t('errorStorage'));
+  }
+  if (!reply.ok) {
+    if (reply.storageError) throw new StorageError(reply.message || t('errorStorage'));
+    throw new Error(reply.message || t('errorStorage'));
+  }
+  return reply.value;
+}
+
 /** Web Locks があれば、その中で処理する (実行環境をまたいで排他する)。無ければそのまま処理する */
 function withStorageLock<T>(fn: () => Promise<T>): Promise<T> {
   const locks = globalThis.navigator?.locks;
-  // x.com のページ上の content script は、拡張のページとは別のロック領域として扱う (拡張のページの間だけ排他する)
+  // x.com のページ上の content script は、拡張のページとは別のロック領域なので直接ロックせず、書き込み自体を worker へ委譲する
   if (!locks || globalThis.location?.protocol !== 'chrome-extension:') return fn();
   return locks.request(STORAGE_LOCK, () => fn()) as Promise<T>;
 }
@@ -568,7 +603,9 @@ export function createFolder(input: {
   color?: string;
   parentId?: string;
 }): Promise<Folder> {
-  return createFolderOf(scope, input);
+  const target = scope;
+  if (shouldRelayToBackground()) return relayStorageOp<Folder>('createFolder', { accountId: target, input });
+  return createFolderOf(target, input);
 }
 
 /** 指定したアカウントの保存済みフォルダ (省略時は全アカウント)。組み込みの「すべて」は含まない。「未分類」の受け皿の記録は含みうる */
@@ -582,6 +619,16 @@ export function updateFolder(
   patch: { name?: string; icon?: string; color?: string | null; parentId?: string | null },
 ): Promise<Folder> {
   const target = scope;
+  if (shouldRelayToBackground()) return relayStorageOp<Folder>('updateFolder', { accountId: target, id, patch });
+  return updateFolderOf(target, id, patch);
+}
+
+/** 指定したアカウントのフォルダを更新する (background の代理実行用。scope は使わない) */
+export function updateFolderOf(
+  target: string,
+  id: string,
+  patch: { name?: string; icon?: string; color?: string | null; parentId?: string | null },
+): Promise<Folder> {
   const isMine = mineOf(target);
   return serial(async () => {
     if (isBuiltinFolder(id)) throw new StorageError(t('errBuiltinImmutable'));
@@ -747,6 +794,19 @@ export function setBookmarkFolders(
   snapshot: Bookmark['snapshot'],
 ): Promise<Bookmark> {
   const target = scope;
+  if (shouldRelayToBackground()) {
+    return relayStorageOp<Bookmark>('setBookmarkFolders', { accountId: target, tweetId, folderIds, snapshot });
+  }
+  return setBookmarkFoldersOf(target, tweetId, folderIds, snapshot);
+}
+
+/** 指定したアカウントでポストの所属フォルダを設定する (background の代理実行用。scope は使わない) */
+export function setBookmarkFoldersOf(
+  target: string,
+  tweetId: string,
+  folderIds: string[],
+  snapshot: Bookmark['snapshot'],
+): Promise<Bookmark> {
   const isMine = mineOf(target);
   return serial(async () => {
     const { folders: all, map } = await readFoldersAndMap([bookmarkKey(target, tweetId)]);
@@ -789,6 +849,7 @@ export async function listAllTruncated(): Promise<Bookmark[]> {
  * アカウントは引数で指定する (裏方は、画面のアカウントの範囲とは無関係に動かすため)。更新したら true
  */
 export function refreshFullText(accountId: string, tweetId: string, full: { text: string; segments?: Segment[]; translated?: true }): Promise<boolean> {
+  if (shouldRelayToBackground()) return relayStorageOp<boolean>('refreshFullText', { accountId, tweetId, full });
   return serial(async () => {
     const cur = await readOne(accountId, tweetId);
     if (!cur || cur.snapshot.truncated !== true || !full.text) return false;
@@ -890,6 +951,12 @@ const sameIdSet = (a: readonly string[], b: readonly string[]): boolean =>
 /** PostShelf から外す (明示的な操作。X 側のブックマークには触らない) */
 export function removeBookmark(tweetId: string): Promise<void> {
   const target = scope;
+  if (shouldRelayToBackground()) return relayStorageOp<void>('removeBookmark', { accountId: target, tweetId });
+  return removeBookmarkOf(target, tweetId);
+}
+
+/** 指定したアカウントからポストを外す (background の代理実行用。scope は使わない) */
+export function removeBookmarkOf(target: string, tweetId: string): Promise<void> {
   return serial(async () => {
     const prev = await readOne(target, tweetId);
     if (!prev) return;
@@ -1068,7 +1135,7 @@ export function importData(json: unknown): Promise<number> {
   });
 }
 
-type FillItem = { tweetId: string; snapshot?: FillView };
+export type FillItem = { tweetId: string; snapshot?: FillView };
 
 /** 補えるかの判定に要る、保存側の項目 */
 export type FillView = Pick<
@@ -1137,6 +1204,7 @@ export async function getFillViews(accountId: string = scope): Promise<Map<strin
 /** 保存済みの欠けた項目だけを補う。既にある値・本文・所属先・時刻は変えず、未保存のものは作らない。変えたポストの件数を返す */
 export function fillMissing(items: FillItem[], accountId: string = scope): Promise<number> {
   if (items.length === 0) return Promise.resolve(0);
+  if (shouldRelayToBackground()) return relayStorageOp<number>('fillMissing', { accountId, items });
   return serial(async () => {
     const map = await readMany(items.map((item) => bookmarkKey(accountId, item.tweetId)));
     const before = { ...map };
@@ -1166,6 +1234,7 @@ export function fillMissing(items: FillItem[], accountId: string = scope): Promi
  */
 export function addCollected(items: { tweetId: string; snapshot?: Bookmark['snapshot'] }[], startedAt: number = Date.now(), accountId: string = scope): Promise<number> {
   if (items.length === 0) return Promise.resolve(0);
+  if (shouldRelayToBackground()) return relayStorageOp<number>('addCollected', { accountId, items, startedAt });
   // 取り込み中にアカウントが切り替わっても、保存先は開始時のアカウントのまま (v26)。モジュールの scope には頼らない
   const keyOf = (tweetId: string) => bookmarkKey(accountId, tweetId);
   return serial(async () => {
@@ -1381,6 +1450,7 @@ const ACCOUNT_REFRESH_MS = 60_000;
  * 内容が変わっていなければ、最後の記録から 1 分以内は書き込まない (DOM の変化のたびに呼ばれるため)。
  */
 export function noteAccount(input: { handle: string; displayName?: string; avatar?: string }, now = Date.now()): Promise<Account> {
+  if (shouldRelayToBackground()) return relayStorageOp<Account>('noteAccount', { input, now });
   return serial(async () => {
     await ensureMigrated();
     const handle = input.handle.replace(/^@/, '').trim();
