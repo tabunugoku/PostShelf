@@ -15,7 +15,8 @@
    - manifest の version が `package.json` と一致している
    - 紹介サイト `site/index.html` の版の表示 (`v1.1.1 ·`) と zip の名前が、現在の version と同じ (リリースのたびに更新する。ほかに変わった機能や注意点があれば、サイトの本文も更新する)
    - 必須の `permissions` / `host_permissions` が現在の一覧と完全に同じ (増えていたら失敗)
-   - 任意の権限が現在の一覧と完全に同じ: `optional_host_permissions` は `https://pbs.twimg.com/*` だけ、`optional_permissions` は無し (増えていたら失敗)
+   - 任意の権限が現在の一覧と完全に同じ: `optional_host_permissions` は `https://pbs.twimg.com/*` だけ、`optional_permissions` は `nativeMessaging` だけ (AI エージェント連携 v86。設定をオンにしたときだけ求める。増えていたら失敗)
+   - Native Messaging (v86): `connectNative` を呼ぶのは `background.js` だけで、呼ぶホスト名は `com.tabunugoku.postshelf` だけ。`src/` も同じ決まりで確かめる (`scripts/checks.mjs` の `checkNativeMessaging`)。定数 (`MCP_HOST_NAME`) は同じファイルの定数として展開して見る。別の名前に入れてから呼ぶ書き方は見つけられない
    - 全 8 言語の `messages.json` のキーとプレースホルダーが一致している
    - `dist` の JavaScript に、外部のスクリプトの URL・`eval`・`new Function`・リモートコードの読み込みが無い。`fetch("https://...")`・`XMLHttpRequest`・`WebSocket`・`sendBeacon` の引数が、x.com / twitter.com / pbs.twimg.com 以外のホストの文字列リテラルになっているものも失敗にする。例外は、更新の確認 (v73) の URL `https://api.github.com/repos/tabunugoku/PostShelf/releases/latest` の 1 つだけ (ホストごとではなく、この URL だけを許す。`scripts/checks.mjs` の `ALLOWED_NETWORK_URLS`)。URL を変数や連結で組み立てる書き方は見つけられない
    - manifest が指すファイル (アイコンなど) がすべて zip に入っている
@@ -51,14 +52,15 @@ MIT に決定済みです。`LICENSE` に全文があり、`README.md` の「ラ
 - [ ] Chrome Web Store で「PostShelf」の同名拡張がないか再確認
 - [x] 拡張機能アイコン: `manifest.json` の `icons` (16/32/48/128) と `action.default_icon` (16/32/48) に設定済み
 - [ ] ストア掲載用のアイコン画像: 128px = `static/brand/icon-128.png`、512px = `docs/brand/icon-512.png` (ソース SVG は `docs/brand/icon.svg`、確認用 `docs/brand/preview.png`)。青 (#1D9BF0) の吹き出しと白い栞だけ (背景なし。ライト・ダークのどちらでも見える)。X のロゴは使っていない
-- [ ] ストア掲載文・スクリーンショット・プライバシーポリシー (外部送信なし、保存は端末内のみ。更新の確認 (v73) をオンにしたときだけ、GitHub にバージョン番号を問い合わせ、GitHub に時刻・IP アドレス・ブラウザの種類・PostShelf からの問い合わせであることが伝わると書く。ストアで配るなら、ストアが自動で更新するので、この機能は外すか、オフのまま隠すかを決める)
+- [ ] ストア掲載文・スクリーンショット・プライバシーポリシー (PostShelf 自身は外部へ送らない。保存は端末内のみ。初期値がオフの例外は 2 つ。更新の確認 (v73) をオンにしたときだけ、GitHub にバージョン番号を問い合わせ、GitHub に時刻・IP アドレス・ブラウザの種類・PostShelf からの問い合わせであることが伝わると書く。AI エージェント連携 (v86) をオンにして接続したエージェントは、読み取ったデータを外部の AI サービスへ送ることがあると書く。ストアで配るなら、ストアが自動で更新するので、この機能は外すか、オフのまま隠すかを決める)
 - [ ] 権限の説明: `storage`/`unlimitedStorage` (ブックマーク保存), `sidePanel` (サイドパネル), host `x.com`/`twitter.com` (ボタン挿入と DOM 読み取り。取り込みは、ユーザーが開いた「履歴」→「ブックマーク」タブ `/i/history` の表示中のポストだけを、ボタンを押したとき、または確認ダイアログで同意して始めた自動取り込みのときに読む。自動スクロールの規約上のリスクは、上の「ブックマークの自動取り込み」を参照)
   - **画像のキャッシュ (任意の権限)**: `pbs.twimg.com` (X の画像サーバー) へのアクセスは、manifest の `optional_host_permissions` に宣言している。必須の `permissions` / `host_permissions` は増やしていない (テストで manifest を確認)。そのため、拡張機能の更新だけで Chrome が権限の再承認を求めることはない。設定「画像のキャッシュ」をオンにするクリックの中で `chrome.permissions.request` を呼び、拒否されたらオフに戻す。通信は画像の取得 (GET) だけで、X の非公開 API は呼ばない。取得した画像はこの PC の中にだけ置き、外部へ送らない
   - プライバシーポリシーには、キャッシュをオンにした場合の通信先 (`pbs.twimg.com`) と、画像が端末内にだけ保存されることを書く (初期値はオフ)
   - 「自分で選んだフォルダ」は File System Access API。選んだフォルダのハンドルは IndexedDB に保存し、書き込みは `images/` の下の自分が作ったファイルだけ
+  - **AI エージェント連携 (任意の権限 `nativeMessaging`、v86)**: 既定はオフ。設定「AI エージェント連携を使う」をオンにしたときだけ Chrome が求め、許可したときだけ Native Messaging のホスト `com.tabunugoku.postshelf` を起動する。ホストは `127.0.0.1` (設定でオンのときだけ Tailscale の IP) だけで待ち受け、すべての要求に Bearer トークンを求める。説明の文は「AI エージェントとポストのデータをやり取りするため (任意)」。必須の権限は増やしていない
   - サイドパネルの「いま開いているポスト」の枠はアクティブタブの URL (x.com / twitter.com のみ) を読むが、**`tabs` / `activeTab` 権限は追加していない**。x.com / twitter.com は host 権限に入っているので `chrome.tabs.query` の `url` が読める。他のサイトの URL は読めない
 - [ ] リモートコード不使用 (CDN なし、アイコンフォントは同梱) を申告
-- [ ] 類似拡張との差別化 (アイコン/色/X 風ポスト表示/完全ローカル) をストア説明に反映
+- [ ] 類似拡張との差別化 (アイコン/色/X 風ポスト表示/端末内保存) をストア説明に反映
 - [ ] バージョン更新手順: `package.json` と `static/manifest.json` の version を揃える
 
 ## X の画面構造の変更への自己診断 (v7)

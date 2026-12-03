@@ -70,6 +70,15 @@ bearer_token_env_var = "POSTSHELF_MCP_TOKEN"
 
 HTTP に対応していないクライアントから `node postshelf-mcp.mjs stdio` を指定した場合、ローカルの HTTP ホストへ中継します。Chrome が閉じている、または PostShelf の設定がオフのときは「PostShelf を開いた Chrome で、AI エージェント連携をオンにしてください」と案内を返します。
 
+#### 複数の Chrome プロファイルで使うとき
+
+同じ PC で複数の Chrome プロファイルの PostShelf をオンにすると、待ち受けるポートが衝突します。stdio がつなぐホストのポートは、次のどちらかで指定します。両方あるときは `--port` を優先します。
+
+- `node postshelf-mcp.mjs stdio --port 17323` (`--port=17323` でも同じ。`--port` は 1 回だけ指定します)
+- 環境変数 `POSTSHELF_MCP_PORT=17323` (空なら無いものとして扱います)
+
+どちらも無いときは、候補が複数あると接続先を選ばず、案内を返します。ポート番号は、そのプロファイルの設定で決めた番号に合わせてください。数字でない値や範囲外の値は、起動時にエラーになります。
+
 ## 5. Tailscale 経由での接続
 
 別の端末 (ノート PC やリモートサーバーなど) の AI エージェントから接続したい場合:

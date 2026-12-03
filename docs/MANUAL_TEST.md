@@ -1287,6 +1287,25 @@ v54 の実機ログでは、1000 件の取り込みで待ちを始めた 145 件
 - [ ] 設定の各グループで、最後の行と面の下の端の間の余白が同じに見えること (「画像のキャッシュ」の「オンにすると、保存先・容量・画質を選べます」の下を含む)。実機未確認
 - [ ] 自動取り込みのパネルの「取り込み中」の棒が、左から右へ流れ続けること。OS の「視差効果を減らす」をオンにすると止まること。実機未確認
 
+## v86: AI エージェント連携 (MCP)（実機未確認）
+
+- [ ] `install`: `node postshelf-mcp.mjs install` が通る。Windows は `%LOCALAPPDATA%\PostShelf\mcp` にコピーされ、`HKCU\Software\Google\Chrome\NativeMessagingHosts\com.tabunugoku.postshelf` が登録される。macOS・Linux は所定の JSON が書かれる。Node 20 以上で動く。実機未確認
+- [ ] 設定「AI エージェント連携を使う」をオンにすると、Chrome が任意の権限 `nativeMessaging` の許可を求める。許可すると、接続の状態が「つながっています」になり、接続先の URL と認証トークンが表示される。拒否すると、オフに戻る。実機未確認
+- [ ] 設定がオフのあいだ、`chrome://extensions` の権限に `nativeMessaging` が出ない。実機未確認
+- [ ] Claude Code から `claude mcp add --transport http postshelf http://127.0.0.1:17322/mcp --header "Authorization: Bearer <トークン>"` で登録し、`list_folders` と `search_posts` が結果を返す。実機未確認
+- [ ] 書き込みの許可がオフ (既定) のまま `add_to_folders` を呼ぶと拒否される。オンにすると、管理画面にすぐ反映される。実機未確認
+- [ ] トークンなし・違うトークンの要求が拒否される。実機未確認
+- [ ] `Origin` つきの要求が拒否される。実機未確認
+- [ ] 不正な `Host` ヘッダーの要求が拒否される。実機未確認
+- [ ] LAN の IP (192.168.x.x) からは接続できない。実機未確認
+- [ ] Tailscale: 設定「Tailscale 経由の接続を許す」をオンにすると、別の端末から `http://100.x.y.z:17322/mcp` に接続できる。オフでは接続できない。実機未確認
+- [ ] Chrome を閉じるとホストも終わる。開くと (設定がオンなら) 自動で起動し、再接続できる。実機未確認
+- [ ] Chrome 起動中、接続しているあいだ拡張機能の service worker が止まらない。Windows で `.cmd` 経由の起動が通る。実機未確認
+- [ ] 複数プロファイルで両方をオンにすると、ポート競合が管理画面に分かりやすく出る (「ポート 17322 は使用中です」)。ポート番号を変えると両方が動く。実機未確認
+- [ ] `node postshelf-mcp.mjs stdio --port <番号>` と環境変数 `POSTSHELF_MCP_PORT` で、指定したプロファイルのホストに接続できる。実機未確認
+- [ ] トークンを作り直すと、古いトークンは即座に拒否され、新しいトークンで接続できる。実機未確認
+- [ ] `node postshelf-mcp.mjs uninstall` でホストの登録 (レジストリ・JSON) が消える。設定をオフにすると、`nativeMessaging` の許可が返還される。実機未確認
+
 ## アーカイブ (完了・実施済み)
 
 確かめ終えた項目を、ここへ移した (2026-10-16)。新しく確かめた項目は、元の節で印をつけ、まとまったらここへ移す。

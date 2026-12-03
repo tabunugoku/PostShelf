@@ -48,6 +48,15 @@ X のブックマークフォルダは Premium 限定で、名前/アイコン/�
 - background: 依頼の中継 (画像のキャッシュ、サイドパネルを開く、管理画面を開く)、長いポストの全文の取得 (下)、ツールバーアイコンの動作の反映。JSON のエクスポート/インポートは管理画面 (設定の「データ」) が `src/shared/storage.ts` で行う
 - 全文取得 (v43): 既定は 4〜8 秒・1 タブ。「標準」は 2〜5 秒・1〜3 タブ。各ワーカーが閉じてから次を開く間隔に加え、全ワーカーで起動を 1 秒以上あける。上限と止める条件は、速さの設定にかかわらず同じ。上限は自動 30 件 / 手動 50 件、1 件の待ちは 15 秒、同じポストの自動再試行は 1 時間に 1 回。X の制限は全タブを停止。連続 3 件の失敗を全タブで合算し、成功で 0 に戻す。自動取り込み中は、開く直前に 5 秒おきに最大 360 回 (30 分) 待つ。
 
+## v86: AI エージェント連携 (MCP)
+- 方式: Chrome の Native Messaging。拡張機能の background service worker が、ローカルのホスト `com.tabunugoku.postshelf` (`mcp/` のビルド結果 `postshelf-mcp.mjs`) を起動する。そのホストが MCP (Streamable HTTP) のサーバーになり、Claude Code・Codex などのエージェントが接続する
+- 待ち受け: `127.0.0.1` と、設定「Tailscale 経由の接続を許す」(既定オフ) をオンにしたときだけ Tailscale の IP (`100.64.0.0/10`、`fd7a:115c:a1e4::/48`)。`0.0.0.0` には bind しない。すべての要求に Bearer トークンを求め、`Origin` 付きの要求と不正な `Host` を拒否する
+- 操作: 読み取り (アカウント・フォルダ・ポストの検索と詳細・全データの書き出し) と、フォルダ分け (フォルダの作成、ポストのフォルダへの出し入れ)。削除・名前変更・アカウント操作はしない。書き込みは設定「AI エージェントにフォルダ分けを許す」(既定オフ) をオンにしたときだけ
+- 既定はオフ。設定「AI エージェント連携を使う」をオンにし、Chrome が任意の権限 `nativeMessaging` を求めて許可したときだけ、ホストを起動する。権限は `optional_permissions` に置き、必須の権限は増やさない
+- トークンはホスト側 (`~/.postshelf-mcp/config.json`) だけに保存し、拡張機能の `chrome.storage` と `exportData()` には入れない
+- 外部への送信: PostShelf とホストは外部へ送らない。ただし、接続したエージェントが読み取ったデータを外部の AI サービスへ送ることがある。設定の画面と `docs/MCP.md` に明記する
+- 利用の手順は `docs/MCP.md`。実機の確認は `docs/MANUAL_TEST.md` の「v86」節 (実機未確認)。`checkNativeMessaging` (`scripts/checks.mjs`) が、connectNative を background.js の 1 ホストだけに限る (`release:check` と CI)
+
 ## マイルストーン
 M1 骨組み + フォルダ CRUD / M2 content script / M3 manager / M4 取り込み + エクスポート / M5 仕上げ
 (CLAUDE.md に詳細)
