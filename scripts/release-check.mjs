@@ -2,7 +2,8 @@
 import { execSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import {
-  LOCALES, checkCssFontsInZip, checkKeyId, checkLocales, checkManifestFilesInZip, checkNoRemoteCode, checkPermissions, checkReleaseNotes, checkVersion,
+  LOCALES, checkCssFontsInZip, checkKeyId, checkLocales, checkManifestFilesInZip, checkNativeMessaging, checkNoRemoteCode, checkPermissions, checkReleaseNotes,
+  checkVersion,
   listZip, readJson,
 } from './checks.mjs';
 
@@ -37,6 +38,7 @@ const results = [
   ],
   ['8 言語の messages.json のキーとプレースホルダーが一致', checkLocales(locales)],
   ['dist に外部スクリプト URL / eval / new Function / 許可外ホストへの通信が無い', checkNoRemoteCode('dist')],
+  ['Native Messaging の connectNative は background.js の com.tabunugoku.postshelf だけ (src も同じ決まりで確かめる)', checkNativeMessaging('dist', 'src')],
   ['manifest が指すファイルがすべて zip に入っている', checkManifestFilesInZip(manifest, listZip(readFileSync(zipPath)))],
   [
     'アイコンの CSS が指すフォントがすべて zip に入っている',

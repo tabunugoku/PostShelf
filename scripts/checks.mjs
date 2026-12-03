@@ -15,6 +15,8 @@ export const ALLOWED_NETWORK_HOSTS = ['x.com', 'twitter.com', 'pbs.twimg.com'];
 /** ホストごとではなく、この URL だけを許す通信 (更新の確認 v73。`src/shared/links.ts` の RELEASES_API_URL と同じ) */
 export const ALLOWED_NETWORK_URLS = ['https://api.github.com/repos/tabunugoku/PostShelf/releases/latest'];
 export const LOCALES = ['ja', 'en', 'zh_CN', 'zh_TW', 'ko', 'es', 'pt_BR', 'fr'];
+/** Native Messaging のホスト名 (v86)。`src/shared/mcpprotocol.ts` の MCP_HOST_NAME と同じ。connectNative で呼んでよい唯一の名前 */
+export const ALLOWED_NATIVE_HOST = 'com.tabunugoku.postshelf';
 
 export const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'));
 
@@ -131,6 +133,98 @@ export function checkNoRemoteCode(distDir) {
       }
     }
   }
+  return errors;
+}
+
+// connectNative(...) の呼び出し。引数は最初の ')' までを取る (関数呼び出しなどを含む引数は、決められないものとして失敗させる)
+const NATIVE_CALL = /\bconnectNative\s*\(([^)]*)\)/g;
+// 素通しのラッパー `(name) => chrome.runtime.connectNative(name)`。中の呼び出しは、ホスト名を渡す外側の呼び出しで確かめる
+const NATIVE_PASSTHROUGH = /\(\s*([A-Za-z_$][\w$]*)\s*\)\s*=>\s*(?:\{\s*return\s+)?chrome\.runtime\.connectNative\(\s*\1\s*\)/g;
+const STRING_LITERAL = /^(["'`])([^"'`]*)\1$/;
+
+/** 同じファイルの定数 (var/let/const 名 = "値") を集める。同じ名前が別の値で 2 回あれば、値を決めない (undefined) */
+function stringConstants(text) {
+  const defs = new Map();
+  for (const m of text.matchAll(/\b(?:var|let|const)\s+([A-Za-z_$][\w$]*)\s*=\s*(["'`])([^"'`\n]*)\2/g)) {
+    const [, name, , value] = m;
+    defs.set(name, defs.has(name) && defs.get(name) !== value ? undefined : value);
+  }
+  return defs;
+}
+
+/**
+ * connectNative の呼び出しの引数を 1 つずつ確かめる。
+ * resolve(引数の文字列) は、ホスト名の値 (定数を展開したあとの文字列) を返す。決められないときは undefined
+ */
+function nativeCallErrors(text, label, resolve) {
+  const errors = [];
+  const passthrough = new Set([...text.matchAll(NATIVE_PASSTHROUGH)].map((m) => m.index + m[0].indexOf('connectNative')));
+  let resolvedCount = 0;
+  for (const m of text.matchAll(NATIVE_CALL)) {
+    if (passthrough.has(m.index)) continue;
+    const arg = m[1].trim();
+    const host = resolve(arg);
+    if (host === undefined) errors.push(`${label}: connectNative の引数 (${arg}) のホスト名を決められません`);
+    else if (host !== ALLOWED_NATIVE_HOST) errors.push(`${label}: connectNative が許可していないホスト名 (${host}) を呼んでいます`);
+    else resolvedCount++;
+  }
+  if (!resolvedCount) errors.push(`${label}: ${ALLOWED_NATIVE_HOST} を呼ぶ connectNative がありません`);
+  return errors;
+}
+
+/** src の connectNative は background/mcpbridge.ts の 1 ファイルだけ。引数は MCP_HOST_NAME という定数か、素通しの引数だけ */
+function checkNativeSource(srcDir) {
+  const errors = [];
+  const protocolPath = join(srcDir, 'shared', 'mcpprotocol.ts');
+  const protocol = existsSync(protocolPath) ? readFileSync(protocolPath, 'utf8') : '';
+  const hostName = /export const MCP_HOST_NAME = (["'])([^"'\n]*)\1/.exec(protocol)?.[2];
+  if (hostName === undefined) errors.push('src/shared/mcpprotocol.ts に MCP_HOST_NAME の定数がありません');
+  const resolve = (arg) => (arg === 'MCP_HOST_NAME' ? hostName : undefined);
+  let bridgeFound = false;
+  for (const f of walk(srcDir)) {
+    if (!/\.(ts|tsx)$/.test(f)) continue;
+    const rel = relative(srcDir, f).split(sep).join('/');
+    const text = readFileSync(f, 'utf8');
+    if (!/\bconnectNative\b/.test(text)) continue;
+    if (rel !== 'background/mcpbridge.ts') {
+      errors.push(`src/${rel}: connectNative を使っています (使ってよいのは background/mcpbridge.ts だけです)`);
+      continue;
+    }
+    bridgeFound = true;
+    errors.push(...nativeCallErrors(text, `src/${rel}`, resolve));
+  }
+  if (!bridgeFound) errors.push('src/background/mcpbridge.ts に connectNative の呼び出しがありません');
+  return errors;
+}
+
+/**
+ * Native Messaging (v86)。dist で connectNative を使うのは background.js だけで、呼ぶホスト名は ALLOWED_NATIVE_HOST だけ。
+ * esbuild は定数を展開しないので、dist では同じファイルの定数 (MCP_HOST_NAME) を引く。srcDir を渡すと src も同じ決まりで確かめる。
+ * 見つけられないもの: 値を実行時に組み立てる書き方、connectNative を別の名前に入れてから呼ぶ書き方。
+ * src 側は、引数を MCP_HOST_NAME だけに限って防ぐ。どちらも、コードレビューで確かめる
+ */
+export function checkNativeMessaging(distDir, srcDir) {
+  const errors = [];
+  let backgroundFound = false;
+  for (const f of walk(distDir)) {
+    if (!/\.(js|mjs|html)$/.test(f)) continue;
+    const rel = relative(distDir, f).split(sep).join('/');
+    const text = readFileSync(f, 'utf8');
+    if (!/\bconnectNative\b/.test(text)) continue;
+    if (rel !== 'background.js') {
+      errors.push(`${rel}: connectNative を使っています (使ってよいのは background.js だけです)`);
+      continue;
+    }
+    backgroundFound = true;
+    const defs = stringConstants(text);
+    const resolve = (arg) => {
+      const literal = STRING_LITERAL.exec(arg);
+      return literal ? literal[2] : defs.get(arg);
+    };
+    errors.push(...nativeCallErrors(text, rel, resolve));
+  }
+  if (!backgroundFound) errors.push('dist/background.js に connectNative の呼び出しがありません');
+  if (srcDir) errors.push(...checkNativeSource(srcDir));
   return errors;
 }
 

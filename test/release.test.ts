@@ -1,12 +1,13 @@
 import { createHash, createPublicKey, generateKeyPairSync } from 'node:crypto';
 import { inflateRawSync } from 'node:zlib';
-import { readdirSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { crc32, extensionIdFromKey, idFromDoc, listZip, makeZip } from '../scripts/lib.mjs';
 import {
-  ALLOWED_NETWORK_URLS, LOCALES, OPTIONAL_HOST_PERMISSIONS, OPTIONAL_PERMISSIONS, REQUIRED_HOST_PERMISSIONS, REQUIRED_PERMISSIONS, checkCssFontsInZip, checkKeyId, checkLocales, checkManifestFilesInZip, checkNoRemoteCode, checkPermissions,
-  checkReleaseNotes, checkVersion, cssFontUrls, manifestFiles,
+  ALLOWED_NATIVE_HOST, ALLOWED_NETWORK_URLS, LOCALES, OPTIONAL_HOST_PERMISSIONS, OPTIONAL_PERMISSIONS, REQUIRED_HOST_PERMISSIONS, REQUIRED_PERMISSIONS, checkCssFontsInZip, checkKeyId, checkLocales,
+  checkManifestFilesInZip, checkNativeMessaging, checkNoRemoteCode, checkPermissions, checkReleaseNotes, checkVersion, cssFontUrls, manifestFiles,
 } from '../scripts/checks.mjs';
 
 const read = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8');
@@ -222,5 +223,101 @@ describe('v13-C-3: release checks', () => {
     expect(wf).toContain("'v*'");
     expect(wf).toContain('npm run release:check');
     expect(wf).toContain('postshelf-');
+  });
+  it('CI and the tag workflow also build and test mcp/, and the tag workflow attaches the host file', () => {
+    for (const wf of ['.github/workflows/ci.yml', '.github/workflows/release.yml']) {
+      expect(read(wf), wf).toContain('working-directory: mcp');
+    }
+    expect(read('.github/workflows/release.yml')).toContain('mcp/dist/postshelf-mcp.mjs');
+  });
+});
+
+describe('native messaging host check (v86)', () => {
+  // 一時フォルダに、パスと中身の組から dist または src の形を作る
+  const tree = (files: Record<string, string>) => {
+    const root = mkdtempSync(join(tmpdir(), 'ps-native-'));
+    for (const [p, text] of Object.entries(files)) {
+      mkdirSync(join(root, dirname(p)), { recursive: true });
+      writeFileSync(join(root, p), text);
+    }
+    return root;
+  };
+  // esbuild の出力に近い background.js。定数 MCP_HOST_NAME は var のまま残る
+  const distBackground = (call: string) => [
+    'var MCP_HOST_NAME = "com.tabunugoku.postshelf";',
+    'const deps = { connectNative: (name) => chrome.runtime.connectNative(name) };',
+    call,
+  ].join('\n');
+  // src の形。mcpprotocol.ts の定数と、mcpbridge.ts の呼び出し
+  const srcTree = (bridgeCall: string, extra: Record<string, string> = {}, host = 'com.tabunugoku.postshelf') => tree({
+    'shared/mcpprotocol.ts': `export const MCP_HOST_NAME = '${host}';\n`,
+    'background/mcpbridge.ts': `const deps = { connectNative: (name) => chrome.runtime.connectNative(name) };\n${bridgeCall}\n`,
+    ...extra,
+  });
+
+  it('the allowed host name equals MCP_HOST_NAME in src', () => {
+    expect(ALLOWED_NATIVE_HOST).toBe('com.tabunugoku.postshelf');
+    expect(read('src/shared/mcpprotocol.ts')).toContain(`export const MCP_HOST_NAME = '${ALLOWED_NATIVE_HOST}';`);
+  });
+  it('passes when background.js calls only the allowed host and the real src is the same', () => {
+    const dist = tree({ 'background.js': distBackground('deps.connectNative(MCP_HOST_NAME);'), 'content.js': 'const x = 1;' });
+    expect(checkNativeMessaging(dist, 'src')).toEqual([]);
+  });
+  it('reports connectNative in a file other than background.js', () => {
+    const dist = tree({
+      'background.js': distBackground('deps.connectNative(MCP_HOST_NAME);'),
+      'content.js': 'chrome.runtime.connectNative("com.tabunugoku.postshelf");',
+    });
+    const errors = checkNativeMessaging(dist);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('content.js');
+  });
+  it('reports connectNative in a page script too', () => {
+    const dist = tree({ 'background.js': distBackground('deps.connectNative(MCP_HOST_NAME);'), 'manager.html': '<script>connectNative</script>' });
+    expect(checkNativeMessaging(dist)).toHaveLength(1);
+  });
+  it('reports a literal host name other than the allowed one', () => {
+    const dist = tree({ 'background.js': distBackground('deps.connectNative(MCP_HOST_NAME);\nchrome.runtime.connectNative("com.example.evil");') });
+    const errors = checkNativeMessaging(dist);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('com.example.evil');
+  });
+  it('resolves a constant to its value and reports it when it is another host', () => {
+    const dist = tree({
+      'background.js': 'const HOST = "com.example.evil";\nconst deps = { connectNative: (name) => chrome.runtime.connectNative(name) };\ndeps.connectNative(HOST);',
+    });
+    const errors = checkNativeMessaging(dist);
+    expect(errors.some((e) => e.includes('com.example.evil'))).toBe(true);
+  });
+  it('reports an argument it cannot resolve, such as a function call', () => {
+    const dist = tree({ 'background.js': distBackground('deps.connectNative(MCP_HOST_NAME);\ndeps.connectNative(getHost());') });
+    const errors = checkNativeMessaging(dist);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('決められません');
+  });
+  it('reports background.js that never calls the allowed host', () => {
+    const dist = tree({ 'background.js': distBackground('') });
+    expect(checkNativeMessaging(dist)).toEqual(['background.js: com.tabunugoku.postshelf を呼ぶ connectNative がありません']);
+  });
+  it('reports a src file other than mcpbridge.ts that calls connectNative', () => {
+    const dist = tree({ 'background.js': distBackground('deps.connectNative(MCP_HOST_NAME);') });
+    const src = srcTree('deps.connectNative(MCP_HOST_NAME);', {
+      'background/other.ts': 'chrome.runtime.connectNative(MCP_HOST_NAME);',
+    });
+    const errors = checkNativeMessaging(dist, src);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('other.ts');
+  });
+  it('reports a literal host name in mcpbridge.ts, which must use MCP_HOST_NAME', () => {
+    const dist = tree({ 'background.js': distBackground('deps.connectNative(MCP_HOST_NAME);') });
+    const src = srcTree('deps.connectNative(\'com.example.evil\');');
+    const errors = checkNativeMessaging(dist, src);
+    expect(errors.some((e) => e.includes('com.example.evil'))).toBe(true);
+  });
+  it('reports MCP_HOST_NAME in src when its value is another host', () => {
+    const dist = tree({ 'background.js': distBackground('deps.connectNative(MCP_HOST_NAME);') });
+    const src = srcTree('deps.connectNative(MCP_HOST_NAME);', {}, 'com.example.other');
+    const errors = checkNativeMessaging(dist, src);
+    expect(errors.some((e) => e.includes('com.example.other'))).toBe(true);
   });
 });
