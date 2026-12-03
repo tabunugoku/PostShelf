@@ -224,10 +224,13 @@ describe('v13-C-3: release checks', () => {
     expect(wf).toContain('npm run release:check');
     expect(wf).toContain('postshelf-');
   });
-  it('CI and the tag workflow also build and test mcp/, and the tag workflow attaches the host file', () => {
+  it('CI and the tag workflow also build and test mcp/, check dist/ in CI, cache both lockfiles, and attach the host file', () => {
     for (const wf of ['.github/workflows/ci.yml', '.github/workflows/release.yml']) {
-      expect(read(wf), wf).toContain('working-directory: mcp');
+      const text = read(wf);
+      expect(text, wf).toContain('working-directory: mcp');
+      expect(text, wf).toContain('mcp/package-lock.json');
     }
+    expect(read('.github/workflows/ci.yml')).toContain('npm run check:dist');
     expect(read('.github/workflows/release.yml')).toContain('mcp/dist/postshelf-mcp.mjs');
   });
 });
@@ -319,5 +322,18 @@ describe('native messaging host check (v86)', () => {
     const src = srcTree('deps.connectNative(MCP_HOST_NAME);', {}, 'com.example.other');
     const errors = checkNativeMessaging(dist, src);
     expect(errors.some((e) => e.includes('com.example.other'))).toBe(true);
+  });
+  it('catches AST bypasses: bracket access, dynamic chrome.runtime index, destructuring, alias, and reassigned variable', () => {
+    const cases = [
+      distBackground('chrome.runtime["connectNative"]("com.example.evil");'),
+      distBackground('const k = "connect" + "Native"; chrome.runtime[k]("com.example.evil");'),
+      distBackground('const { connectNative: fn } = chrome.runtime; fn("com.example.evil");'),
+      distBackground('const fn = chrome.runtime.connectNative; fn("com.example.evil");'),
+      'let HOST = "com.tabunugoku.postshelf"; HOST = "com.example.evil";\nconst deps = { connectNative: (name) => chrome.runtime.connectNative(name) };\ndeps.connectNative(HOST);',
+    ];
+    for (const code of cases) {
+      const dist = tree({ 'background.js': code });
+      expect(checkNativeMessaging(dist).length, code).toBeGreaterThan(0);
+    }
   });
 });

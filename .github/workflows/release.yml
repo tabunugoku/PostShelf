@@ -19,6 +19,9 @@ jobs:
         with:
           node-version: lts/*
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mcp/package-lock.json
       - run: npm ci
       # AI エージェント連携 (v86) の Native Messaging ホストも、同じタグで確かめて添付する
       - name: Install mcp/ dependencies

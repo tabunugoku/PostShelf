@@ -1,12 +1,13 @@
 // release:check の個々の確認 (副作用なし。test からも使う)
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import ts from 'typescript';
 import { extensionIdFromKey, idFromDoc, listZip } from './lib.mjs';
 
 /** 必須の権限。増やすときは、利用者への影響を確認してから、ここと test を一緒に直す */
 export const REQUIRED_PERMISSIONS = ['storage', 'unlimitedStorage', 'sidePanel'];
 export const REQUIRED_HOST_PERMISSIONS = ['https://x.com/*', 'https://twitter.com/*'];
-/** 任意の権限 (利用者が許可したときだけ使う。画像のキャッシュ用)。permissions の optional は使わない */
+/** 任意のホスト権限 (利用者が許可したときだけ使う。画像のキャッシュ用) */
 export const OPTIONAL_HOST_PERMISSIONS = ['https://pbs.twimg.com/*'];
 /** 任意の権限 (AI エージェント連携 v86。設定をオンにしたときだけ求める)。src/shared/permissions.ts の NATIVE_MESSAGING_PERMISSIONS と同じ */
 export const OPTIONAL_PERMISSIONS = ['nativeMessaging'];
@@ -136,72 +137,305 @@ export function checkNoRemoteCode(distDir) {
   return errors;
 }
 
-// connectNative(...) の呼び出し。引数は最初の ')' までを取る (関数呼び出しなどを含む引数は、決められないものとして失敗させる)
-const NATIVE_CALL = /\bconnectNative\s*\(([^)]*)\)/g;
-// 素通しのラッパー `(name) => chrome.runtime.connectNative(name)`。中の呼び出しは、ホスト名を渡す外側の呼び出しで確かめる
-const NATIVE_PASSTHROUGH = /\(\s*([A-Za-z_$][\w$]*)\s*\)\s*=>\s*(?:\{\s*return\s+)?chrome\.runtime\.connectNative\(\s*\1\s*\)/g;
-const STRING_LITERAL = /^(["'`])([^"'`]*)\1$/;
+/** TypeScript の型注釈・型宣言のノードか (実行時の参照だけを見るため、型定義は除外する) */
+function isTypeOnlyNode(node) {
+  return (
+    ts.isTypeNode(node)
+    || ts.isInterfaceDeclaration(node)
+    || ts.isTypeAliasDeclaration(node)
+    || ts.isPropertySignature(node)
+    || ts.isMethodSignature(node)
+  );
+}
 
-/** 同じファイルの定数 (var/let/const 名 = "値") を集める。同じ名前が別の値で 2 回あれば、値を決めない (undefined) */
-function stringConstants(text) {
-  const defs = new Map();
-  for (const m of text.matchAll(/\b(?:var|let|const)\s+([A-Za-z_$][\w$]*)\s*=\s*(["'`])([^"'`\n]*)\2/g)) {
-    const [, name, , value] = m;
-    defs.set(name, defs.has(name) && defs.get(name) !== value ? undefined : value);
+/** 式を囲む括弧や TS の型アサーション (as / <T> / !) を外す */
+function unwrapExpr(node) {
+  let cur = node;
+  while (
+    ts.isParenthesizedExpression(cur)
+    || ts.isAsExpression(cur)
+    || ts.isTypeAssertionExpression(cur)
+    || ts.isNonNullExpression(cur)
+  ) {
+    cur = cur.expression;
   }
-  return defs;
+  return cur;
+}
+
+/** 文字列リテラル (テンプレートの置換なしを含む) なら中身を返す。それ以外は undefined */
+function staticString(node) {
+  const expr = unwrapExpr(node);
+  if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) return expr.text;
+  return undefined;
+}
+
+/** プロパティ名の静的なテキスト (識別子・文字列リテラル・数値リテラル) */
+function propertyNameText(name) {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name)) return name.text;
+  if (ts.isComputedPropertyName(name)) return staticString(name.expression);
+  return undefined;
+}
+
+/** ソースを TypeScript の AST に解析する (拡張子から JS/TS/TSX を選ぶ) */
+function parseSource(fileName, text) {
+  const kind = fileName.endsWith('.tsx')
+    ? ts.ScriptKind.TSX
+    : fileName.endsWith('.ts')
+      ? ts.ScriptKind.TS
+      : ts.ScriptKind.JS;
+  return ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, kind);
 }
 
 /**
- * connectNative の呼び出しの引数を 1 つずつ確かめる。
- * resolve(引数の文字列) は、ホスト名の値 (定数を展開したあとの文字列) を返す。決められないときは undefined
+ * 同じファイルの再代入されない文字列定数 (var/let/const 名 = "値") を AST から集める。
+ * 同じ名前が複数宣言されたり、あとから代入・更新されたりするものは undefined にして使わせない。
  */
-function nativeCallErrors(text, label, resolve) {
-  const errors = [];
-  const passthrough = new Set([...text.matchAll(NATIVE_PASSTHROUGH)].map((m) => m.index + m[0].indexOf('connectNative')));
-  let resolvedCount = 0;
-  for (const m of text.matchAll(NATIVE_CALL)) {
-    if (passthrough.has(m.index)) continue;
-    const arg = m[1].trim();
-    const host = resolve(arg);
-    if (host === undefined) errors.push(`${label}: connectNative の引数 (${arg}) のホスト名を決められません`);
-    else if (host !== ALLOWED_NATIVE_HOST) errors.push(`${label}: connectNative が許可していないホスト名 (${host}) を呼んでいます`);
-    else resolvedCount++;
-  }
-  if (!resolvedCount) errors.push(`${label}: ${ALLOWED_NATIVE_HOST} を呼ぶ connectNative がありません`);
-  return errors;
+function collectStringConstants(sf) {
+  const defs = new Map();
+  const mutated = new Set();
+  const visit = (node) => {
+    if (isTypeOnlyNode(node)) return;
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      const name = node.name.text;
+      const val = node.initializer ? staticString(node.initializer) : undefined;
+      if (val === undefined) {
+        mutated.add(name);
+      } else if (defs.has(name) && defs.get(name) !== val) {
+        mutated.add(name);
+      } else {
+        defs.set(name, val);
+      }
+    } else if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+      const left = unwrapExpr(node.left);
+      if (ts.isIdentifier(left)) mutated.add(left.text);
+    } else if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
+      && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)) {
+      const target = unwrapExpr(node.operand);
+      if (ts.isIdentifier(target)) mutated.add(target.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  for (const name of mutated) defs.delete(name);
+  return defs;
 }
 
-/** src の connectNative は background/mcpbridge.ts の 1 ファイルだけ。引数は MCP_HOST_NAME という定数か、素通しの引数だけ */
+/** `chrome.runtime` を指すプロパティ参照か */
+function isChromeRuntime(node) {
+  const expr = unwrapExpr(node);
+  return (
+    ts.isPropertyAccessExpression(expr)
+    && expr.name.text === 'runtime'
+    && ts.isIdentifier(unwrapExpr(expr.expression))
+    && unwrapExpr(expr.expression).text === 'chrome'
+  );
+}
+
+/**
+ * 素通しのラッパー `(name) => chrome.runtime.connectNative(name)` (および `{ return ... }` / `as ...` 付き) か。
+ * 該当するなら、内側の `chrome.runtime.connectNative(...)` の CallExpression を返す。
+ */
+function passthroughInnerCall(fnNode) {
+  const fn = unwrapExpr(fnNode);
+  if (!ts.isArrowFunction(fn) || fn.parameters.length !== 1) return null;
+  const param = fn.parameters[0];
+  if (param.dotDotDotToken || !ts.isIdentifier(param.name)) return null;
+  const paramName = param.name.text;
+  let bodyExpr;
+  if (ts.isBlock(fn.body)) {
+    if (fn.body.statements.length !== 1) return null;
+    const stmt = fn.body.statements[0];
+    if (!ts.isReturnStatement(stmt) || !stmt.expression) return null;
+    bodyExpr = stmt.expression;
+  } else {
+    bodyExpr = fn.body;
+  }
+  const call = unwrapExpr(bodyExpr);
+  if (!ts.isCallExpression(call) || call.arguments.length !== 1) return null;
+  const callee = unwrapExpr(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'connectNative' || !isChromeRuntime(callee.expression)) {
+    return null;
+  }
+  const arg = unwrapExpr(call.arguments[0]);
+  if (!ts.isIdentifier(arg) || arg.text !== paramName) return null;
+  return call;
+}
+
+/**
+ * AST を使って 1 ファイル内の connectNative の参照と呼び出しを検査する。
+ * allowed === false のファイルは、connectNative の参照・動的添字・分割代入を 1 つでも見つけたら失敗にする。
+ * allowed === true のファイルは、別名代入や動的添字を禁止し、呼び出し引数が ALLOWED_NATIVE_HOST だけであることを確かめる。
+ */
+function inspectNativeAst(sf, label, { allowed, resolveArg }) {
+  const errors = [];
+  const passthroughCalls = new Set();
+  const passthroughProps = new Set();
+  let resolvedCount = 0;
+
+  // 先に、許可ファイル内の素通しプロパティ `connectNative: (name) => chrome.runtime.connectNative(name)` を特定する
+  if (allowed) {
+    const findPassthrough = (node) => {
+      if (isTypeOnlyNode(node)) return;
+      if (ts.isPropertyAssignment(node) && propertyNameText(node.name) === 'connectNative') {
+        const inner = passthroughInnerCall(node.initializer);
+        if (inner) {
+          passthroughProps.add(node);
+          passthroughCalls.add(inner);
+        }
+      }
+      ts.forEachChild(node, findPassthrough);
+    };
+    findPassthrough(sf);
+  }
+
+  const visit = (node) => {
+    if (isTypeOnlyNode(node)) return;
+
+    // 1. 添字アクセス: obj['connectNative'] と、chrome.runtime[動的キー] の両方を禁止する
+    if (ts.isElementAccessExpression(node)) {
+      const key = staticString(node.argumentExpression);
+      if (key === 'connectNative') {
+        errors.push(`${label}: connectNative を添字アクセスで参照しています`);
+      } else if (key === undefined && isChromeRuntime(node.expression)) {
+        errors.push(`${label}: chrome.runtime への動的な添字アクセスは禁止です`);
+      }
+    }
+
+    // 2. 分割代入: const { connectNative } = ... や { 'connectNative': alias } = ... を禁止する
+    if (ts.isBindingElement(node)) {
+      const prop = node.propertyName ? propertyNameText(node.propertyName) : (ts.isIdentifier(node.name) ? node.name.text : undefined);
+      if (prop === 'connectNative') {
+        errors.push(`${label}: connectNative を分割代入で取り出しています`);
+      }
+    }
+
+    // 3. 文字列リテラル "connectNative" (Reflect.get 等での間接呼び出しを防ぐ)
+    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && node.text === 'connectNative') {
+      const parent = node.parent;
+      const alreadyReported = ts.isElementAccessExpression(parent) && parent.argumentExpression === node;
+      if (!alreadyReported) {
+        errors.push(`${label}: 文字列 "connectNative" がコードに含まれています (間接参照は禁止)`);
+      }
+    }
+
+    // 4. オブジェクトのプロパティ定義 `connectNative: ...` / `{ connectNative }`
+    if (ts.isPropertyAssignment(node) && propertyNameText(node.name) === 'connectNative') {
+      if (!allowed) {
+        errors.push(`${label}: connectNative を使っています`);
+      } else if (!passthroughProps.has(node)) {
+        errors.push(`${label}: connectNative のプロパティ定義は chrome.runtime.connectNative の素通しだけ許可します`);
+      }
+    }
+    if (ts.isShorthandPropertyAssignment(node) && node.name.text === 'connectNative') {
+      errors.push(`${label}: connectNative をプロパティ短縮記法で参照しています`);
+    }
+
+    // 5. プロパティ参照 `*.connectNative`
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'connectNative') {
+      if (!allowed) {
+        errors.push(`${label}: connectNative を使っています`);
+      } else {
+        // 括弧・型注釈を遡って、直接の CallExpression の呼び出し先になっているかを見る
+        let cur = node;
+        while (
+          cur.parent
+          && (ts.isParenthesizedExpression(cur.parent) || ts.isAsExpression(cur.parent) || ts.isNonNullExpression(cur.parent))
+        ) {
+          cur = cur.parent;
+        }
+        const call = cur.parent && ts.isCallExpression(cur.parent) && cur.parent.expression === cur ? cur.parent : null;
+        if (!call) {
+          errors.push(`${label}: connectNative を直接呼び出さずに参照しています (別名への代入は禁止)`);
+        } else if (!passthroughCalls.has(call)) {
+          if (call.arguments.length !== 1 || ts.isSpreadElement(call.arguments[0])) {
+            errors.push(`${label}: connectNative の引数が 1 つではありません`);
+          } else {
+            const arg = call.arguments[0];
+            const host = resolveArg(arg);
+            if (host === undefined) {
+              errors.push(`${label}: connectNative の引数 (${arg.getText(sf)}) のホスト名を決められません`);
+            } else if (host !== ALLOWED_NATIVE_HOST) {
+              errors.push(`${label}: connectNative が許可していないホスト名 (${host}) を呼んでいます`);
+            } else {
+              resolvedCount++;
+            }
+          }
+        }
+      }
+    }
+
+    // 6. 単独の識別子 `connectNative` (プロパティ名・アクセス先以外の変数参照や直接呼び出し)
+    if (ts.isIdentifier(node) && node.text === 'connectNative') {
+      const p = node.parent;
+      const isPropName = (ts.isPropertyAccessExpression(p) && p.name === node)
+        || (ts.isPropertyAssignment(p) && p.name === node)
+        || (ts.isShorthandPropertyAssignment(p) && p.name === node)
+        || (ts.isBindingElement(p) && (p.name === node || p.propertyName === node));
+      if (!isPropName) {
+        errors.push(`${label}: connectNative を識別子として直接参照しています`);
+      }
+    }
+
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+
+  if (allowed && !resolvedCount) {
+    errors.push(`${label}: ${ALLOWED_NATIVE_HOST} を呼ぶ connectNative がありません`);
+  }
+  return { errors, resolvedCount };
+}
+
+/** src/shared/mcpprotocol.ts の AST から `export const MCP_HOST_NAME = '...'` の値を取り出す */
+function readProtocolHostName(srcDir) {
+  const protocolPath = join(srcDir, 'shared', 'mcpprotocol.ts');
+  if (!existsSync(protocolPath)) return undefined;
+  const sf = parseSource(protocolPath, readFileSync(protocolPath, 'utf8'));
+  for (const stmt of sf.statements) {
+    if (!ts.isVariableStatement(stmt)) continue;
+    const isExported = stmt.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+    if (!isExported) continue;
+    for (const decl of stmt.declarationList.declarations) {
+      if (ts.isIdentifier(decl.name) && decl.name.text === 'MCP_HOST_NAME' && decl.initializer) {
+        return staticString(decl.initializer);
+      }
+    }
+  }
+  return undefined;
+}
+
+/** src の connectNative は background/mcpbridge.ts の 1 ファイルだけ。引数は MCP_HOST_NAME の定数だけ */
 function checkNativeSource(srcDir) {
   const errors = [];
-  const protocolPath = join(srcDir, 'shared', 'mcpprotocol.ts');
-  const protocol = existsSync(protocolPath) ? readFileSync(protocolPath, 'utf8') : '';
-  const hostName = /export const MCP_HOST_NAME = (["'])([^"'\n]*)\1/.exec(protocol)?.[2];
+  const hostName = readProtocolHostName(srcDir);
   if (hostName === undefined) errors.push('src/shared/mcpprotocol.ts に MCP_HOST_NAME の定数がありません');
-  const resolve = (arg) => (arg === 'MCP_HOST_NAME' ? hostName : undefined);
+  const resolveArg = (arg) => {
+    const expr = unwrapExpr(arg);
+    return ts.isIdentifier(expr) && expr.text === 'MCP_HOST_NAME' ? hostName : undefined;
+  };
   let bridgeFound = false;
   for (const f of walk(srcDir)) {
     if (!/\.(ts|tsx)$/.test(f)) continue;
     const rel = relative(srcDir, f).split(sep).join('/');
     const text = readFileSync(f, 'utf8');
-    if (!/\bconnectNative\b/.test(text)) continue;
-    if (rel !== 'background/mcpbridge.ts') {
-      errors.push(`src/${rel}: connectNative を使っています (使ってよいのは background/mcpbridge.ts だけです)`);
-      continue;
+    const sf = parseSource(f, text);
+    const allowed = rel === 'background/mcpbridge.ts';
+    if (allowed) bridgeFound = true;
+    const res = inspectNativeAst(sf, `src/${rel}`, { allowed, resolveArg });
+    if (!allowed && res.errors.length) {
+      errors.push(...res.errors.map((e) => `${e} (使ってよいのは background/mcpbridge.ts だけです)`));
+    } else {
+      errors.push(...res.errors);
     }
-    bridgeFound = true;
-    errors.push(...nativeCallErrors(text, `src/${rel}`, resolve));
   }
   if (!bridgeFound) errors.push('src/background/mcpbridge.ts に connectNative の呼び出しがありません');
   return errors;
 }
 
 /**
- * Native Messaging (v86)。dist で connectNative を使うのは background.js だけで、呼ぶホスト名は ALLOWED_NATIVE_HOST だけ。
- * esbuild は定数を展開しないので、dist では同じファイルの定数 (MCP_HOST_NAME) を引く。srcDir を渡すと src も同じ決まりで確かめる。
- * 見つけられないもの: 値を実行時に組み立てる書き方、connectNative を別の名前に入れてから呼ぶ書き方。
- * src 側は、引数を MCP_HOST_NAME だけに限って防ぐ。どちらも、コードレビューで確かめる
+ * Native Messaging (v86)。TypeScript の AST で dist と src を検査する。
+ * dist で connectNative を使うのは background.js だけ、src は background/mcpbridge.ts だけ。
+ * 呼ぶホスト名は ALLOWED_NATIVE_HOST だけに限る。添字アクセス・動的キー・分割代入・別名への代入も検出する。
  */
 export function checkNativeMessaging(distDir, srcDir) {
   const errors = [];
@@ -210,18 +444,35 @@ export function checkNativeMessaging(distDir, srcDir) {
     if (!/\.(js|mjs|html)$/.test(f)) continue;
     const rel = relative(distDir, f).split(sep).join('/');
     const text = readFileSync(f, 'utf8');
-    if (!/\bconnectNative\b/.test(text)) continue;
-    if (rel !== 'background.js') {
-      errors.push(`${rel}: connectNative を使っています (使ってよいのは background.js だけです)`);
+    if (f.endsWith('.html')) {
+      const htmlErrors = [];
+      for (const m of text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
+        const sf = parseSource(`${rel}.js`, m[1]);
+        htmlErrors.push(...inspectNativeAst(sf, rel, { allowed: false, resolveArg: () => undefined }).errors);
+      }
+      if (htmlErrors.length) {
+        errors.push(...htmlErrors);
+      } else if (/\bconnectNative\b/.test(text)) {
+        errors.push(`${rel}: connectNative を使っています (使ってよいのは background.js だけです)`);
+      }
       continue;
     }
-    backgroundFound = true;
-    const defs = stringConstants(text);
-    const resolve = (arg) => {
-      const literal = STRING_LITERAL.exec(arg);
-      return literal ? literal[2] : defs.get(arg);
+    const sf = parseSource(f, text);
+    const allowed = rel === 'background.js';
+    if (allowed) backgroundFound = true;
+    const defs = allowed ? collectStringConstants(sf) : new Map();
+    const resolveArg = (arg) => {
+      const lit = staticString(arg);
+      if (lit !== undefined) return lit;
+      const expr = unwrapExpr(arg);
+      return ts.isIdentifier(expr) ? defs.get(expr.text) : undefined;
     };
-    errors.push(...nativeCallErrors(text, rel, resolve));
+    const res = inspectNativeAst(sf, rel, { allowed, resolveArg });
+    if (!allowed && res.errors.length) {
+      errors.push(...res.errors.map((e) => `${e} (使ってよいのは background.js だけです)`));
+    } else {
+      errors.push(...res.errors);
+    }
   }
   if (!backgroundFound) errors.push('dist/background.js に connectNative の呼び出しがありません');
   if (srcDir) errors.push(...checkNativeSource(srcDir));

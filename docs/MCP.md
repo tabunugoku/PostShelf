@@ -98,7 +98,7 @@ HTTP に対応していないクライアントから `node postshelf-mcp.mjs st
 | Tool (読み取り) | `list_folders` | フォルダのツリーと件数 (`accountId` で絞り込み可) |
 | Tool (読み取り) | `search_posts` | 本文・投稿者・フォルダ・期間・メディア有無で絞り込み (最大 200 件、カーソル対応) |
 | Tool (読み取り) | `get_post` | 1 ポストの全項目 (引用元を含む) |
-| Resource (読み取り) | `postshelf://export` | `exportData()` と同じ形式の全データ JSON |
+| Resource (読み取り) | `postshelf://export` | `exportData()` と同じ形式の全データ JSON (上限 100 MiB。超える場合は `search_posts` のページ送りか、設定の「エクスポート」を使ってください) |
 | Tool (書き込み) | `create_folder` | フォルダを作成 (3 段上限などの制約に従う) |
 | Tool (書き込み) | `add_to_folders` | 保存済みポストをフォルダに追加 (1 回 500 件まで) |
 | Tool (書き込み) | `remove_from_folders` | 保存済みポストからフォルダを外す (1 回 500 件まで) |

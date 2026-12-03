@@ -13,10 +13,15 @@ jobs:
         with:
           node-version: lts/*
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mcp/package-lock.json
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - name: Check built dist/ and src/
+        run: npm run check:dist
       # AI エージェント連携 (v86) の Native Messaging ホスト。拡張機能とは別の npm の依存を持つ
       - name: Install mcp/ dependencies
         working-directory: mcp

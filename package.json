@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
+    "check:dist": "node scripts/dist-check.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "package": "node scripts/package.mjs",

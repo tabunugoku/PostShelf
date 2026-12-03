@@ -420,7 +420,7 @@ footer p{max-width:46em}
 <section class="sec" style="padding-top:0"><div class="wrap priv">
   <div class="bezel rv"><div class="core">
     <h2><span class="ja"><span class="ph">PostShelf 自身は、</span><span class="ph">保存したポストを</span><span class="ph">外に送りません。</span></span><span class="en">PostShelf itself never sends your saved posts out.</span></h2>
-    <p class="sub" style="margin-bottom:0"><span class="ja">PostShelf 自身は、初期設定では外部サーバーへ何も送らず、解析も、アカウント登録もありません。初期値がオフの設定は 2 つだけです。「新しいバージョンを確かめる」をオンにすると、GitHub にバージョン番号を問い合わせます。「AI エージェント連携」をオンにして AI エージェントを接続すると、そのエージェントが読み取ったデータを外部の AI サービスへ送ることがあります。ソースコードは MIT ライセンスで公開しています。</span><span class="en">By default, PostShelf sends nothing to external servers, runs no analytics, and needs no sign-up. Two settings are off by default. "Check for new versions" asks GitHub for the latest version number. "AI agent connection" lets a connected AI agent send the data it reads to an external AI service. The source code is public under the MIT License.</span></p>
+    <p class="sub" style="margin-bottom:0"><span class="ja">PostShelf 自身は、初期設定では外部サーバーへ何も送らず、解析も、アカウント登録もありません。外部と通信しうる機能は 2 つだけで、どちらも初期設定はオフです。「新しいバージョンを確かめる」をオンにすると、GitHub にバージョン番号を問い合わせます。「AI エージェント連携」をオンにして AI エージェントを接続すると、そのエージェントが読み取ったデータを外部の AI サービスへ送ることがあります。ソースコードは MIT ライセンスで公開しています。</span><span class="en">By default, PostShelf sends nothing to external servers, runs no analytics, and needs no sign-up. Only two optional features can communicate outside your browser, and both are off by default. "Check for new versions" asks GitHub for the latest version number. "AI agent integration" lets a connected AI agent send the data it reads to an external AI service. The source code is public under the MIT License.</span></p>
   </div></div>
   <div class="bezel rv d1"><div class="core">
     <h3 style="margin-bottom:14px;font-size:20px"><span class="ja"><span class="ph">求める権限は、</span><span class="ph">これだけです</span></span><span class="en">These are all the permissions it asks for</span></h3>
@@ -430,6 +430,7 @@ footer p{max-width:46em}
       <li><code>sidePanel</code><span><span class="ja">サイドパネルで開く</span><span class="en">Opens in the side panel</span></span></li>
       <li><code>x.com</code> <code>twitter.com</code><span><span class="ja">この 2 つのサイトでだけ動く</span><span class="en">Runs only on these two sites</span></span></li>
       <li><code>pbs.twimg.com</code><span><span class="ja">画像のキャッシュを使うと決めたときだけ許可する (任意)</span><span class="en">Only if you choose to cache images (optional)</span></span></li>
+      <li><code>nativeMessaging</code><span><span class="ja">AI エージェント連携を使うと決めたときだけ許可する (任意)</span><span class="en">Only if you choose to enable AI agent integration (optional)</span></span></li>
     </ul>
   </div></div>
 </div></section>
