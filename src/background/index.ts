@@ -3,6 +3,14 @@ import { getSettings, onSettingsChanged, type ActionMode } from '../shared/setti
 import { afterPostsRemoved, cachePostById } from '../shared/cacheops';
 import { runStorageMigration } from '../shared/storage';
 import { AUTO_CAP, FullTextQueue, MANUAL_CAP, cleanupAtStartup, cleanupLegacyTabs, manualItems } from './fulltext';
+import { McpBridge } from './mcpbridge';
+import { isTrustedControlSender } from './mcpsender';
+
+// AI エージェント連携 (MCP、v86)。設定がオンで権限があるときだけ、ホストへ接続する (src/background/mcpbridge.ts)
+const mcpBridge = new McpBridge();
+const startMcpBridge = () => {
+  void mcpBridge.start().catch(() => {});
+};
 
 // 長いポストの全文の取得 (v24)。保存した時点で、たたまれたポストのページを裏のタブで開いて読む (src/background/fulltext.ts)
 const fullText = new FullTextQueue();
@@ -38,6 +46,11 @@ chrome.runtime.onStartup?.addListener(apply);
 onSettingsChanged((s) => {
   if (s.actionMode !== lastActionMode) void applyMode(s.actionMode);
 });
+// 接続の開始は、起動・インストール・ブラウザの起動のたびに試す。設定の変更は、mcpBridge が自分で購読する
+startMcpBridge();
+chrome.runtime.onInstalled.addListener(startMcpBridge);
+chrome.runtime.onStartup?.addListener(startMcpBridge);
+
 
 /** 全文の取得の依頼 (設定がオフなら、キューが何もしない)。save: 保存した 1 件 / auto: 自動取り込みで取り込んだ分 (最大 30 件) / manual: 設定の「いま取得する」(最大 50 件) */
 function requestFullText(
@@ -60,8 +73,36 @@ function requestFullText(
   }
 }
 
+/** 管理画面から来る AI エージェント連携の制御メッセージ */
+const MCP_CONTROL_TYPES: readonly unknown[] = ['mcpStatus', 'mcpConnect', 'mcpDisconnect', 'mcpRotateToken'];
+
+/** 管理画面の接続の制御。結果には、今の接続の状態 (トークンを含む) を付けて返す */
+async function handleMcpControl(type: string, force: boolean): Promise<Record<string, unknown>> {
+  // force は、管理画面の「つなぎ直す」の明示クリックだけが付ける (既定は、つながっていれば何もしない)
+  if (type === 'mcpConnect') await mcpBridge.connect(force);
+  else if (type === 'mcpDisconnect') await mcpBridge.disconnect();
+  const ok = type === 'mcpRotateToken' ? await mcpBridge.rotateToken() : true;
+  return { ok, status: mcpBridge.getStatus() };
+}
+
 // x.com のポップオーバーからの「サイドパネルで開く」。content script からは直接開けないので、ユーザー操作の直後にここで開く
-chrome.runtime.onMessage.addListener((msg, sender) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  // 管理画面の AI エージェント連携の節から (mcpStatus / mcpConnect / mcpDisconnect / mcpRotateToken)。非同期に応答する
+  const mcpType = msg?.type;
+  if (MCP_CONTROL_TYPES.includes(mcpType)) {
+    // 管理画面とサイドパネルからだけ受ける。それ以外には、トークンも接続の状態も返さない (src/background/mcpsender.ts)
+    const pageUrls = [chrome.runtime.getURL('manager.html'), chrome.runtime.getURL('sidepanel.html')];
+    const selfOrigin = chrome.runtime.getURL('').replace(/\/$/, '');
+    if (!isTrustedControlSender(sender, chrome.runtime.id, pageUrls, selfOrigin)) {
+      sendResponse({ ok: false, error: 'forbidden' });
+      return false;
+    }
+    const run = mcpType === 'mcpStatus'
+      ? Promise.resolve({ ok: true, status: mcpBridge.getStatus() })
+      : handleMcpControl(mcpType, msg?.force === true);
+    void run.then(sendResponse, (error: unknown) => sendResponse({ ok: false, error: String(error) }));
+    return true;
+  }
   if (msg?.type === 'migrateStorage') migrateStorage();
   // 画像のキャッシュ (オフなら何もしない) と、保存から外したポストの画像の掃除
   if (msg?.type === 'cacheImages' && typeof msg.tweetId === 'string' && typeof msg.accountId === 'string') void cachePostById(msg.tweetId, msg.accountId).catch(() => {});

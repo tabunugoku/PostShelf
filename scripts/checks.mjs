@@ -8,6 +8,8 @@ export const REQUIRED_PERMISSIONS = ['storage', 'unlimitedStorage', 'sidePanel']
 export const REQUIRED_HOST_PERMISSIONS = ['https://x.com/*', 'https://twitter.com/*'];
 /** 任意の権限 (利用者が許可したときだけ使う。画像のキャッシュ用)。permissions の optional は使わない */
 export const OPTIONAL_HOST_PERMISSIONS = ['https://pbs.twimg.com/*'];
+/** 任意の権限 (AI エージェント連携 v86。設定をオンにしたときだけ求める)。src/shared/permissions.ts の NATIVE_MESSAGING_PERMISSIONS と同じ */
+export const OPTIONAL_PERMISSIONS = ['nativeMessaging'];
 /** コードの中の fetch などで、絶対 URL の文字列を直接渡してよいホスト */
 export const ALLOWED_NETWORK_HOSTS = ['x.com', 'twitter.com', 'pbs.twimg.com'];
 /** ホストごとではなく、この URL だけを許す通信 (更新の確認 v73。`src/shared/links.ts` の RELEASES_API_URL と同じ) */
@@ -52,8 +54,8 @@ export function checkPermissions(manifest) {
   if (!same(manifest.optional_host_permissions, OPTIONAL_HOST_PERMISSIONS)) {
     errors.push(`optional_host_permissions が現在の一覧と違います: ${JSON.stringify(manifest.optional_host_permissions)}`);
   }
-  if (manifest.optional_permissions && manifest.optional_permissions.length > 0) {
-    errors.push(`optional_permissions は使いません: ${JSON.stringify(manifest.optional_permissions)}`);
+  if (!same(manifest.optional_permissions ?? [], OPTIONAL_PERMISSIONS)) {
+    errors.push(`optional_permissions が現在の一覧と違います: ${JSON.stringify(manifest.optional_permissions)}`);
   }
   return errors;
 }

@@ -6,6 +6,9 @@ import { getSettings, onSettingsChanged, resetSettings, restoreSettings, updateA
 import { countAllData, exportData, importData, listFolders, type DataCounts } from '../shared/storage';
 import { Confirm, Sentences, TypeToConfirm } from './ui';
 import { ImageCacheSection } from './ImageCache';
+import { McpSection } from './McpSection';
+import { releaseMcpPermissionIfOff, requestMcpPermission, sendControl } from './mcpControl';
+import { hasNativeMessagingPermission } from '../shared/permissions';
 import { SavedContext } from './settingsSaved';
 import { reportStorageError } from './errorBus';
 import { FullTextSection } from './FullText';
@@ -122,15 +125,28 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
       reportStorageError();
       return;
     }
+    // 保存値にかかわらず、接続を切り、任意の権限 nativeMessaging も返す (残存権限を確実に掃除する)
+    await sendControl('mcpDisconnect');
+    await releaseMcpPermissionIfOff();
     load();
     setCacheKey((n) => n + 1);
     void refreshCacheView();
     onApplied();
     // 直後の 5 秒間は、初期化前の設定に戻せる
+    // 連携がオンに戻る設定なら、権限は取り消しのクリックの中で求める (最初の await より前に呼ぶ)
+    const saved = (backup.mcp ?? backup.settings) as { mcpBridge?: unknown } | undefined;
+    const restoreMcp = saved?.mcpBridge === true;
     onNotice(t('settingsResetDone'), async () => {
+      // 連携を戻すときだけ権限を求める。拒否されたら、連携をオフにした値を 1 回で戻す (権限なしでオンにしない)
+      const permission = restoreMcp ? requestMcpPermission() : null;
+      let granted = true;
       try {
-        await restoreSettings(backup);
+        granted = permission ? await permission.granted : true;
+        // 保存の直前 (同じロックの中) に権限をもう一度確かめる。無ければ、連携をオフにした値で戻す
+        await restoreSettings(backup, permission ? () => hasNativeMessagingPermission() : undefined);
       } catch {
+        // 保存できなかったときは、この操作で新しく得た権限だけを返す
+        if (permission && granted) await permission.release();
         reportStorageError();
         return;
       }
@@ -138,6 +154,12 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
       setCacheKey((n) => n + 1);
       void refreshCacheView();
       onApplied();
+      // 連携がオフに戻ったら、別の画面で残っていた接続と任意の権限も返す (オフの復元だけでは権限は残るため)
+      const after = await getSettings().catch(() => null);
+      if (after && !after.mcpBridge) {
+        await sendControl('mcpDisconnect');
+        await releaseMcpPermissionIfOff();
+      }
     });
   };
   const openDeleteAll = async () => {
@@ -372,6 +394,7 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
           </label>
         </div>
       </fieldset>
+      <McpSection reloadKey={cacheKey} />
       {heading('info', 'groupInfo')}
       <fieldset class="setting-group">
         <legend>{t('healthTitle')}</legend>

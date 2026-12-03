@@ -7,6 +7,10 @@ import * as settings from '../src/shared/settings';
 import * as selectors from '../src/shared/selectors';
 import * as popover from '../src/content/popover';
 
+/** 設定を読む呼び出しか (getSettings は settings と mcpSettings をまとめて読む) */
+const readsSettings = (keys: unknown): boolean =>
+  keys === 'settings' || (Array.isArray(keys) && keys.includes('settings'));
+
 const health = vi.hoisted(() => ({ broken: false, notify: () => {} }));
 vi.mock('../src/content/domwatch', () => ({ watchBody: () => () => {} }));
 vi.mock('../src/content/health', () => ({
@@ -71,7 +75,7 @@ it.each([
   const responses: (() => void)[] = [];
   vi.spyOn(chrome.storage.local, 'get').mockImplementation((keys: unknown) => {
     const snapshot = get(keys as string);
-    if (keys !== 'settings') return snapshot;
+    if (!readsSettings(keys)) return snapshot;
     return new Promise((resolve) => {
       responses.push(async () => resolve(await snapshot));
     });

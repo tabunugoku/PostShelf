@@ -16,3 +16,6 @@ export const RELEASES_URL = `${REPO_URL}/releases/latest`;
  * 設定でオンにしたときだけ GET で読む。`scripts/checks.mjs` の ALLOWED_NETWORK_URLS と同じ文字列にする
  */
 export const RELEASES_API_URL = 'https://api.github.com/repos/tabunugoku/PostShelf/releases/latest';
+
+/** AI エージェント連携 (MCP) の導入ガイド。ホストが未登録のときの案内で、ブラウザが開くだけ (拡張自身は通信しない) */
+export const MCP_GUIDE_URL = `${REPO_URL}/blob/main/docs/MCP.md`;

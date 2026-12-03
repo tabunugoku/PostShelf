@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { crc32, extensionIdFromKey, idFromDoc, listZip, makeZip } from '../scripts/lib.mjs';
 import {
-  ALLOWED_NETWORK_URLS, LOCALES, OPTIONAL_HOST_PERMISSIONS, REQUIRED_HOST_PERMISSIONS, REQUIRED_PERMISSIONS, checkCssFontsInZip, checkKeyId, checkLocales, checkManifestFilesInZip, checkNoRemoteCode, checkPermissions,
+  ALLOWED_NETWORK_URLS, LOCALES, OPTIONAL_HOST_PERMISSIONS, OPTIONAL_PERMISSIONS, REQUIRED_HOST_PERMISSIONS, REQUIRED_PERMISSIONS, checkCssFontsInZip, checkKeyId, checkLocales, checkManifestFilesInZip, checkNoRemoteCode, checkPermissions,
   checkReleaseNotes, checkVersion, cssFontUrls, manifestFiles,
 } from '../scripts/checks.mjs';
 
@@ -61,8 +61,10 @@ describe('v13-C-3: release checks', () => {
     const withHost = { ...manifest, optional_host_permissions: [...manifest.optional_host_permissions, 'https://example.invalid/*'] };
     expect(checkPermissions(withHost)).toHaveLength(1);
     expect(checkPermissions({ ...manifest, optional_host_permissions: undefined })).toHaveLength(1);
+    expect(manifest.optional_permissions).toEqual(OPTIONAL_PERMISSIONS);
     expect(checkPermissions({ ...manifest, optional_permissions: ['tabs'] })).toHaveLength(1);
-    expect(checkPermissions({ ...manifest, optional_permissions: [] })).toEqual([]);
+    expect(checkPermissions({ ...manifest, optional_permissions: [] })).toHaveLength(1);
+    expect(checkPermissions({ ...manifest, optional_permissions: undefined })).toHaveLength(1);
   });
   it('all 8 locales have the same keys and placeholders (and a broken one is reported)', () => {
     const all = Object.fromEntries(LOCALES.map((l: string) => [l, JSON.parse(read(`static/_locales/${l}/messages.json`))]));

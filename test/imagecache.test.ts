@@ -570,6 +570,6 @@ describe('permissions in the manifest', () => {
     expect(manifest.permissions).toEqual(['storage', 'unlimitedStorage', 'sidePanel']);
     expect(manifest.host_permissions).toEqual(['https://x.com/*', 'https://twitter.com/*']);
     expect(manifest.optional_host_permissions).toEqual(['https://pbs.twimg.com/*']);
-    expect(manifest.optional_permissions).toBeUndefined();
+    expect(manifest.optional_permissions).toEqual(['nativeMessaging']);
   });
 });
