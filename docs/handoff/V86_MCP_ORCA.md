@@ -16,12 +16,12 @@
 ## 2. 体制
 | 役割 | 担当 | Orca での形 |
 |---|---|---|
-| 統括: 設計、開発の指揮、スキルの取捨選択、Task の分割と spec、コミット、PR | Gemini 4 Neon | Run のコーディネーター (`antigravity`) |
+| 統括: 設計、開発の指揮、スキルの取捨選択、Task の分割と spec、コミット、PR | Gemini 4 Neon | Run のコーディネーター (`antigravity` / `--model gemini-4-neon-high`) |
 | 実装 | Claude Haiku | ワーカー: `--agent claude --model claude-haiku-5-5` |
-| 敵対的レビュー | GPT-6.2 Sol | ワーカー: `--agent codex --model <Sol のモデル ID>` |
+| 敵対的レビュー | GPT-6.2 Sol | ワーカー: `--agent codex --model gpt-6.2-sol` (2026-12-26 まで) |
 | 承認、実機の確認、main へのマージ | 利用者 | — |
 
-**Sol の契約は 12 月の途中で切れる。** 切れる日は利用者に聞いて、この表の下に書き足す。その日以降の敵対的レビューは Neon が受け持つ。ただし、統括の会話の中ではやらず、`--agent antigravity` の**別のワーカー**として起動する。そのワーカーには設計の経緯を渡さず、差分・`CLAUDE.md`・計画の本文だけを読ませる (書いた側の見方に引きずられないため)。
+**Sol の契約は 2026-12-26 で切れる。** 契約終了後の敵対的レビューは Neon が受け持つ。ただし、統括の会話の中ではやらず、`--agent antigravity --model gemini-4-neon-high` の**別のワーカー**として起動する (`~/.gemini/antigravity-cli/settings.json` には既定モデルの明示設定がないため、モデル ID を明示指定する)。そのワーカーには設計の経緯を渡さず、差分・`CLAUDE.md`・計画の本文だけを読ませる (書いた側の見方に引きずられないため)。
 
 決まり:
 - **コミットと push は Neon が行う。** ワーカーはコミットしない。1 項目 1 コミットにそろえ、各コミットで `npm run typecheck`・`npm test`・`npm run build` が通るようにする
@@ -90,6 +90,9 @@ spec は、それだけで完結させる (ワーカーはこの指示書も計�
 
 ## 8. 未確定のこと
 - T0 の結果 (任意の権限で足りるか)
-- Sol のモデル ID (CLAUDE.md の旧体制では `gpt-6.1-sol`。6.2 の ID は利用者に確かめる) と、Neon のモデル ID (`antigravity` の既定が Gemini 4 Neon かどうか)
-- Sol の契約の終了日
 - Edge・Chromium への対応 (今回は Chrome だけ。`install --browser` で後から足す)
+
+確定済み (2026-12-03):
+- Sol の契約終了日: 2026-12-26
+- Sol のモデル ID: `gpt-6.2-sol` (`~/.codex/models_cache.json` で確認)
+- Neon のモデル ID: `gemini-4-neon-high` (`agy models` で確認。`~/.gemini/antigravity-cli/settings.json` に既定モデルの明示設定がないため、`--agent antigravity --model gemini-4-neon-high` を明示指定する)
