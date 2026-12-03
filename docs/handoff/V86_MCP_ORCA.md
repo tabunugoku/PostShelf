@@ -89,10 +89,13 @@ spec は、それだけで完結させる (ワーカーはこの指示書も計�
 - **CLAUDE.md の「守ること」全体**: 外部通信 (ホストは外へ送らない)、文言は `t()` 経由、実在のアカウントや本文を使っていないか、X の DOM や API に触れていないか
 
 ## 8. 未確定のこと
-- T0 の結果 (任意の権限で足りるか)
 - Edge・Chromium への対応 (今回は Chrome だけ。`install --browser` で後から足す)
 
 確定済み (2026-12-03):
+- T0 実機確認の結果 (3 点すべて OK。任意の権限 `optional_permissions: ["nativeMessaging"]` の方針で確定):
+  1. `chrome.permissions.request({ permissions: ['nativeMessaging'] })` の許可直後に、拡張の再読み込みなしで service worker の `chrome.runtime.connectNative` が `function` になり接続・通信できた
+  2. Windows の `.cmd` 経由で Node (`process.execPath`) が起動し、ping/pong が通った (実測 `argv` には `chrome-extension://<id>/` と `--parent-window=0` が渡るため、`mcp/src/cli.ts` はこれらを通常起動の引数として受け入れる必要がある)
+  3. ポートを開いたまま無通信で 134 秒放置しても service worker は停止せず (同一インスタンス ID・同一ホスト PID)、`port.disconnect()` でホストは `stdin end` により即終了した
 - Sol の契約終了日: 2026-12-26
 - Sol のモデル ID: `gpt-6.2-sol` (`~/.codex/models_cache.json` で確認)
 - Neon のモデル ID: `gemini-4-neon-high` (`agy models` で確認。`~/.gemini/antigravity-cli/settings.json` に既定モデルの明示設定がないため、`--agent antigravity --model gemini-4-neon-high` を明示指定する)
