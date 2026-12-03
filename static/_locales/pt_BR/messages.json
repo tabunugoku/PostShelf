@@ -1730,5 +1730,52 @@
   "demoResUncheckParent": {"message":"Ao desmarcar A, C e G, que estão dentro dela, também saem. Se não sobrar nenhuma, o post vai para \"Sem categoria\" (não é excluído)."},
   "demoResMove": {"message":"Ao mover C (com G) para dentro de B, os posts de C e G saem de A e entram em B. Os que também estão em outra pasta dentro de A continuam em A."},
   "demoResDelete": {"message":"Ao excluir C, G, que está dentro dela, também é excluída (G não sobe de nível). O post continua em A."},
-  "demoNoFolder": {"message":"C já foi excluída. Clique em \"Recomeçar\" para trazê-la de volta."}
+  "demoNoFolder": {"message":"C já foi excluída. Clique em \"Recomeçar\" para trazê-la de volta."},
+  "mcpSection": {"message":"Integração com agentes de IA (MCP)"},
+  "mcpEnable": {"message":"Ativar integração com agentes de IA"},
+  "mcpEnableDesc": {"message":"Recurso opcional para usuários avançados. Quando ativado, o PostShelf inicia um servidor MCP local em 127.0.0.1 para que agentes de IA possam ler suas postagens salvas e pastas. Agentes conectados podem enviar os dados lidos para serviços de IA externos."},
+  "mcpPermNote": {"message":"Ao ativar, o Chrome solicita permissão (nativeMessaging) para se comunicar com o host no seu computador. Ao desativar, essa permissão é removida."},
+  "mcpPermDenied": {"message":"Não foi possível ativar porque a permissão para se comunicar com o host foi negada. Ative novamente e conceda a permissão."},
+  "mcpAllowWrite": {"message":"Permitir que agentes de IA organizem pastas"},
+  "mcpAllowWriteDesc": {"message":"Quando ativado, os agentes podem criar pastas e adicionar ou remover postagens salvas de pastas. Eles não excluem itens, não renomeiam pastas nem gerenciam contas."},
+  "mcpPortLabel": {"message":"Porta"},
+  "mcpPortNote": {"message":"O padrão é 17322. Alterar esse valor reconecta o host."},
+  "mcpTailscale": {"message":"Permitir conexões via Tailscale"},
+  "mcpTailscaleDesc": {"message":"Quando ativado, o host também escuta no IP Tailscale deste computador, além de 127.0.0.1. Ele nunca escuta em 0.0.0.0."},
+  "mcpStatusLabel": {"message":"Status da conexão"},
+  "mcpStatusConnecting": {"message":"Conectando…"},
+  "mcpStatusConnected": {"message":"Conectado"},
+  "mcpStatusDisconnected": {"message":"Parado"},
+  "mcpStatusNotInstalled": {"message":"O host não está registrado"},
+  "mcpStatusPortInUse": {
+    "message": "A porta $PORT$ já está em uso por outro aplicativo ou outro perfil do Chrome",
+    "placeholders": {
+      "port": {
+        "content": "$1",
+        "example": "17322"
+      }
+    }
+  },
+  "mcpStatusPermMissing": {"message":"Falta permissão para se comunicar com o host"},
+  "mcpStatusError": {
+    "message": "Erro de conexão: $DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1",
+        "example": "Connection closed"
+      }
+    }
+  },
+  "mcpGuideHint": {"message":"Primeiro, registre o host no seu computador."},
+  "mcpGuideLink": {"message":"Abrir guia de configuração"},
+  "mcpGuideLinkAria": {"message":"Abrir guia de configuração (abre em uma nova guia)"},
+  "mcpUrlLabel": {"message":"URL de conexão"},
+  "mcpTokenLabel": {"message":"Token de acesso"},
+  "mcpTokenShow": {"message":"Mostrar"},
+  "mcpTokenHide": {"message":"Ocultar"},
+  "mcpCopy": {"message":"Copiar"},
+  "mcpCopied": {"message":"Copiado"},
+  "mcpTokenRotate": {"message":"Gerar novo token"},
+  "mcpTokenRotateConfirm": {"message":"Gerar um novo token de acesso? Os agentes de IA já configurados não conseguirão se conectar até que você atualize o token."},
+  "mcpReconnect": {"message":"Reconectar"}
 }

@@ -1730,5 +1730,52 @@
   "demoResUncheckParent": {"message":"Décocher A retire aussi C et G, qui sont dessous. S’il ne reste aucun dossier, le post passe dans « Non classés » (il n’est pas supprimé)."},
   "demoResMove": {"message":"Déplacer C (avec G) sous B retire ses posts de A et les place dans B. Ceux qui sont aussi dans un autre dossier sous A restent dans A."},
   "demoResDelete": {"message":"Supprimer C supprime aussi G, qui est dessous (G ne remonte pas d’un niveau). Le post reste dans A."},
-  "demoNoFolder": {"message":"C est déjà supprimé. Cliquez sur « Recommencer » pour le rétablir."}
+  "demoNoFolder": {"message":"C est déjà supprimé. Cliquez sur « Recommencer » pour le rétablir."},
+  "mcpSection": {"message":"Intégration d’agents IA (MCP)"},
+  "mcpEnable": {"message":"Activer l’intégration d’agents IA"},
+  "mcpEnableDesc": {"message":"Fonctionnalité facultative pour utilisateurs avancés. Lorsqu’elle est activée, PostShelf démarre un serveur MCP local sur 127.0.0.1 afin que des agents IA puissent lire vos publications enregistrées et vos dossiers. Les agents connectés peuvent envoyer les données lues à des services d’IA externes."},
+  "mcpPermNote": {"message":"Lors de l’activation, Chrome demande l’autorisation (nativeMessaging) de communiquer avec l’hôte sur votre ordinateur. La désactivation retire cette autorisation."},
+  "mcpPermDenied": {"message":"Impossible d’activer, car l’autorisation de communiquer avec l’hôte a été refusée. Réactivez l’option et accordez l’autorisation."},
+  "mcpAllowWrite": {"message":"Autoriser les agents IA à organiser les dossiers"},
+  "mcpAllowWriteDesc": {"message":"Lorsqu’elle est activée, les agents peuvent créer des dossiers et ajouter ou retirer des publications enregistrées des dossiers. Ils ne peuvent ni supprimer d’éléments, ni renommer de dossiers, ni gérer les comptes."},
+  "mcpPortLabel": {"message":"Port"},
+  "mcpPortNote": {"message":"La valeur par défaut est 17322. La modifier reconnecte l’hôte."},
+  "mcpTailscale": {"message":"Autoriser les connexions via Tailscale"},
+  "mcpTailscaleDesc": {"message":"Lorsqu’elle est activée, l’hôte écoute aussi sur l’adresse IP Tailscale de cet ordinateur en plus de 127.0.0.1. Il ne se lie jamais à 0.0.0.0."},
+  "mcpStatusLabel": {"message":"État de la connexion"},
+  "mcpStatusConnecting": {"message":"Connexion…"},
+  "mcpStatusConnected": {"message":"Connecté"},
+  "mcpStatusDisconnected": {"message":"Arrêté"},
+  "mcpStatusNotInstalled": {"message":"L’hôte n’est pas enregistré"},
+  "mcpStatusPortInUse": {
+    "message": "Le port $PORT$ est déjà utilisé par une autre application ou un autre profil Chrome",
+    "placeholders": {
+      "port": {
+        "content": "$1",
+        "example": "17322"
+      }
+    }
+  },
+  "mcpStatusPermMissing": {"message":"Autorisation de communiquer avec l’hôte manquante"},
+  "mcpStatusError": {
+    "message": "Erreur de connexion : $DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1",
+        "example": "Connection closed"
+      }
+    }
+  },
+  "mcpGuideHint": {"message":"Commencez par enregistrer l’hôte sur votre ordinateur."},
+  "mcpGuideLink": {"message":"Ouvrir le guide de configuration"},
+  "mcpGuideLinkAria": {"message":"Ouvrir le guide de configuration (s’ouvre dans un nouvel onglet)"},
+  "mcpUrlLabel": {"message":"URL de connexion"},
+  "mcpTokenLabel": {"message":"Jeton d’accès"},
+  "mcpTokenShow": {"message":"Afficher"},
+  "mcpTokenHide": {"message":"Masquer"},
+  "mcpCopy": {"message":"Copier"},
+  "mcpCopied": {"message":"Copié"},
+  "mcpTokenRotate": {"message":"Régénérer le jeton"},
+  "mcpTokenRotateConfirm": {"message":"Régénérer le jeton d’accès ? Les agents IA déjà configurés ne pourront plus se connecter tant que vous n’aurez pas mis à jour le jeton."},
+  "mcpReconnect": {"message":"Reconnecter"}
 }

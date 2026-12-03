@@ -16,10 +16,10 @@
 
 | キー | ja | en |
 |---|---|---|
-| mcpSection | AI エージェント連携 (MCP) | AI agent integration (MCP) |
+| mcpSection | AI エージェント連携（MCP） | AI agent integration (MCP) |
 | mcpEnable | AI エージェント連携を使う | Enable AI agent integration |
-| mcpEnableDesc | 上級者向けの任意機能です。オンにすると、この PC のローカルホスト (127.0.0.1) で MCP サーバーを起動し、AI エージェントから保存済みのポストやフォルダを読み取れるようにします。接続したエージェントが、読み取ったデータを外部の AI サービスへ送ることがあります。 | Optional feature for advanced users. When enabled, PostShelf starts a local MCP server on 127.0.0.1 so AI agents can read your saved posts and folders. Connected agents may send the data they read to external AI services. |
-| mcpPermNote | オンにするとき、Chrome が PC 上のホストと通信するための権限 (nativeMessaging) の許可を求めます。オフにすると、この許可は外れます。 | When you turn this on, Chrome asks for permission (nativeMessaging) to communicate with the host on your computer. Turning it off removes this permission. |
+| mcpEnableDesc | 上級者向けの任意機能です。オンにすると、この PC のローカルホスト（127.0.0.1）で MCP サーバーを起動し、AI エージェントから保存済みのポストやフォルダを読み取れるようにします。接続したエージェントが、読み取ったデータを外部の AI サービスへ送ることがあります。 | Optional feature for advanced users. When enabled, PostShelf starts a local MCP server on 127.0.0.1 so AI agents can read your saved posts and folders. Connected agents may send the data they read to external AI services. |
+| mcpPermNote | オンにするとき、Chrome が PC 上のホストと通信するための権限（nativeMessaging）の許可を求めます。オフにすると、この許可は外れます。 | When you turn this on, Chrome asks for permission (nativeMessaging) to communicate with the host on your computer. Turning it off removes this permission. |
 | mcpPermDenied | ホストとの通信が許可されなかったため、オンにできませんでした。もう一度オンにして許可してください。 | Could not enable because permission to communicate with the host was denied. Turn it on again and allow the permission. |
 | mcpAllowWrite | AI エージェントにフォルダ分けを許す | Allow AI agents to organize folders |
 | mcpAllowWriteDesc | オンにすると、エージェントが新しいフォルダの作成と、保存済みポストのフォルダへの出し入れを行えます。削除・名前変更・アカウントの操作は行いません。 | When enabled, agents can create folders and add or remove saved posts from folders. They cannot delete items, rename folders, or manage accounts. |
