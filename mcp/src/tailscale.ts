@@ -16,7 +16,12 @@ const TAILSCALE_IPV4_SECOND_MAX = 127;
 const TAILSCALE_IPV6_PREFIX = [0xfd7a, 0x115c, 0xa1e4];
 
 /** ホストが `tailscale` を探すときの候補 (Windows は PATH に無いことがあるので既定の場所も見る) */
-const TAILSCALE_COMMANDS = ['tailscale', 'C:\\Program Files\\Tailscale\\tailscale.exe'];
+const TAILSCALE_COMMANDS = [
+  'tailscale',
+  'C:\\Program Files\\Tailscale\\tailscale.exe',
+  // macOS の GUI 版 (App Store・公式パッケージ) に同梱された CLI
+  '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
+];
 
 /** `tailscale status --json` を待つ上限 (ms)。長く待つと Chrome の接続開始が遅れる */
 export const TAILSCALE_STATUS_TIMEOUT_MS = 2000;
@@ -105,10 +110,15 @@ export function isAllowedClientAddress(address: string | undefined): boolean {
  * allowedIps (`tailscale status` の Self.TailscaleIPs) があれば、それに一致するものだけを返す。
  * 無いときは範囲 (100.64.0.0/10 など) で判定する。
  */
-export function detectTailscaleIps(interfaces: InterfaceMap = osNetworkInterfaces(), allowedIps?: string[]): string[] {
+export function detectTailscaleIps(
+  interfaces: InterfaceMap = osNetworkInterfaces(),
+  allowedIps?: string[],
+  nameFilter?: RegExp,
+): string[] {
   const allowed = allowedIps ? new Set(allowedIps.map(canonicalIp)) : undefined;
   const found = new Set<string>();
-  for (const entries of Object.values(interfaces)) {
+  for (const [name, entries] of Object.entries(interfaces)) {
+    if (nameFilter && !nameFilter.test(name)) continue;
     for (const entry of entries ?? []) {
       const matches = allowed ? allowed.has(canonicalIp(entry.address)) : isTailscaleAddress(entry.address);
       if (matches) found.add(entry.address);
@@ -117,39 +127,75 @@ export function detectTailscaleIps(interfaces: InterfaceMap = osNetworkInterface
   return [...found];
 }
 
+/** Tailscale の仮想インターフェース名 (Windows の "Tailscale"、Linux/macOS の "tailscale0" など) */
+const TAILSCALE_INTERFACE_NAME = /tailscale/i;
+
+/**
+ * コマンドに渡す環境変数。macOS では、候補のどのコマンドにも TAILSCALE_BE_CLI=1 を付ける
+ * (GUI 版の CLI は、これが無いと GUI 側として起動してしまうため)。ほかの OS は既定の環境のまま (undefined)。
+ */
+export function tailscaleCommandEnv(): NodeJS.ProcessEnv | undefined {
+  if (process.platform !== 'darwin') return undefined;
+  return { ...process.env, TAILSCALE_BE_CLI: '1' };
+}
+
 /** 既定のコマンド実行。標準出力を文字列で返し、失敗・時間切れは reject する */
 export const runTailscaleCommand: TailscaleRunner = (command, args, timeoutMs) =>
   new Promise((resolve, reject) => {
-    execFile(command, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+    const options = {
+      timeout: timeoutMs,
+      windowsHide: true,
+      maxBuffer: 4 * 1024 * 1024,
+      env: tailscaleCommandEnv(),
+    };
+    execFile(command, args, options, (error, stdout) => {
       if (error) reject(error);
       else resolve(stdout);
     });
   });
 
-/** `tailscale status --json` から MagicDNS の名前と自分の Tailscale IP を読む。CLI が使えなければ undefined */
+/** 実行ファイルが見つからなかったときのエラーコード (この時だけ次の候補と範囲によるフォールバックへ進む) */
+const COMMAND_NOT_FOUND = 'ENOENT';
+
+/**
+ * `tailscale status --json` から MagicDNS の名前と自分の Tailscale IP を読む。
+ * 全ての候補が見つからなかった (ENOENT) ときだけ undefined を返す。
+ * 実行はできたが失敗・時間切れ、または JSON が読めないときは、信頼できる結果として IP を空にする。
+ * IP は Tailscale の範囲に入るものだけを残す (CLI の出力も信用しきらない)。
+ */
 export async function readTailscaleStatus(
   runner: TailscaleRunner = runTailscaleCommand,
   timeoutMs: number = TAILSCALE_STATUS_TIMEOUT_MS,
 ): Promise<{ dnsName?: string; ips: string[] } | undefined> {
   for (const command of TAILSCALE_COMMANDS) {
+    let stdout: string;
     try {
-      const stdout = await runner(command, ['status', '--json'], timeoutMs);
+      stdout = await runner(command, ['status', '--json'], timeoutMs);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === COMMAND_NOT_FOUND) continue;
+      // 起動はできたが失敗・時間切れ。範囲によるフォールバックはせず、IP は無いものとして扱う
+      return { dnsName: undefined, ips: [] };
+    }
+    try {
       const parsed = JSON.parse(stdout) as { Self?: { DNSName?: unknown; TailscaleIPs?: unknown } };
       const rawName = typeof parsed.Self?.DNSName === 'string' ? parsed.Self.DNSName.replace(/\.$/, '') : '';
       const rawIps = Array.isArray(parsed.Self?.TailscaleIPs) ? parsed.Self.TailscaleIPs : [];
-      const ips = rawIps.filter((ip): ip is string => typeof ip === 'string' && isIP(canonicalIp(ip)) !== 0);
+      const ips = rawIps.filter(
+        (ip): ip is string => typeof ip === 'string' && isIP(unmapIPv4(ip.trim())) !== 0 && isTailscaleAddress(ip),
+      );
       return { dnsName: rawName || undefined, ips };
     } catch {
-      // 次の候補を試す
+      // 実行はできたが読めない。報告を信用せず、IP は無いものとして扱う
+      return { dnsName: undefined, ips: [] };
     }
   }
   return undefined;
 }
 
 /**
- * Tailscale の状態を組み立てる。`tailscale status` が使えて Self.TailscaleIPs があるときは、
- * インターフェースのうちその IP に一致するものだけを使う (CGNAT 100.64/10 の別用途への誤 bind を防ぐ)。
- * 状態が取れないときは範囲による判定にフォールバックする。
+ * Tailscale の状態を組み立てる。`tailscale status` が実行できたときは、その Self.TailscaleIPs だけを信頼する
+ * (空なら未接続として bind 先は無し。CGNAT 範囲の別用途 IP へ誤って bind しないため)。
+ * コマンドが見つからなかったときだけ、Tailscale らしい名前のインターフェースに限って範囲で判定する。
  */
 export async function resolveTailscaleInfo(
   runner: TailscaleRunner = runTailscaleCommand,
@@ -157,6 +203,6 @@ export async function resolveTailscaleInfo(
   timeoutMs: number = TAILSCALE_STATUS_TIMEOUT_MS,
 ): Promise<TailscaleInfo> {
   const status = await readTailscaleStatus(runner, timeoutMs);
-  const ips = detectTailscaleIps(interfaces, status && status.ips.length > 0 ? status.ips : undefined);
-  return { ips, dnsName: status?.dnsName };
+  if (!status) return { ips: detectTailscaleIps(interfaces, undefined, TAILSCALE_INTERFACE_NAME) };
+  return { ips: detectTailscaleIps(interfaces, status.ips), dnsName: status.dnsName };
 }

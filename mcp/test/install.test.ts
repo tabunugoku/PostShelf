@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MCP_EXTENSION_ID, MCP_HOST_NAME } from '../../src/shared/mcpprotocol.js';
-import { WINDOWS_REGISTRY_KEY, install, isMissingRegistryKey, uninstall, type InstallEnv } from '../src/install.js';
+import { WINDOWS_REGISTRY_KEY, install, uninstall, type InstallEnv } from '../src/install.js';
 
 const EXPECTED_ORIGIN = `chrome-extension://${MCP_EXTENSION_ID}/`;
 const FAKE_EXEC_PATH_WIN = 'C:\\Program Files\\nodejs\\node.exe';
@@ -17,8 +17,11 @@ let home: string;
 let localAppData: string;
 let scriptPath: string;
 let regCalls: string[][];
+/** 登録の削除 (removeRegistryKey) を呼んだ回数 */
+let removeCalls: number;
 
 beforeEach(() => {
+  removeCalls = 0;
   root = mkdtempSync(join(tmpdir(), 'postshelf-mcp-install-'));
   home = join(root, 'home');
   localAppData = join(root, 'LocalAppData');
@@ -45,6 +48,9 @@ function envFor(platform: NodeJS.Platform, execPath: string): InstallEnv {
     scriptPath,
     runReg: async (args) => {
       regCalls.push(args);
+    },
+    removeRegistryKey: async () => {
+      removeCalls++;
     },
     log: () => undefined,
   };
@@ -81,7 +87,7 @@ describe('Windows', () => {
     expect(WINDOWS_REGISTRY_KEY.startsWith('HKCU\\')).toBe(true);
   });
 
-  it('消す: reg delete と配置したファイルを消し、設定は残す', async () => {
+  it('消す: 登録の削除を 1 回呼び、配置したファイルを消し、設定は残す', async () => {
     await install(envFor('win32', FAKE_EXEC_PATH_WIN));
     const configFile = join(home, '.postshelf-mcp', 'config.json');
     mkdirSync(join(home, '.postshelf-mcp'), { recursive: true });
@@ -90,7 +96,9 @@ describe('Windows', () => {
     regCalls = [];
     await uninstall(envFor('win32', FAKE_EXEC_PATH_WIN));
 
-    expect(regCalls).toEqual([['delete', WINDOWS_REGISTRY_KEY, '/f']]);
+    // 登録の有無は PowerShell の終了コードで判定するので、reg.exe は使わない
+    expect(removeCalls).toBe(1);
+    expect(regCalls).toEqual([]);
     expect(existsSync(join(localAppData, 'PostShelf', 'mcp', 'postshelf-mcp.cmd'))).toBe(false);
     expect(existsSync(configFile)).toBe(true);
   });
@@ -165,29 +173,22 @@ describe('Windows の強化', () => {
     expect(cmd).toContain(`"${execPath}"`);
   });
 
-  it('reg delete の権限などの失敗は握りつぶさず伝える', async () => {
-    await install(envFor('win32', FAKE_EXEC_PATH_WIN));
+  it('起動用の .cmd は UTF-8 のコードページに切り替え、BOM なしで書く', async () => {
+    const result = await install(envFor('win32', FAKE_EXEC_PATH_WIN));
+    const raw = readFileSync(result.launcherPath);
+    const cmd = raw.toString('utf8');
+    expect(raw.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf]))).toBe(false);
+    expect(cmd.startsWith('@echo off')).toBe(true);
+    expect(cmd).toContain('chcp 65001 >nul');
+  });
+
+  it('登録の削除が失敗したら、ファイルには触らず例外を伝える', async () => {
+    const installed = await install(envFor('win32', FAKE_EXEC_PATH_WIN));
     const env = envFor('win32', FAKE_EXEC_PATH_WIN);
-    env.runReg = async () => {
-      throw Object.assign(new Error('Command failed'), { stderr: 'ERROR: Access is denied.' });
+    env.removeRegistryKey = async () => {
+      throw Object.assign(new Error('レジストリの登録を消せませんでした (終了コード 1)'), { code: 1 });
     };
-    await expect(uninstall(env)).rejects.toThrow('Command failed');
-  });
-
-  it('キーが無いという reg の失敗は正常として扱う (英語・日本語)', async () => {
-    for (const stderr of [
-      'ERROR: The system was unable to find the specified registry key or value.',
-      'エラー: 指定されたレジストリ キーまたは値が見つかりません。',
-    ]) {
-      const env = envFor('win32', FAKE_EXEC_PATH_WIN);
-      env.runReg = async () => {
-        throw Object.assign(new Error('Command failed'), { stderr });
-      };
-      await expect(uninstall(env)).resolves.toBeUndefined();
-    }
-  });
-
-  it('isMissingRegistryKey は stderr が無いエラーを「キー無し」とみなさない', () => {
-    expect(isMissingRegistryKey(new Error('boom'))).toBe(false);
+    await expect(uninstall(env)).rejects.toThrow('終了コード 1');
+    expect(existsSync(installed.manifestPath)).toBe(true);
   });
 });

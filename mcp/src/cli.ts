@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { format } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { MCP_MAX_PORT, MCP_MIN_PORT } from '../../src/shared/mcpprotocol.js';
 import { defaultConfigDir, createLogger } from './config.js';
 import { defaultInstallEnv, install, uninstall, type InstallEnv } from './install.js';
 import { runNativeHost } from './host.js';
@@ -19,10 +20,43 @@ export function parseMode(args: string[]): CliMode {
   return (SUBCOMMANDS as readonly string[]).includes(first) ? (first as Subcommand) : 'native';
 }
 
+/**
+ * stdio モードの明示ポート。`--port <N>` または `--port=N` を優先し、無ければ環境変数 POSTSHELF_MCP_PORT。
+ * 無ければ undefined (候補が複数あるときは、接続先を選ばずに案内する)。形が不正なら例外にする。
+ */
+export function parseStdioPort(args: string[], env: NodeJS.ProcessEnv): number | undefined {
+  let raw: string | undefined;
+  // 接続先を 2 通りに読めないよう、--port は 1 回だけ (`--port N` と `--port=N` の混在も含む)
+  const portFlags = args.filter((arg) => arg === '--port' || arg.startsWith('--port='));
+  if (portFlags.length > 1) throw new Error('--port は 1 回だけ指定してください');
+  const index = args.indexOf('--port');
+  const inline = args.find((arg) => arg.startsWith('--port='));
+  if (index >= 0) {
+    // `--port` の後ろに値が無い (次が別のフラグ) のは、黙って無視せずエラーにする
+    raw = args[index + 1];
+    if (raw === undefined || raw.startsWith('--')) throw new Error('--port の後ろにポート番号を指定してください');
+  } else if (inline !== undefined) {
+    raw = inline.slice('--port='.length);
+  }
+  if (raw === undefined) {
+    // 環境変数は、空なら無いものとして扱う (フラグの値は空でも不正として扱う)
+    const fromEnv = env.POSTSHELF_MCP_PORT;
+    if (fromEnv === undefined || fromEnv.trim() === '') return undefined;
+    raw = fromEnv;
+  }
+  // 数字だけの形に限る (Number の緩い変換で 17011.0 や 1e4 を通さないため)
+  const port = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isInteger(port) || port < MCP_MIN_PORT || port > MCP_MAX_PORT) {
+    throw new Error(`ポート番号が正しくありません: ${raw}`);
+  }
+  return port;
+}
+
 /** main の依存。テストでは各処理と出力先を差し替えて、どれが呼ばれたかを確かめる */
 export interface CliDeps {
   native: () => Promise<void>;
-  stdio: () => Promise<void>;
+  /** 接続先の明示ポート (省略可) を受けて、stdio の中継を始める */
+  stdio: (port?: number) => Promise<void>;
   install: () => Promise<void>;
   uninstall: () => Promise<void>;
   /** ログの出力先 (stderr と log.txt)。stdio・Native Messaging の間は console もここへ流す */
@@ -44,12 +78,13 @@ export function defaultDeps(scriptPath: string = fileURLToPath(import.meta.url))
         output: process.stdout,
         log: (message, secret) => logger(message, secret),
       }),
-    stdio: () =>
+    stdio: (port) =>
       runStdioRelay({
         configDir,
         input: process.stdin,
         output: process.stdout,
         log: (message) => logger(message),
+        port,
       }),
     install: () => install(env()).then(() => undefined),
     uninstall: () => uninstall(env()),
@@ -87,7 +122,7 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         await deps.uninstall();
         return 0;
       case 'stdio':
-        await withConsoleRedirected(deps.log, deps.stdio);
+        await withConsoleRedirected(deps.log, () => deps.stdio(parseStdioPort(argv.slice(2), process.env)));
         return 0;
       case 'native':
         await withConsoleRedirected(deps.log, deps.native);
@@ -120,11 +155,22 @@ function isEntryPoint(): boolean {
   }
 }
 
+/** stdout に残っている書き込みが流れ切るのを待つ (終了で応答が切れないようにする) */
+export function flushStdout(): Promise<void> {
+  return new Promise((resolve) => {
+    process.stdout.write('', () => resolve());
+  });
+}
+
 if (isEntryPoint()) {
   main(process.argv).then(
-    (code) => process.exit(code),
-    (error: unknown) => {
+    async (code) => {
+      await flushStdout();
+      process.exit(code);
+    },
+    async (error: unknown) => {
       process.stderr.write(`致命的なエラー: ${(error as Error).message}\n`);
+      await flushStdout();
       process.exit(1);
     },
   );

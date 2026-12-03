@@ -88,20 +88,37 @@ describe('tailscale status の読み取り', () => {
     expect(runner).toHaveBeenCalledWith('tailscale', ['status', '--json'], 2000);
   });
 
-  it('実行に失敗したら undefined (次の候補も試す)', async () => {
+  it('見つからない (ENOENT) なら次の候補も試し、全部無ければ undefined', async () => {
     const runner = vi.fn(async () => {
-      throw new Error('not found');
+      throw Object.assign(new Error('not found'), { code: 'ENOENT' });
     });
     await expect(readTailscaleStatus(runner, 2000)).resolves.toBeUndefined();
-    expect(runner).toHaveBeenCalledTimes(2);
+    // 候補は 3 つ (PATH の tailscale、Windows の既定の場所、macOS の GUI 版の CLI)
+    expect(runner).toHaveBeenCalledTimes(3);
   });
 
-  it('JSON が壊れていたら undefined', async () => {
-    await expect(readTailscaleStatus(async () => '{ broken', 2000)).resolves.toBeUndefined();
+  it('時間切れや終了コードの失敗は、次の候補を試さず IP を空にする', async () => {
+    const runner = vi.fn(async () => {
+      throw Object.assign(new Error('timed out'), { code: 1, killed: true });
+    });
+    await expect(readTailscaleStatus(runner, 2000)).resolves.toEqual({ dnsName: undefined, ips: [] });
+    expect(runner).toHaveBeenCalledTimes(1);
+  });
+
+  it('実行はできたが JSON が壊れていたら、IP は無いものとして扱う', async () => {
+    await expect(readTailscaleStatus(async () => '{ broken', 2000)).resolves.toEqual({
+      dnsName: undefined,
+      ips: [],
+    });
   });
 
   it('TailscaleIPs に不正な値が入っていたら捨てる', async () => {
     const runner = async () => JSON.stringify({ Self: { TailscaleIPs: ['100.90.10.20', 42, 'not-an-ip'] } });
+    await expect(readTailscaleStatus(runner, 2000)).resolves.toEqual({ dnsName: undefined, ips: ['100.90.10.20'] });
+  });
+
+  it('TailscaleIPs に Tailscale の範囲外の IP が入っていたら捨てる', async () => {
+    const runner = async () => JSON.stringify({ Self: { TailscaleIPs: ['100.90.10.20', '8.8.8.8'] } });
     await expect(readTailscaleStatus(runner, 2000)).resolves.toEqual({ dnsName: undefined, ips: ['100.90.10.20'] });
   });
 });
@@ -134,15 +151,44 @@ describe('Self.TailscaleIPs との照合', () => {
     expect(info.ips).toEqual(['fd7a:115c:a1e4:0::5']);
   });
 
-  it('CLI が使えないときは範囲による判定にフォールバックする', async () => {
+  it('status が読めて Self.TailscaleIPs が空なら、CGNAT 範囲の IP も bind 対象にしない', async () => {
+    const info = await resolveTailscaleInfo(
+      async () => JSON.stringify({ Self: { DNSName: 'pc.example.ts.net.', TailscaleIPs: [] } }),
+      interfaces,
+      2000,
+    );
+    expect(info.ips).toEqual([]);
+  });
+
+  it('CLI が見つからないときは、Tailscale らしい名前のインターフェースだけ範囲で判定する', async () => {
+    // Tailscale 以外の名前のインターフェースに、CGNAT 範囲の IP があっても拾わない
+    const mixed = {
+      Tailscale: [
+        { address: '100.90.10.20', family: 'IPv4' },
+        { address: '100.100.1.1', family: 'IPv4' },
+        { address: 'fd7a:115c:a1e4:0::5', family: 'IPv6' },
+      ],
+      Ethernet: [{ address: '100.90.99.1', family: 'IPv4' }],
+    } as never;
     const info = await resolveTailscaleInfo(
       async () => {
-        throw new Error('not found');
+        throw Object.assign(new Error('not found'), { code: 'ENOENT' });
       },
-      interfaces,
+      mixed,
       2000,
     );
     expect(info.ips).toEqual(['100.90.10.20', '100.100.1.1', 'fd7a:115c:a1e4:0::5']);
     expect(info.dnsName).toBeUndefined();
+  });
+
+  it('CLI が失敗したときは範囲による判定にフォールバックしない', async () => {
+    const info = await resolveTailscaleInfo(
+      async () => {
+        throw Object.assign(new Error('exited with 1'), { code: 1 });
+      },
+      interfaces,
+      2000,
+    );
+    expect(info.ips).toEqual([]);
   });
 });

@@ -16,8 +16,21 @@ export const EXT_TO_HOST_MAX_BYTES = 64 * 1024 * 1024;
 /** 分割応答 1 件あたりのチャンク数の上限 (これを超える total は不正として拒否する) */
 export const MAX_CHUNK_COUNT = 4096;
 
-/** 分割応答を組み立てた後の合計文字数の上限 (メモリを守るため) */
-export const MAX_ASSEMBLED_CHARS = 128 * 1024 * 1024;
+/**
+ * 分割応答 1 個のチャンク (1 メッセージ) の UTF-8 バイト数の上限。拡張→ホストの 1 メッセージの上限 (64 MB) より小さく保つ。
+ */
+export const MAX_CHUNK_BYTES = 16 * 1024 * 1024;
+
+/**
+ * 分割応答 1 件を組み立てた後の UTF-8 バイト数の上限 (書き出し全体)。
+ * `postshelf://export` の本文は、JSON-RPC 応答の `contents[0].text` として JSON エスケープされ、最悪で約 2 倍になる。
+ * stdio.ts の応答上限 (256 MiB) の中に、エスケープと外側の JSON-RPC の枠が収まるよう 100 MiB に抑える
+ * (この値の 2 倍 + 枠 < MAX_RELAY_BODY_BYTES を test/native-chunk-size-limits.test.ts で確かめる)。
+ */
+export const MAX_ASSEMBLED_BYTES = 100 * 1024 * 1024;
+
+/** 待っている分割応答すべてを合わせた UTF-8 バイト数の上限 (同時に多くの応答で、メモリを使い切らないため)。組み立ての上限と同じ */
+export const MAX_CHUNK_BUDGET_BYTES = MAX_ASSEMBLED_BYTES;
 
 /** Native Messaging の 1 フレームを作る。4 バイト UInt32LE の長さ + UTF-8 JSON */
 export function encodeFrame(message: unknown): Buffer {
@@ -33,34 +46,62 @@ export function encodeFrame(message: unknown): Buffer {
 
 /**
  * 受信したバイト列を、長さの付いたフレームに切り分ける。
- * 1 回の data イベントで複数のフレームが届く場合も、途中で切れる場合も扱う。
+ * 長さの 4 バイトと本体は、届いたバイトを宛先の位置へ直接コピーする (届くたびに全体を連結し直さない)。
  * 長さが上限を超えるとフレームの位置を失うので例外にする。JSON が壊れたフレームは、位置は確かなので捨てて続ける。
  */
 export class FrameDecoder {
-  private buffer: Buffer = Buffer.alloc(0);
+  private readonly header = Buffer.alloc(4);
+  private headerFilled = 0;
+  /** 読み込み中のフレームの本体。ヘッダーを読み終えたときに長さ分だけ確保する */
+  private body: Buffer | undefined;
+  private bodyFilled = 0;
 
   /** @param onInvalid 壊れた JSON のフレームを捨てたときに理由を渡す (省略可) */
   constructor(private readonly onInvalid?: (reason: string) => void) {}
 
   /** バイト列を足し、取り出せた完全なメッセージを返す */
   push(chunk: Buffer): unknown[] {
-    this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk]);
     const messages: unknown[] = [];
-    while (this.buffer.length >= 4) {
-      const length = this.buffer.readUInt32LE(0);
-      if (length > EXT_TO_HOST_MAX_BYTES) {
-        throw new Error(`拡張からのメッセージが大きすぎます: ${length} バイト`);
+    let position = 0;
+    while (position < chunk.length) {
+      if (this.body === undefined) {
+        const take = Math.min(4 - this.headerFilled, chunk.length - position);
+        chunk.copy(this.header, this.headerFilled, position, position + take);
+        this.headerFilled += take;
+        position += take;
+        if (this.headerFilled < 4) break;
+        const length = this.header.readUInt32LE(0);
+        if (length > EXT_TO_HOST_MAX_BYTES) {
+          throw new Error(`拡張からのメッセージが大きすぎます: ${length} バイト`);
+        }
+        this.body = Buffer.alloc(length);
+        this.bodyFilled = 0;
+        this.headerFilled = 0;
       }
-      if (this.buffer.length < 4 + length) break;
-      const body = this.buffer.subarray(4, 4 + length).toString('utf8');
-      this.buffer = this.buffer.subarray(4 + length);
-      try {
-        messages.push(JSON.parse(body));
-      } catch {
-        this.onInvalid?.('JSON が壊れたフレームを捨てました');
+      const bodyLength = this.body.length;
+      if (this.bodyFilled < bodyLength) {
+        const take = Math.min(bodyLength - this.bodyFilled, chunk.length - position);
+        chunk.copy(this.body, this.bodyFilled, position, position + take);
+        this.bodyFilled += take;
+        position += take;
+      }
+      if (this.bodyFilled === bodyLength) {
+        this.completeFrame(messages);
       }
     }
     return messages;
+  }
+
+  /** 本体がそろったフレームを JSON として読む。壊れていれば捨てる */
+  private completeFrame(messages: unknown[]): void {
+    const body = this.body!;
+    this.body = undefined;
+    this.bodyFilled = 0;
+    try {
+      messages.push(JSON.parse(body.toString('utf8')));
+    } catch {
+      this.onInvalid?.('JSON が壊れたフレームを捨てました');
+    }
   }
 }
 
@@ -80,6 +121,22 @@ export class RpcTimeoutError extends Error {
   constructor(method: string, timeoutMs: number) {
     super(`拡張の応答がありません (${method}, ${timeoutMs} ms)`);
     this.name = 'RpcTimeoutError';
+  }
+}
+
+/** 同時に進行する RPC が上限に達しているときの例外 (要求は送らない) */
+export class RpcBusyError extends Error {
+  constructor() {
+    super('PostShelf の処理が混み合っています。少し待ってから、もう一度試してください');
+    this.name = 'RpcBusyError';
+  }
+}
+
+/** 拡張へ書く直前に送信の許可が無くなったため、送らずに拒否したときの例外 */
+export class RpcNotSentError extends Error {
+  constructor() {
+    super('拡張へ送る前に、資格情報か接続が無効になりました');
+    this.name = 'RpcNotSentError';
   }
 }
 
@@ -103,12 +160,38 @@ interface PendingRpc {
 interface ChunkBuffer {
   parts: Map<number, string>;
   total?: number;
-  chars: number;
+  /** 受け取ったチャンクの UTF-8 バイト数の合計 (全体の予算から引く量) */
+  bytes: number;
 }
+
+/** 送信待ちのフレームの上限 (件数・合計バイト)。超えた送信は拒否する */
+export const MAX_OUTBOX_FRAMES = 64;
+export const MAX_OUTBOX_BYTES = 8 * 1024 * 1024;
+
+/** 送信待ちの 1 件。rpc_request なら、その RPC の id (期限切れ・切断で外すため) */
+interface OutboxEntry {
+  rpcId?: string;
+  frame: Buffer;
+  /** 実際に書く直前に呼ぶ。false なら書かず、対応する RPC を拒否する */
+  beforeSend?: () => boolean;
+}
+
+/** RPC の送信オプション。beforeSend は、拡張へ書く直前 (背圧で待った後も含む) に 1 回呼ぶ */
+export interface RpcSendOptions {
+  beforeSend?: () => boolean;
+}
+
+/** 同時に進行できる RPC の数の上限。超えた要求は送らずに即座に拒否する (拡張の応答待ちが積み上がらないように) */
+export const MAX_IN_FLIGHT_RPCS = 32;
 
 export interface NativeConnectionOptions {
   input: Readable;
-  output: { write(chunk: Buffer): boolean };
+  /** stdout への書き込み。write が false を返したら、once('drain') を待ってから次のフレームを書く */
+  output: {
+    write(chunk: Buffer): boolean;
+    once?: (event: 'drain', listener: () => void) => unknown;
+    on?: (event: 'error', listener: () => void) => unknown;
+  };
   /** RPC 以外のメッセージ (config・rotate_token) を受ける */
   onMessage: (message: ExtensionToHostMessage) => void;
   /** stdin が閉じた (Chrome が切断した) ときに 1 回だけ呼ぶ */
@@ -116,8 +199,12 @@ export interface NativeConnectionOptions {
   /** 無視したメッセージなどをログに出す関数 (stdout には書かない) */
   log?: (message: string) => void;
   timeoutMs?: number;
-  /** 分割応答を組み立てる合計文字数の上限 (テストで小さくする) */
-  maxAssembledChars?: number;
+  /** 分割応答 1 件のチャンク 1 個の UTF-8 バイト数の上限 (テストで小さくする) */
+  maxChunkBytes?: number;
+  /** 分割応答 1 件を組み立てる UTF-8 バイト数の上限 (テストで小さくする) */
+  maxAssembledBytes?: number;
+  /** 待っている分割応答すべての UTF-8 バイト数の上限 (テストで小さくする) */
+  maxChunkBudgetBytes?: number;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -136,6 +223,10 @@ function isValidChunkPosition(index: unknown, total: unknown): boolean {
   );
 }
 
+function isValidTotal(total: unknown): total is number {
+  return Number.isInteger(total) && (total as number) >= 1 && (total as number) <= MAX_CHUNK_COUNT;
+}
+
 /**
  * stdin/stdout 上の Native Messaging 接続。
  * 拡張への RPC 要求を id で管理し、応答または分割応答を組み立てて返す。
@@ -144,14 +235,28 @@ export class NativeConnection {
   private readonly decoder: FrameDecoder;
   private readonly pending = new Map<string, PendingRpc>();
   private readonly chunks = new Map<string, ChunkBuffer>();
+  /** 待っている分割応答が使っている UTF-8 バイト数の合計 */
+  private chunkBytesInUse = 0;
   private closed = false;
+  /** stdout の背圧で、まだ書けていないフレーム (書いた順に送る) */
+  private readonly outbox: OutboxEntry[] = [];
+  /** 送信待ちのフレームの合計バイト数 */
+  private outboxBytes = 0;
+  /** stdout が満杯で、drain を待っている間 true */
+  private waitingDrain = false;
   private readonly timeoutMs: number;
-  private readonly maxAssembledChars: number;
+  private readonly maxChunkBytes: number;
+  private readonly maxAssembledBytes: number;
+  private readonly maxChunkBudgetBytes: number;
 
   constructor(private readonly options: NativeConnectionOptions) {
     this.timeoutMs = options.timeoutMs ?? MCP_RPC_TIMEOUT_MS;
-    this.maxAssembledChars = options.maxAssembledChars ?? MAX_ASSEMBLED_CHARS;
+    this.maxChunkBytes = options.maxChunkBytes ?? MAX_CHUNK_BYTES;
+    this.maxAssembledBytes = options.maxAssembledBytes ?? MAX_ASSEMBLED_BYTES;
+    this.maxChunkBudgetBytes = options.maxChunkBudgetBytes ?? MAX_CHUNK_BUDGET_BYTES;
     this.decoder = new FrameDecoder((reason) => this.options.log?.(reason));
+    // stdout の書き込みエラー (相手が閉じた等) は、接続の切断として扱う
+    this.options.output.on?.('error', () => this.close());
   }
 
   /** 受信を始める。stdin の終了で onClose を呼ぶ */
@@ -163,15 +268,70 @@ export class NativeConnection {
   }
 
   /** 拡張へメッセージを送る。上限超えは送らずに例外にする */
-  send(message: HostToExtensionMessage): void {
+  send(message: HostToExtensionMessage, rpcId?: string, beforeSend?: () => boolean): void {
     if (this.closed) throw new NativeClosedError();
-    this.options.output.write(encodeFrame(message));
+    const frame = encodeFrame(message);
+    if (this.outbox.length >= MAX_OUTBOX_FRAMES || this.outboxBytes + frame.length > MAX_OUTBOX_BYTES) {
+      throw new Error('拡張への送信待ちが上限を超えました');
+    }
+    this.outbox.push({ rpcId, frame, beforeSend });
+    this.outboxBytes += frame.length;
+    this.flushOutbox();
+  }
+
+  /** 送信待ちに残っている、指定 RPC の要求を外す (期限切れ・切断のあとに送らないため) */
+  private dropQueued(rpcId: string): void {
+    for (let index = this.outbox.length - 1; index >= 0; index--) {
+      const entry = this.outbox[index];
+      if (entry.rpcId !== rpcId) continue;
+      this.outbox.splice(index, 1);
+      this.outboxBytes -= entry.frame.length;
+    }
+  }
+
+  /** まだ送っていない RPC を、送らずに拒否する (待ちの記録とタイマーも片付ける) */
+  private rejectUnsent(id: string): void {
+    const entry = this.pending.get(id);
+    if (!entry) return;
+    this.finish(id);
+    entry.reject(new RpcNotSentError());
+  }
+
+  /**
+   * 送信キューを書けるだけ書く。write が false を返したら止め、drain の後に続きを書く。
+   * once が無い出力では待てないので、止めずに書き続ける (テストの模擬など)。
+   */
+  private flushOutbox(): void {
+    while (!this.waitingDrain && !this.closed && this.outbox.length > 0) {
+      const entry = this.outbox.shift() as OutboxEntry;
+      this.outboxBytes -= entry.frame.length;
+      // 背圧で待つ間に資格情報が無効になった要求は、書かずに拒否する (旧トークンの要求を拡張へ届けないため)
+      if (entry.beforeSend && !entry.beforeSend()) {
+        if (entry.rpcId !== undefined) this.rejectUnsent(entry.rpcId);
+        continue;
+      }
+      const writable = this.options.output.write(entry.frame);
+      if (!writable && this.options.output.once) {
+        this.waitingDrain = true;
+        this.options.output.once('drain', () => {
+          this.waitingDrain = false;
+          this.flushOutbox();
+        });
+      }
+    }
   }
 
   /** 拡張に RPC を 1 回送り、応答を待つ。分割応答は組み立ててから返す */
-  rpc<M extends McpRpcMethod>(method: M, params: McpRpcMap[M]['params']): Promise<unknown> {
+  rpc<M extends McpRpcMethod>(
+    method: M,
+    params: McpRpcMap[M]['params'],
+    options: RpcSendOptions = {},
+  ): Promise<unknown> {
     if (this.closed) return Promise.reject(new NativeClosedError());
+    if (this.pending.size >= MAX_IN_FLIGHT_RPCS) return Promise.reject(new RpcBusyError());
     const id = randomUUID();
+    // 拡張が保存・送信を止める期限を、ホストのタイムアウトと同じ絶対時刻で渡す
+    const deadlineMs = Date.now() + this.timeoutMs;
     return new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.finish(id);
@@ -179,7 +339,8 @@ export class NativeConnection {
       }, this.timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       try {
-        this.send({ type: 'rpc_request', id, method, params } as HostToExtensionMessage);
+        const message = { type: 'rpc_request', id, method, params, deadlineMs } as HostToExtensionMessage;
+        this.send(message, id, options.beforeSend);
       } catch (error) {
         this.finish(id);
         reject(error as Error);
@@ -197,6 +358,7 @@ export class NativeConnection {
       entry?.reject(new NativeClosedError());
     }
     this.chunks.clear();
+    this.chunkBytesInUse = 0;
     this.options.onClose();
   }
 
@@ -285,11 +447,22 @@ export class NativeConnection {
       this.failChunked(message.id, entry, new Error('分割応答のチャンクが重複しています'));
       return;
     }
-    buffer.chars += data.length;
-    if (buffer.chars > this.maxAssembledChars) {
+    // 上限は文字数ではなく UTF-8 のバイト数で数える (日本語などは 1 文字が複数バイトになるため)
+    const bytes = Buffer.byteLength(data, 'utf8');
+    if (bytes > this.maxChunkBytes) {
+      this.failChunked(message.id, entry, new Error('分割応答のチャンクが大きすぎます'));
+      return;
+    }
+    if (buffer.bytes + bytes > this.maxAssembledBytes) {
       this.failChunked(message.id, entry, new Error('分割応答が大きすぎます'));
       return;
     }
+    if (this.chunkBytesInUse + bytes > this.maxChunkBudgetBytes) {
+      this.failChunked(message.id, entry, new Error('待っている分割応答が多すぎます'));
+      return;
+    }
+    buffer.bytes += bytes;
+    this.chunkBytesInUse += bytes;
     buffer.parts.set(index as number, data);
     buffer.total = total as number;
     this.tryAssemble(message.id);
@@ -298,7 +471,7 @@ export class NativeConnection {
   private bufferFor(id: string): ChunkBuffer {
     let buffer = this.chunks.get(id);
     if (!buffer) {
-      buffer = { parts: new Map<number, string>(), chars: 0 };
+      buffer = { parts: new Map<number, string>(), bytes: 0 };
       this.chunks.set(id, buffer);
     }
     return buffer;
@@ -333,15 +506,16 @@ export class NativeConnection {
     entry.reject(error);
   }
 
-  /** 待ちの RPC とチャンクの後始末 (タイマーを止め、記録を消す) */
+  /** 待ちの RPC とチャンクの後始末 (タイマーを止め、記録と使っている予算を戻す) */
   private finish(id: string): void {
     const entry = this.pending.get(id);
     if (entry) clearTimeout(entry.timer);
     this.pending.delete(id);
-    this.chunks.delete(id);
+    this.dropQueued(id);
+    const buffer = this.chunks.get(id);
+    if (buffer) {
+      this.chunkBytesInUse -= buffer.bytes;
+      this.chunks.delete(id);
+    }
   }
-}
-
-function isValidTotal(total: unknown): total is number {
-  return Number.isInteger(total) && (total as number) >= 1 && (total as number) <= MAX_CHUNK_COUNT;
 }

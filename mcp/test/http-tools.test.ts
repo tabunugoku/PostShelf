@@ -245,9 +245,17 @@ describe('ツールの呼び出し', () => {
     expect(seen.at(-1)?.params).toEqual({ accountId: 'acc-me', tweetId: '1001' });
   });
 
-  it('get_post は数字でない tweetId を拒否する', async () => {
+  it('get_post は保存キーを壊す tweetId (空や「:」を含む) を拒否する', async () => {
+    const empty = await callTool(harness, 'get_post', { accountId: 'acc-me', tweetId: '' });
+    const colon = await callTool(harness, 'get_post', { accountId: 'acc-me', tweetId: 'a:b' });
+    expect(empty.isError).toBe(true);
+    expect(colon.isError).toBe(true);
+  });
+
+  it('get_post は数字でない tweetId も、保存キーを壊さなければ通す', async () => {
     const result = await callTool(harness, 'get_post', { accountId: 'acc-me', tweetId: 'abc' });
-    expect(result.isError).toBe(true);
+    expect(result.isError).toBe(false);
+    expect(seen.at(-1)?.params).toEqual({ accountId: 'acc-me', tweetId: 'abc' });
   });
 
   it('create_folder は名前と親を拡張へ渡す', async () => {
@@ -325,6 +333,7 @@ describe('待ち受けのアドレス', () => {
       getToken: () => 'x'.repeat(40),
       tailscale: false,
       tailscaleIps: ['100.90.10.20'],
+      instanceId: 'inst-tools-test',
       createMcpServer: () => new McpServer({ name: 'test', version: '0' }),
     });
     try {
@@ -342,6 +351,7 @@ describe('待ち受けのアドレス', () => {
       getToken: () => 'x'.repeat(40),
       tailscale: true,
       tailscaleIps: ['0.0.0.0', '::'],
+      instanceId: 'inst-tools-test',
       createMcpServer: () => new McpServer({ name: 'test', version: '0' }),
     });
     try {
@@ -351,23 +361,26 @@ describe('待ち受けのアドレス', () => {
     }
   });
 
-  it('接続元が範囲外なら、実際の接続でも 403', async () => {
+  it('接続元が範囲外なら、要求を読まずに接続を閉じる (応答は返さない)', async () => {
     const port = await freePort();
     const running = await startHttpServer({
       port,
       getToken: () => 'x'.repeat(40),
       tailscale: false,
       tailscaleIps: [],
+      instanceId: 'inst-tools-test',
       createMcpServer: () => new McpServer({ name: 'test', version: '0' }),
       isAllowedRemote: () => false,
     });
     try {
-      const response: RawResponse = await rawRequest({
-        port,
-        headers: { authorization: `Bearer ${'x'.repeat(40)}` },
-        body: '{}',
-      });
-      expect(response.status).toBe(403);
+      // 接続元の検査で destroy されるため、応答は読めない (ECONNRESET などで失敗する)
+      await expect(
+        rawRequest({
+          port,
+          headers: { authorization: `Bearer ${'x'.repeat(40)}` },
+          body: '{}',
+        }),
+      ).rejects.toThrow();
     } finally {
       await running.close();
     }
@@ -381,6 +394,7 @@ describe('待ち受けのアドレス', () => {
       getToken: () => 'x'.repeat(40),
       tailscale: false,
       tailscaleIps: [],
+      instanceId: 'inst-tools-test',
       createMcpServer: () => new McpServer({ name: 'test', version: '0' }),
     });
     const configDir = mkdtempSync(join(tmpdir(), 'postshelf-mcp-test-'));
@@ -395,5 +409,37 @@ describe('待ち受けのアドレス', () => {
       await blocker.close();
       rmSync(configDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('保存済みの長い ID', () => {
+  let harness: Harness;
+  beforeEach(async () => {
+    harness = await startHarness();
+  });
+  afterEach(async () => {
+    await stopHarness(harness);
+  });
+
+  it('256 文字の accountId は、ID の形式さえ満たせば通す', async () => {
+    const longId = 'a'.repeat(256);
+    const result = await callTool(harness, 'get_post', { accountId: longId, tweetId: '1' });
+    expect(result.isError).toBe(false);
+  });
+});
+
+describe('513 文字以上の保存済み ID', () => {
+  let harness: Harness;
+  beforeEach(async () => {
+    harness = await startHarness();
+  });
+  afterEach(async () => {
+    await stopHarness(harness);
+  });
+
+  it('600 文字の tweetId も、本文の上限の内では受理する', async () => {
+    const longId = 'b'.repeat(600);
+    const result = await callTool(harness, 'get_post', { accountId: 'acc-me', tweetId: longId });
+    expect(result.isError).toBe(false);
   });
 });
