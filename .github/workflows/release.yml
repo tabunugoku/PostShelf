@@ -20,6 +20,19 @@ jobs:
           node-version: lts/*
           cache: npm
       - run: npm ci
+      # AI エージェント連携 (v86) の Native Messaging ホストも、同じタグで確かめて添付する
+      - name: Install mcp/ dependencies
+        working-directory: mcp
+        run: npm ci
+      - name: mcp/ typecheck
+        working-directory: mcp
+        run: npm run typecheck
+      - name: mcp/ test
+        working-directory: mcp
+        run: npm test
+      - name: mcp/ build
+        working-directory: mcp
+        run: npm run build
       - name: Check that the tag matches the manifest version
         run: |
           manifest_version=$(node -p "require('./static/manifest.json').version")
@@ -35,7 +48,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          gh release create "${GITHUB_REF_NAME}" "release/postshelf-${version}.zip" \
+          gh release create "${GITHUB_REF_NAME}" "release/postshelf-${version}.zip" mcp/dist/postshelf-mcp.mjs \
             --title "PostShelf ${version}" \
             --notes-file "docs/releases/${GITHUB_REF_NAME}.md" \
             --verify-tag
