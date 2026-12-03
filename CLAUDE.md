@@ -24,7 +24,7 @@ v2〜v85 は実装済みで、バージョン 1.2.1 を公開済み (`docs/relea
 ## 技術スタック
 - アイコンは Tabler Icons (outline) をローカル同梱 (CDN 禁止: MV3 の CSP とプライバシーのため)
 - テスト: vitest + jsdom。x.com の DOM は `test/fixtures/*.html` に固定して検証
-- 権限は最小: `storage`, `unlimitedStorage`, `sidePanel`、host `https://x.com/*` `https://twitter.com/*`。画像キャッシュ用の `https://pbs.twimg.com/*` は、利用者が許可したときだけ使う任意の権限。`tabs` の権限は使わない。リモートコード/外部通信は禁止 (例外は「守ること」の更新の確認だけ。`npm run release:check` が検査する)
+- 権限は最小: `storage`, `unlimitedStorage`, `sidePanel`、host `https://x.com/*` `https://twitter.com/*`。画像キャッシュ用の `https://pbs.twimg.com/*` と、AI エージェント連携 (MCP) 用の `nativeMessaging` は、利用者が許可したときだけ使う任意の権限。`tabs` の権限は使わない。リモートコード/外部通信は禁止 (例外は「守ること」の更新の確認だけ。`npm run release:check` が検査する)
 
 ## データモデル (`src/shared/models.ts`)
 型 (`Folder` / `Account` / `Bookmark` と `snapshot` の全項目) は `src/shared/models.ts` と `docs/DATA_MODEL.md` を読む。
@@ -41,14 +41,15 @@ v2〜v85 は実装済みで、バージョン 1.2.1 を公開済み (`docs/relea
 - 自動スクロールによる取り込みは、ユーザーが確認ダイアログで同意して開始した取り込みに限る (速度を抑え、一時停止・停止ができ、X の制限を検知したら止める)。それ以外の自動スクロールは入れない。インストール直後・アカウント切替直後・ページを開いただけでは自動では始めない (案内を出すだけ)。実装は `src/content/autocollect.ts`。設定「自動取り込みを使う」をオフにすれば、案内も開始ボタンも出ない
 - 長いポストの全文の取得 (v24) は、上の自動スクロールの例外と同じ扱いの、もう 1 つの例外: **保存した時点で、X がたたんでいた (「さらに表示」がある) ポストのページを、裏のタブ (`active: false`) で開いて読み、閉じる**。間隔 (既定は 4〜8 秒・1 タブ。設定で「標準」にすると 2〜5 秒、同時に 1〜3 タブ。タブを開く間隔は 1 秒以上あける)・上限 (自動取り込みでは 1 回 30 件、「いま取得する」では 50 件)・止める条件 (X の制限の検知、連続 3 件の失敗) がある。上限と止める条件は、速さの設定にかかわらず同じ (X の制限は全タブを止める。連続 3 件の失敗は全タブで合算する)。設定「長いポストの全文を取得する」でオフにできる。タイムラインの「さらに表示」は押さない。いま見ているタブは移動も操作もしない。自動のスクロールもしない。実装は `src/background/fulltext.ts`。権限 (`tabs` など) は増やさない
 - 翻訳のボタン (「翻訳を表示」「原文を表示」) は押さない。原文は取らず、翻訳済みの印だけを保存する
-- 外部サーバーへの送信なし。解析/トラッキングなし (例外は次の更新の確認だけ)
+- 外部サーバーへの送信なし。解析/トラッキングなし (例外は次の更新の確認だけ。AI エージェント連携もホスト自体は外へ送らない)
 - 更新の確認 (v73) は、外部通信なしの方針の例外: 設定「新しいバージョンを確かめる」(既定はオフ) をオンにしたときだけ、`https://api.github.com/repos/tabunugoku/PostShelf/releases/latest` を GET で読む。Cookie もデータも送らない。読むのはバージョン番号 (`tag_name`) だけで、新しければ案内とリリースのページへのリンクを出す。ダウンロードと適用はしない (利用者が手で行う)。確かめるのは、管理画面・サイドパネルを開いたときに、前回から 24 時間以上たっていれば 1 回だけ。ポップアップは問い合わせず、前回の結果だけを出す (すぐ閉じられると、時刻だけ記録して 24 時間確かめなくなるため)。権限は増やさない。URL は `src/shared/links.ts` の 1 か所で決め、`release:check` はこの URL だけを外部通信として許す
+- AI エージェント連携 (MCP、v86) は、ローカルの Native Messaging を使う上級者向けの任意機能: 設定「AI エージェント連携を使う」(既定はオフ) をオンにし、利用者が任意の権限 `nativeMessaging` を許可したときだけ、background service worker から Native Messaging のホスト `com.tabunugoku.postshelf` を起動してデータを渡す。ホストは `127.0.0.1` と (設定でオンのときだけ) Tailscale の IP (`100.64.0.0/10`、`fd7a:115c:a1e4::/48`) でだけ待ち受け、`0.0.0.0` には bind しない。すべての要求に Bearer トークンを求め、`Origin` つきの要求や不正な `Host` を拒否する。トークンはホスト側だけに保存し、拡張には保存しない (`exportData()` にも含めない)。操作は読み取りとフォルダ分け (フォルダ作成・フォルダへの出し入れ) だけで、削除・名前変更・アカウント操作はしない。書き込みは設定「AI エージェントにフォルダ分けを許す」(既定はオフ) がオンのときだけ拡張側で許可する。外部サーバーへの送信なしの方針は変えないが、接続したエージェントが外部の AI サービスへデータを送ることがある旨を UI に明記する
 - 公開してはいけないもの: **実在のポスト (本文・投稿者名・アイコン) と、開発者自身のアカウント名を含むスクリーンショット、モックアップ、テスト、文書**。スクリーンショットとモックのサンプルは、架空のアカウント (`@me`、`@sample_*` など) と架空の本文だけを使う。`reports/` と `research_notes/` は Git に入れない (`.gitignore` 済み)
 - 不確かな X の DOM 構造は推測で断定せず、fixture とコメントで前提を明記する
 - 対応言語は 8 言語 (ja, en, zh_CN, zh_TW, ko, es, pt_BR, fr。`chrome.i18n`, `static/_locales/*`、`docs/I18N.md`)。UI 文字列は直書きせず `t()` 経由。`_locales` の文言は、ユーザーが選んだものだけ変える (編集の前に確認が出る)。足す・変える文言は、8 言語の案を `docs/V<番号>_TRANSLATIONS.md` に書いて提案し、勝手に `_locales` へ入れない。キーの集合と placeholders は 8 言語で一致させる (`test/i18n.test.ts`)
 
 ## コードとコメントの書き方
-Codex・クラウドのセッション・Claude Code のどれが書いても、同じ見た目にそろえる。
+どのエージェント (Gemini・Claude・Codex・クラウドのセッション) が書いても、同じ見た目にそろえる。
 
 - **整形**: インデントは 2 スペース、文末はセミコロン、文字列は単引用符 (`'...'`)。複数の文を 1 行に詰めない (`if (a) b(); c();` のような書き方、`;` でつないだ複数の文、1 行の長い JSX や三項演算子の入れ子)。1 行はおよそ 120 字まで。超えるときは、引数・属性・条件を 1 つずつ改行する。ただし、もとから長い 1 行の定数 (例: `DEFAULT_SETTINGS`) は、触る必要がなければ、そのままにする
 - **JSX**: 属性が 3 つ以上、またはイベントの処理が複数行になるときは、属性を 1 行に 1 つずつ書く。イベントの処理は `onClick={(e) => { ... }}` と、中を改行して書く
@@ -63,16 +64,22 @@ Codex・クラウドのセッション・Claude Code のどれが書いても、
 ## 進め方
 - 1 項目 1 コミット。各コミットで `npm run typecheck`・`npm test`・`npm run build` が通る状態を保つ。main へのマージは、ユーザーが指示したときだけ
 - 実機で確かめられないことは、`docs/MANUAL_TEST.md` に「実機未確認」のチェック項目として残す。実機で確かめたら、ユーザーが印をつける
-- 補助ツール (`.claude/`): スキル `ci` (CI の確認と成果物のダウンロード)、`codex-prompt` (Codex に渡すプロンプトの作成)、`codex-workflow` (Codex の起動から後片付けまでの手順)。`codex/` に Codex の起動とコミット計画の適用のスクリプト。フック `locales-guard.sh` が、`_locales` の編集の前に確認を求める
+- 補助ツール (`.claude/`): スキル `ci` (CI の確認と成果物のダウンロード)。フック `locales-guard.sh` が、claude ワーカーでの `_locales` の編集の前に確認を求める (旧体制の `.claude/skills/codex-workflow`・`codex-prompt` と `codex/` のスクリプトは使わない)
 
-## Codex との分担
-Codex もこのファイルを読む (`~/.codex/config.toml` の `project_doc_fallback_filenames`)。
+## 開発体制 (Orca のオーケストレーション)
+2026-12 から、Claude Code (Opus) と Codex の分担をやめ、Orca のオーケストレーションで動かす。Codex もこのファイルを読む (`~/.codex/config.toml` の `project_doc_fallback_filenames`)。
 
-- **役割**: Claude Code (Opus) は統括する。設計、モックアップ、Codex へのプロンプト、レビュー、品質の確認、リリースを受け持つ。Codex (`gpt-6.1-sol`) は実装を受け持ち、渡されたプロンプトの範囲だけを変える
-- **料金**: Claude と ChatGPT のサブスクの範囲で動かす。`ANTHROPIC_API_KEY`・`OPENAI_API_KEY` は使わない。Codex は ChatGPT のログイン (`codex login`) で動かす
-- **手順**: 起動・取り込み・レビュー・後片付けの手順と、codex exec の設定は、スキル `codex-workflow` (Opus が Codex に作業を渡すときに読み込む)
-- **コミットと push は Opus が行う**: Codex のサンドボックスでは `.git` が書けない (worktree に限らない Codex の仕様。push はネットワークも止められている)。プロンプトには「コミットと push はしない」と書く。サンドボックスは緩めない
-- **並行**: 互いに触るファイルが重ならない作業だけを並べる。最大 2 つから始める。作業ごとに別の worktree とブランチにし、Codex には、その作業のファイル以外を触らせない。完了の通知を受けてから次へ進む。終わっていない作業を前提に、統合も次の依頼もしない
+| 役割 | 担当 | Orca での形 |
+|---|---|---|
+| 統括 (設計、開発の指揮、スキルの取捨選択、Task の分割と spec、コミット、push、PR) | Gemini 4 Neon | Run のコーディネーター (`antigravity` / `--model gemini-4-neon-high`) |
+| 実装 | Claude Haiku | ワーカー (`--agent claude --model claude-haiku-5-5`)。Task ごとに `--worktree new-child` |
+| 敵対的レビュー | GPT-6.2 Sol (2026-12-26 まで)。契約終了後は Gemini 4 Neon | ワーカー (`--agent codex --model gpt-6.2-sol`)。契約終了後は `--agent antigravity --model gemini-4-neon-high` の別ワーカー |
+| 承認、実機の確認、main へのマージ | 利用者 | — |
+
+- **別ワーカーでのレビュー**: 契約終了後に Neon が敵対的レビューを受け持つときは、統括の会話の中では行わず、`--agent antigravity --model gemini-4-neon-high` の別ワーカーとして起動する。そのワーカーには設計の経緯を渡さず、差分・`CLAUDE.md`・計画の本文だけを読ませる
+- **コミットと push は統括 (Neon) が行う**: ワーカーにはコミットも push もさせない。spec には「コミットと push はしない」と書く。統括が差分を読んでから 1 項目 1 コミットにそろえ、各コミットで `npm run typecheck`・`npm test`・`npm run build` を通す
+- **`static/_locales` を変えるのは統括 (Neon) だけ**: 利用者が文言を承認したあとに限る。フック `locales-guard.sh` は claude ワーカーでしか働かないため、ほかのワーカーには `_locales` を触らせない
+- **並行**: 互いに触るファイルが重ならない Task だけを並べる。Task ごとに `--worktree new-child` で別の worktree にし、担当外のファイルを触らせない。完了の通知を受けてから次へ進む
 
 ## リリース
 手順とリリースノートの書き方は `.claude/rules/release.md` (リリースノートや版のファイルを触るときに読み込まれる)。紹介サイトの決まりは `.claude/rules/site.md`。拡張 ID は `static/manifest.json` の `key` で固定しているので、変えない。
