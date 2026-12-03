@@ -12,7 +12,7 @@ import {
 } from '../src/background/mcpbridge';
 import { getSettings, updateSettings, type Settings } from '../src/shared/settings';
 import * as storage from '../src/shared/storage';
-import type { Bookmark, Folder } from '../src/shared/models';
+import { INBOX_ID, type Bookmark, type Folder } from '../src/shared/models';
 import { installChromeMock } from './chrome-mock';
 import { seedBookmarks } from './stored-bookmarks';
 
@@ -300,7 +300,8 @@ describe('再接続', () => {
     const { deps, ports, timers } = setup();
     const bridge = new McpBridge(deps);
     await bridge.start();
-    ports[0].emit({ type: 'host_status', state: 'port_in_use', port: 17322, urls: [] });
+    const requestId = ports[0].posted.find((m) => m.type === 'config')?.requestId;
+    ports[0].emit({ type: 'host_status', requestId, state: 'port_in_use', port: 17322, urls: [] });
     ports[0].drop();
     await flush();
     expect(retryTimers(timers)).toHaveLength(0);
@@ -795,7 +796,8 @@ describe('接続の後始末と状態の通知 (指摘 3)', () => {
     await flush();
     expect(bridge.getStatus().state).toBe('connecting');
     expect(deps.clearTimer).not.toHaveBeenCalled();
-    ports[0].emit({ type: 'host_status', state: 'listening', port: 17322, urls: [], tailscaleIps: ['100.64.0.1'] });
+    const requestId = ports[0].posted.find((m) => m.type === 'config')?.requestId;
+    ports[0].emit({ type: 'host_status', requestId, state: 'listening', port: 17322, urls: [], tailscaleIps: ['100.64.0.1'] });
     await flush();
     expect(bridge.getStatus().state).toBe('connected');
   });
@@ -1542,3 +1544,105 @@ describe('トークンの世代・古い再接続・同期の期限 (第 10 回�
   });
 });
 
+describe('T7 最終レビューの回帰テスト', () => {
+  it('export_data が上限 (exportMaxBytes) を超えるときは、1 チャンクも送らず INTERNAL_ERROR を返す (Medium 1)', async () => {
+    await updateSettings({ mcpBridge: true });
+    data.accounts = { sample_a: { id: 'sample_a', handle: 'sample_a', lastSeenAt: 1 } };
+    seedBookmarks(data, [bookmark('1', 'sample_a', ['sample_p'], 10)]);
+    const { deps, ports } = setup();
+    deps.exportMaxBytes = 32;
+    const bridge = new McpBridge(deps);
+    await bridge.start();
+    const requestId = ports[0].posted.find((m) => m.type === 'config')?.requestId;
+    ports[0].emit({ type: 'host_status', requestId, state: 'listening', port: 17322, urls: [], token: 'sample-token-0000' });
+    await flush();
+    ports[0].posted.length = 0;
+
+    ports[0].emit({ type: 'rpc_request', id: 'exp-over', method: 'export_data', params: {} });
+    await flush();
+    expect(ports[0].posted.filter((m) => m.type === 'rpc_chunk')).toHaveLength(0);
+    const res = ports[0].posted.find((m) => m.type === 'rpc_response' && m.id === 'exp-over');
+    expect(res).toMatchObject({ ok: false, error: { code: 'INTERNAL_ERROR' } });
+    expect(res?.error?.message).toContain('100 MiB');
+  });
+
+  it('構成の切替中 (pendingConfigId あり) に届いた旧構成の自発通知で接続済みや旧 URL へ上書きしない (Low 1)', async () => {
+    await updateSettings({ mcpBridge: true, mcpPort: 17322 });
+    const { deps, ports, state } = setup();
+    const bridge = new McpBridge(deps);
+    await bridge.start();
+    const firstReq = ports[0].posted.find((m) => m.type === 'config')?.requestId;
+    ports[0].emit({
+      type: 'host_status',
+      requestId: firstReq,
+      state: 'listening',
+      port: 17322,
+      urls: ['http://127.0.0.1:17322/mcp'],
+      token: 'sample-token-0000',
+    });
+    await flush();
+    expect(bridge.getStatus().state).toBe('connected');
+
+    // ポート変更を始めて、新構成の応答待ち (connecting) にする
+    const nextSettings = await updateSettings({ mcpPort: 17323 });
+    state.settingsCb?.(nextSettings);
+    await flush();
+    expect(bridge.getStatus().state).toBe('connecting');
+
+    // 新構成の応答より前に、旧構成の自発通知 (requestId なし) が届く
+    ports[0].emit({
+      type: 'host_status',
+      state: 'listening',
+      port: 17322,
+      urls: ['http://127.0.0.1:17322/mcp'],
+      token: 'sample-token-0000',
+    });
+    await flush();
+    expect(bridge.getStatus().state).toBe('connecting');
+    expect(bridge.getStatus().urls).toEqual([]);
+
+    // 新構成に対応する requestId の応答で初めて connected に切り替わる
+    const configs = ports[0].posted.filter((m) => m.type === 'config');
+    const secondReq = configs[configs.length - 1]?.requestId;
+    ports[0].emit({
+      type: 'host_status',
+      requestId: secondReq,
+      state: 'listening',
+      port: 17323,
+      urls: ['http://127.0.0.1:17323/mcp'],
+      token: 'sample-token-0000',
+    });
+    await flush();
+    expect(bridge.getStatus().state).toBe('connected');
+    expect(bridge.getStatus().port).toBe(17323);
+    expect(bridge.getStatus().urls).toEqual(['http://127.0.0.1:17323/mcp']);
+  });
+
+  it('インポート済みのコロン付きフォルダ ID でも検索・親指定・仕分けができる (Medium 3)', async () => {
+    await updateSettings({ mcpBridge: true, mcpAllowWrite: true });
+    data.accounts = { sample_a: { id: 'sample_a', handle: 'sample_a', lastSeenAt: 1 } };
+    data.folders = [{ id: 'imported:reading', accountId: 'sample_a', name: '取り込んだ棚', icon: 'ti-folder', order: 0 }];
+    seedBookmarks(data, [bookmark('10', 'sample_a', ['imported:reading'], 10), bookmark('11', 'sample_a', [INBOX_ID], 20)]);
+    const { deps, ports } = setup();
+    const bridge = new McpBridge(deps);
+    await bridge.start();
+    const requestId = ports[0].posted.find((m) => m.type === 'config')?.requestId;
+    ports[0].emit({ type: 'host_status', requestId, state: 'listening', port: 17322, urls: [], token: 'sample-token-0000' });
+    await flush();
+
+    ports[0].emit({ type: 'rpc_request', id: 's1', method: 'search_posts', params: { accountId: 'sample_a', folderId: 'imported:reading' } });
+    ports[0].emit({ type: 'rpc_request', id: 'c1', method: 'create_folder', params: { accountId: 'sample_a', name: '子フォルダ', parentId: 'imported:reading' } });
+    ports[0].emit({ type: 'rpc_request', id: 'a1', method: 'add_to_folders', params: { accountId: 'sample_a', tweetIds: ['11'], folderIds: ['imported:reading'] } });
+    await flush();
+
+    const searchRes = ports[0].posted.find((m) => m.type === 'rpc_response' && m.id === 's1');
+    const createRes = ports[0].posted.find((m) => m.type === 'rpc_response' && m.id === 'c1');
+    const addRes = ports[0].posted.find((m) => m.type === 'rpc_response' && m.id === 'a1');
+    expect(searchRes?.ok).toBe(true);
+    expect(searchRes?.result?.posts.map((p: any) => p.tweetId)).toEqual(['10']);
+    expect(createRes?.ok).toBe(true);
+    expect(createRes?.result?.folder?.parentId).toBe('imported:reading');
+    expect(addRes?.ok).toBe(true);
+    expect(addRes?.result?.updated).toBe(1);
+  });
+});

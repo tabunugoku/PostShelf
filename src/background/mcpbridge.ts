@@ -7,6 +7,7 @@ import { canParent } from '../shared/folderTree';
 import { hasNativeMessagingPermission } from '../shared/permissions';
 import {
   MCP_DEFAULT_PORT,
+  MCP_EXPORT_MAX_BYTES,
   MCP_HOST_NAME,
   MCP_PROTOCOL_VERSION,
   MCP_RPC_TIMEOUT_MS,
@@ -78,6 +79,8 @@ export interface McpBridgeDeps {
   now?: () => number;
   /** RPC の期限 (ms)。省略時は MCP_RPC_TIMEOUT_MS */
   rpcTimeoutMs?: number;
+  /** 書き出し (export_data) の UTF-8 バイト数上限。テストで小さく差し替える。省略時は MCP_EXPORT_MAX_BYTES */
+  exportMaxBytes?: number;
   /** 任意の権限が外されたときに呼ばれる (chrome.permissions.onRemoved)。解除関数を返す */
   onPermissionRemoved: (cb: (permissions: string[]) => void) => () => void;
 }
@@ -146,17 +149,18 @@ const RPC_MESSAGES: Record<McpRpcErrorCode, string> = {
   INTERNAL_ERROR: 'internal error',
 };
 
-/** RPC の失敗。code はそのまま拡張 → ホストの rpc_response に入る。文言はコードから決まる */
+/** RPC の失敗。code はそのまま拡張 → ホストの rpc_response に入る。文言は定型文だけを使う (入力値は入れない) */
 class RpcFailure extends Error {
   code: McpRpcErrorCode;
-  constructor(code: McpRpcErrorCode) {
-    super(RPC_MESSAGES[code]);
+  constructor(code: McpRpcErrorCode, message = RPC_MESSAGES[code]) {
+    super(message);
     this.code = code;
   }
 }
 
 // エージェントに返す文言は、UI の文言ではなくプロトコルのエラーの説明なので、t() を通さない (すべて英語の定型文)
 const RESPONSE_TOO_LARGE_MESSAGE = 'Response exceeds Native Messaging size limit';
+const EXPORT_TOO_LARGE_MESSAGE = 'Export data exceeds the 100 MiB MCP limit; use search_posts with pagination or manual export in PostShelf settings';
 
 const configMessage = (s: Settings, requestId: string): ExtensionToHostMessage => ({
   type: 'config',
@@ -363,7 +367,7 @@ function toFolderSummary(f: Folder, postCount: number): McpFolderSummary {
 
 /** 失敗をエージェントに返す形にする。コードごとの定型文だけを載せ、想定外の例外は内容を出さず INTERNAL_ERROR にする */
 function toRpcError(e: unknown): { code: McpRpcErrorCode; message: string } {
-  if (e instanceof RpcFailure) return { code: e.code, message: RPC_MESSAGES[e.code] };
+  if (e instanceof RpcFailure) return { code: e.code, message: e.message };
   if (e instanceof FolderOpError) return { code: e.code, message: RPC_MESSAGES[e.code] };
   if (e instanceof StorageError) return { code: 'INVALID_PARAMS', message: RPC_MESSAGES.INVALID_PARAMS };
   return { code: 'INTERNAL_ERROR', message: RPC_MESSAGES.INTERNAL_ERROR };
@@ -629,7 +633,7 @@ export class McpBridge {
     // 反映待ちの間は、画面の状態も接続中にして、作り直しなどを止める
     session.ready = false;
     session.configEpoch += 1;
-    this.status = { ...this.status, state: 'connecting' };
+    this.status = { state: 'connecting', port: latest.mcpPort, urls: [], token: this.status.token };
     this.publish();
     const requestId = this.nextRequestId('cfg');
     this.pendingConfigId = requestId;
@@ -746,6 +750,8 @@ export class McpBridge {
     const forRotate = requestId !== undefined && rotation !== null && requestId === rotation.id;
     // 要求 ID が付いているのに、今の保留のどれにも当たらない応答は、古い応答として捨てる
     if (requestId !== undefined && !forConfig && !forRotate) return;
+    // 構成の切替中 (pendingConfigId あり) に届いた旧構成の自発通知などは、接続済みや旧 URL で上書きせず捨てる
+    if (this.pendingConfigId !== null && !forConfig) return;
     // 再接続の回数を戻すのは、ホストが待ち受けを始め、こちらの要求への応答か、要求の無い状態変化のときだけ
     const unsolicited = requestId === undefined && this.pendingConfigId === null;
     if (msg.state === 'listening' && (forConfig || unsolicited)) this.retries = 0;
@@ -1033,9 +1039,14 @@ export class McpBridge {
     };
   }
 
-  /** 書き出しの JSON を分けて送り、最後に件数を返す。各チャンクの前に、送ってよいかを確かめる */
+  /** 書き出しの JSON を分けて送り、最後に件数を返す。ホストの上限 (MCP_EXPORT_MAX_BYTES) を超えるときは分割前に拒否する */
   private async sendExport(session: Session, id: string, ctx: RpcContext): Promise<{ chunked: true; total: number }> {
-    const chunks = splitByUtf8Bytes(JSON.stringify(await exportData()), MCP_EXPORT_CHUNK_BYTES);
+    const json = JSON.stringify(await exportData());
+    const maxBytes = this.deps.exportMaxBytes ?? MCP_EXPORT_MAX_BYTES;
+    if (utf8Bytes(json) > maxBytes) {
+      throw new RpcFailure('INTERNAL_ERROR', EXPORT_TOO_LARGE_MESSAGE);
+    }
+    const chunks = splitByUtf8Bytes(json, MCP_EXPORT_CHUNK_BYTES);
     for (const [index, data] of chunks.entries()) {
       const message: ExtensionToHostMessage = { type: 'rpc_chunk', id, index, total: chunks.length, data };
       if (!(await this.sendGuarded(session, message, ctx))) break;

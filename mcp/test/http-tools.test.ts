@@ -442,4 +442,14 @@ describe('513 文字以上の保存済み ID', () => {
     const result = await callTool(harness, 'get_post', { accountId: 'acc-me', tweetId: longId });
     expect(result.isError).toBe(false);
   });
+
+  it('インポート済みのコロン付きフォルダ ID は検索・親指定・仕分けで受理し、コロン付き accountId/tweetId は拒否する (T7 Medium 3)', async () => {
+    const importedFolderId = 'imported:reading';
+    expect((await callTool(harness, 'search_posts', { accountId: 'acc-me', folderId: importedFolderId })).isError).toBe(false);
+    expect((await callTool(harness, 'create_folder', { accountId: 'acc-me', name: '子フォルダ', parentId: importedFolderId })).isError).toBe(false);
+    expect((await callTool(harness, 'add_to_folders', { accountId: 'acc-me', tweetIds: ['1001'], folderIds: [importedFolderId] })).isError).toBe(false);
+    expect((await callTool(harness, 'remove_from_folders', { accountId: 'acc-me', tweetIds: ['1001'], folderIds: [importedFolderId] })).isError).toBe(false);
+    expect((await callTool(harness, 'get_post', { accountId: 'bad:acc', tweetId: '1001' })).isError).toBe(true);
+    expect((await callTool(harness, 'get_post', { accountId: 'acc-me', tweetId: 'bad:tweet' })).isError).toBe(true);
+  });
 });

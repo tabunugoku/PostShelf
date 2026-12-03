@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import {
+  isValidMcpFolderId,
   isValidMcpId,
   MCP_SEARCH_MAX_LIMIT,
   MCP_WRITE_MAX_POSTS,
@@ -42,10 +43,11 @@ export const NO_CONTEXT: RequestContext = {
 /** 書き出しの待ち行列の最大長 (待っている要求の数)。超えたら即エラーにし、待ちが積み上がらないようにする */
 export const MAX_EXPORT_QUEUE = 8;
 
-/** ID の形式 (空でなく ':' を含まない。拡張の保存キーを壊さない) を検査する。長さは本文の上限 (http.ts) に任せる */
+/** アカウント・ポストの ID の形式 (空でなく ':' を含まない。拡張の保存キー bm:<accountId>:<tweetId> を壊さない) を検査する */
 const mcpId = z.string().refine(isValidMcpId, 'ID の形式が正しくありません (空や「:」を含む値は使えません)');
 const accountId = mcpId;
-const folderId = mcpId;
+/** フォルダ ID の形式 (空でない文字列。JSON インポートで入った ':' を含む ID も list_folders の結果をそのまま渡せるようにする) */
+const folderId = z.string().refine(isValidMcpFolderId, 'フォルダ ID の形式が正しくありません (空の値は使えません)');
 /** ポストの tweetId。数字に限らず、保存キーを壊さない形式であればよい */
 const tweetId = mcpId;
 

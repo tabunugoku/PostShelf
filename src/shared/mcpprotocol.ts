@@ -37,6 +37,12 @@ export const MCP_HOST_TO_EXT_MAX_BYTES = 1024 * 1024;
  */
 export const MCP_EXPORT_CHUNK_CHARS = 4_000_000;
 
+/**
+ * 全件書き出し (`postshelf://export`) の JSON の UTF-8 バイト数の上限 (100 MiB)。
+ * JSON-RPC 応答でエスケープされても stdio 中継の 256 MiB 上限に収まるよう、拡張側とホスト側で同じ上限を共有する。
+ */
+export const MCP_EXPORT_MAX_BYTES = 100 * 1024 * 1024;
+
 // ---- 共有データ型 (JSON シリアライズ可能) ----
 
 /** `list_accounts` が返すアカウントの要約 */
@@ -209,9 +215,14 @@ export interface McpRpcMap {
 
 export type McpRpcMethod = keyof McpRpcMap;
 
-/** アカウント・フォルダ・ポストの ID として使えるか (空でなく、':' を含まない文字列。保存キー bm:<accountId>:<tweetId> を壊さないため) */
+/** アカウント・ポストの ID として使えるか (空でなく、':' を含まない文字列。保存キー bm:<accountId>:<tweetId> を壊さないため) */
 export function isValidMcpId(id: unknown): id is string {
   return typeof id === 'string' && id !== '' && !id.includes(':');
+}
+
+/** フォルダ ID として使えるか (空でない文字列。JSON インポートで入った ':' を含む ID も検索・仕分け・親指定で使えるようにする) */
+export function isValidMcpFolderId(id: unknown): id is string {
+  return typeof id === 'string' && id !== '';
 }
 
 export type McpRpcErrorCode =

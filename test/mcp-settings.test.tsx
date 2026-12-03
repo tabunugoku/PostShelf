@@ -463,7 +463,8 @@ describe('作り直しが拒否されたとき (第 8 回レビュー)', () => {
     expect(sent.map((m) => m.type)).toContain('mcpRotateToken');
     expect(document.body.textContent).not.toContain('sample-token-0001');
     expect($('.mcp-token')).toBeNull();
-    expect(document.body.textContent).toContain('the current settings are not applied yet');
+    expect(document.body.textContent).toContain(label('mcpStatusConnecting'));
+    expect(document.body.textContent).not.toContain('the current settings are not applied yet');
   });
 });
 
@@ -508,7 +509,8 @@ describe('作り直しの応答と通知の順番 (第 9 回レビュー)', () =
     await flush();
     releaseRotate();
     await flush();
-    expect(document.body.textContent).toContain('the current settings are not applied yet');
+    expect(document.body.textContent).toContain(label('mcpStatusConnecting'));
+    expect(document.body.textContent).not.toContain('the current settings are not applied yet');
     expect(document.body.textContent).not.toContain('sample-token-0001');
     g.chrome.runtime.sendMessage = base;
   });
@@ -530,3 +532,16 @@ describe('作り直しの後の状態の取り直し (第 10 回レビュー)', 
   });
 });
 
+describe('未翻訳のエラー詳細を承認済みキーで表示する (T7 Low 2)', () => {
+  it('connectNative failed や空の作り直し拒否でも英語の内部文言をそのまま出さない', async () => {
+    await updateSettings({ mcpBridge: true });
+    replies.mcpStatus = {
+      ok: true,
+      status: { state: 'error', port: 17322, urls: [], errorMessage: 'connectNative failed' },
+    };
+    replies.mcpConnect = replies.mcpStatus;
+    await mount();
+    expect(document.body.textContent).toContain(label('mcpStatusNotInstalled'));
+    expect(document.body.textContent).not.toContain('connectNative failed');
+  });
+});

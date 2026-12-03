@@ -7,8 +7,25 @@ import { reportStorageError } from './errorBus';
 import { enableMcpBridge, releaseMcpPermissionIfOff, sendControl, type ControlReply } from './mcpControl';
 import { Confirm } from './ui';
 
-/** ホストが理由を返さなかったときの作り直しの失敗 (英語の固定文。_locales には入れていない: docs/V86_TRANSLATIONS.md の提案待ち) */
-const ROTATE_REFUSED_MESSAGE = 'token regeneration was refused';
+/**
+ * 拡張・ホストの内部の英語メッセージを、承認済みの翻訳キーへ変換する。
+ * 既知の内部コード以外は、ホストや Chrome の詳細をそのまま残す (空なら停止中)。
+ */
+function localizeErrorDetail(detail: string | undefined, s?: McpBridgeStatus | null): string {
+  const raw = detail?.trim() ?? '';
+  if (raw === 'the current settings are not applied yet; try again shortly') return t('mcpStatusConnecting');
+  if (raw === 'connectNative failed') return t('mcpStatusNotInstalled');
+  if (raw === 'host_status timeout' || raw === 'rotate_token timeout' || raw === 'postMessage failed') {
+    return t('mcpStatusDisconnected');
+  }
+  if (raw === 'unexpected error') return t('errorStorage');
+  if (raw) return raw;
+  if (s?.state === 'connecting') return t('mcpStatusConnecting');
+  if (s?.state === 'host_not_installed') return t('mcpStatusNotInstalled');
+  if (s?.state === 'permission_missing') return t('mcpStatusPermMissing');
+  if (s?.state === 'port_in_use') return t('mcpStatusPortInUse', s.port);
+  return t('mcpStatusDisconnected');
+}
 
 /** 接続の状態を、1 行の文言にする (ポート番号・エラーの詳細は、文言の引数で入れる) */
 function statusText(s: McpBridgeStatus | null): string {
@@ -24,7 +41,7 @@ function statusText(s: McpBridgeStatus | null): string {
     case 'permission_missing':
       return t('mcpStatusPermMissing');
     case 'error':
-      return t('mcpStatusError', s.errorMessage ?? '');
+      return t('mcpStatusError', localizeErrorDetail(s.errorMessage, s));
     default:
       return t('mcpStatusDisconnected');
   }
@@ -225,8 +242,8 @@ export function McpSection(props: { reloadKey?: number }) {
       // 作り直しの結果は、読み出しの世代 (epoch) では捨てない。通知で読み直しが始まっても、拒否の理由を必ず出す
       const reply = await sendControl('mcpRotateToken');
       if (reply?.ok === false) {
-        // 作り直せなかった。応答の中の古いトークンは採らず、理由だけを出す (構成の反映後の状態の取り直しで、あとから戻る)
-        setRotateError(reply.status?.errorMessage ?? ROTATE_REFUSED_MESSAGE);
+        // 作り直せなかった。応答の中の古いトークンは採らず、承認済みの翻訳キーで理由だけを出す
+        setRotateError(t('mcpStatusError', localizeErrorDetail(reply.status?.errorMessage, reply.status)));
         if (reply.status) setStatus({ ...reply.status, token: undefined });
       } else if (reply?.status) {
         setStatus(reply.status);

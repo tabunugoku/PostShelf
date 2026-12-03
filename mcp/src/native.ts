@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import {
+  MCP_EXPORT_MAX_BYTES,
   MCP_HOST_TO_EXT_MAX_BYTES,
   MCP_RPC_TIMEOUT_MS,
   type ExtensionToHostMessage,
@@ -27,7 +28,7 @@ export const MAX_CHUNK_BYTES = 16 * 1024 * 1024;
  * stdio.ts の応答上限 (256 MiB) の中に、エスケープと外側の JSON-RPC の枠が収まるよう 100 MiB に抑える
  * (この値の 2 倍 + 枠 < MAX_RELAY_BODY_BYTES を test/native-chunk-size-limits.test.ts で確かめる)。
  */
-export const MAX_ASSEMBLED_BYTES = 100 * 1024 * 1024;
+export const MAX_ASSEMBLED_BYTES = MCP_EXPORT_MAX_BYTES;
 
 /** 待っている分割応答すべてを合わせた UTF-8 バイト数の上限 (同時に多くの応答で、メモリを使い切らないため)。組み立ての上限と同じ */
 export const MAX_CHUNK_BUDGET_BYTES = MAX_ASSEMBLED_BYTES;
