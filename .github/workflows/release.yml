@@ -66,4 +66,10 @@ jobs:
         working-directory: mcp
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --provenance --access public
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if npm view "postshelf-mcp@${version}" version >/dev/null 2>&1; then
+            echo "postshelf-mcp@${version} is already published on npm; skipping publish."
+            exit 0
+          fi
+          npm publish --provenance --access public

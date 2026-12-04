@@ -1,11 +1,11 @@
 {
   "name": "postshelf-mcp",
-  "version": "1.2.1",
+  "version": "2.0.0",
   "description": "Native Messaging MCP host for the PostShelf Chrome extension",
   "license": "MIT",
   "type": "module",
   "bin": {
-    "postshelf-mcp": "./dist/postshelf-mcp.mjs"
+    "postshelf-mcp": "dist/postshelf-mcp.mjs"
   },
   "files": [
     "dist/postshelf-mcp.mjs",
@@ -21,7 +21,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/tabunugoku/PostShelf.git",
+    "url": "git+https://github.com/tabunugoku/PostShelf.git",
     "directory": "mcp"
   },
   "homepage": "https://github.com/tabunugoku/PostShelf/blob/main/docs/MCP.md",
