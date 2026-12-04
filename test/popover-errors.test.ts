@@ -276,26 +276,67 @@ it('ポップオーバー A が他タブ削除を検出しても、B が積ん�
   expect(await storage.getBookmark('1234567890')).toBeUndefined();
 });
 
-it('別タブで削除・再保存された新しい世代のポストを、古いポップオーバーの解除ボタンで消さない (T7-r7 Medium 4)', async () => {
+it('別タブで削除・再保存された新しい世代のポストを、古いポップオーバーの解除ボタンで消さず X 側のブックマークも外さない (T7-r7/r8 Medium 1,4)', async () => {
   storage.setAccountScope('me');
   const f1 = await storage.createFolder({ name: '棚1' });
+  const f2 = await storage.createFolder({ name: '棚2' });
+  await chrome.storage.local.set({ settings: { syncNative: true } });
   const first = await storage.setBookmarkFolders('1234567890', [f1.id], {
     text: '架空', author: 'Sample', handle: '@sample', media: [], url: 'https://x.com/sample/status/1234567890',
   });
-  const pop = (await openPopover(article(), anchor()))!;
-  // 別タブで削除し、異なる savedAt で再保存する
+  const art = article();
+  // X 側のブックマーク済みボタンを模し、syncNative による解除クリックが発火しないことを確かめる
+  const nativeRemove = document.createElement('button');
+  nativeRemove.setAttribute('data-testid', 'removeBookmark');
+  const nativeRemoveClicks = vi.fn();
+  nativeRemove.addEventListener('click', nativeRemoveClicks);
+  art.append(nativeRemove);
+  const pop = (await openPopover(art, anchor()))!;
+  // 別タブで削除し、棚2 で再保存する (同じ savedAt でも別世代になる)
   await storage.removeBookmark('1234567890');
-  const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(first.savedAt + 5000);
+  const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(first.savedAt);
   try {
-    const resaved = await storage.setBookmarkFolders('1234567890', [f1.id], {
+    await storage.setBookmarkFolders('1234567890', [f2.id], {
       text: '架空', author: 'Sample', handle: '@sample', media: [], url: 'https://x.com/sample/status/1234567890',
     });
-    expect(resaved.savedAt).toBe(first.savedAt + 5000);
     const unsaveBtn = pop.querySelector<HTMLButtonElement>(`button[aria-label="${chrome.i18n.getMessage('removeFromPostShelf')}"]`)!;
     unsaveBtn.click();
     await tick(40);
-    expect((await storage.getBookmark('1234567890'))?.savedAt).toBe(first.savedAt + 5000);
+    // 新世代は残っており、X 側ブックマーク解除も呼ばれず、ポップオーバー表示が新世代 (棚2) に同期される
+    expect((await storage.getBookmark('1234567890'))?.folderIds).toEqual([f2.id]);
+    expect(nativeRemoveClicks).not.toHaveBeenCalled();
+    expect(pop.isConnected).toBe(true);
+    const cb2 = [...pop.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((b) => b.closest('label')?.textContent?.includes('棚2'))!;
+    expect(cb2.checked).toBe(true);
+    expect(unsaveBtn.style.display).toBe('flex');
   } finally {
     nowSpy.mockRestore();
   }
+});
+
+it('別タブで再保存された新世代とフォルダ編集が競合したとき、未保存表示にせず現在の保存状態で画面を更新する (T7-r8 Low 2)', async () => {
+  storage.setAccountScope('me');
+  const f1 = await storage.createFolder({ name: '棚1' });
+  const f2 = await storage.createFolder({ name: '棚2' });
+  const f3 = await storage.createFolder({ name: '棚3' });
+  await storage.setBookmarkFolders('1234567890', [f1.id], {
+    text: '架空', author: 'Sample', handle: '@sample', media: [], url: 'https://x.com/sample/status/1234567890',
+  });
+  const pop = (await openPopover(article(), anchor()))!;
+  // 別タブで削除→棚2 で再保存
+  await storage.removeBookmark('1234567890');
+  await storage.setBookmarkFolders('1234567890', [f2.id], {
+    text: '架空', author: 'Sample', handle: '@sample', media: [], url: 'https://x.com/sample/status/1234567890',
+  });
+  const boxes = [...pop.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+  const cb2 = boxes.find((b) => b.closest('label')?.textContent?.includes('棚2'))!;
+  const cb3 = boxes.find((b) => b.closest('label')?.textContent?.includes('棚3'))!;
+  const unsaveBtn = pop.querySelector<HTMLButtonElement>(`button[aria-label="${chrome.i18n.getMessage('removeFromPostShelf')}"]`)!;
+  cb3.click();
+  await tick(40);
+  // 保存先は新世代のまま変わらず、画面表示は未保存ではなく棚2 チェック済み・解除ボタン表示になる
+  expect((await storage.getBookmark('1234567890'))?.folderIds).toEqual([f2.id]);
+  expect(cb2.checked).toBe(true);
+  expect(cb3.checked).toBe(false);
+  expect(unsaveBtn.style.display).toBe('flex');
 });
