@@ -222,13 +222,77 @@ function collectStringConstants(sf) {
 
 const NATIVE_APIS = new Set(['connectNative', 'sendNativeMessage']);
 const GLOBAL_ROOTS = new Set(['globalThis', 'window', 'self']);
+/** 単独の自由変数でもグローバルウィンドウを指し得る識別子 (ローカル束縛で隠れていない場合のみルート扱い) */
+const SHADOWABLE_GLOBAL_ROOTS = new Set(['top', 'parent', 'frames']);
 /** グローバルオブジェクト自身を返し得る静的プロパティ名 */
 const GLOBAL_SELF_PROPS = new Set(['globalThis', 'window', 'self', 'top', 'parent', 'frames']);
 
-/** 式がグローバルルート (globalThis / window / self、それら自身を指し直す静的参照、またはその別名) か */
+/** 束縛パターン (変数・仮引数・分割代入) に指定名が含まれるか */
+function bindingDeclaresName(binding, name) {
+  if (!binding) return false;
+  if (ts.isIdentifier(binding)) return binding.text === name;
+  if (ts.isObjectBindingPattern(binding) || ts.isArrayBindingPattern(binding)) {
+    return binding.elements.some((el) => ts.isBindingElement(el) && bindingDeclaresName(el.name, name));
+  }
+  return false;
+}
+
+/** 文の一覧の直下で指定名が宣言されているか */
+function statementsDeclareName(statements, name) {
+  for (const stmt of statements) {
+    if (ts.isVariableStatement(stmt)) {
+      if (stmt.declarationList.declarations.some((d) => bindingDeclaresName(d.name, name))) return true;
+    } else if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) && stmt.name?.text === name) {
+      return true;
+    } else if (ts.isImportDeclaration(stmt) && stmt.importClause) {
+      const c = stmt.importClause;
+      if (c.name?.text === name) return true;
+      if (c.namedBindings) {
+        if (ts.isNamespaceImport(c.namedBindings) && c.namedBindings.name.text === name) return true;
+        if (ts.isNamedImports(c.namedBindings) && c.namedBindings.elements.some((e) => e.name.text === name)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** 識別子が現在の静的スコープ内でローカル変数・仮引数・関数名等として束縛されているか */
+function isLexicallyBound(node, name) {
+  let cur = node.parent;
+  while (cur) {
+    if ((ts.isBlock(cur) || ts.isSourceFile(cur) || ts.isModuleBlock(cur)) && statementsDeclareName(cur.statements, name)) {
+      return true;
+    }
+    if (ts.isCaseClause(cur) || ts.isDefaultClause(cur)) {
+      if (statementsDeclareName(cur.statements, name)) return true;
+    }
+    if ((ts.isForStatement(cur) || ts.isForInStatement(cur) || ts.isForOfStatement(cur))
+      && cur.initializer && ts.isVariableDeclarationList(cur.initializer)) {
+      if (cur.initializer.declarations.some((d) => bindingDeclaresName(d.name, name))) return true;
+    }
+    if (ts.isCatchClause(cur) && cur.variableDeclaration && bindingDeclaresName(cur.variableDeclaration.name, name)) {
+      return true;
+    }
+    if (ts.isFunctionLike(cur)) {
+      if (cur.name && ts.isIdentifier(cur.name) && cur.name.text === name) return true;
+      if (cur.parameters.some((p) => bindingDeclaresName(p.name, name))) return true;
+    }
+    cur = cur.parent;
+  }
+  return false;
+}
+
+/** 識別子ノードが非束縛のグローバルルート参照か */
+function isGlobalRootIdentifier(ident, globalAliases) {
+  if (GLOBAL_ROOTS.has(ident.text) || globalAliases.has(ident.text)) return true;
+  if (SHADOWABLE_GLOBAL_ROOTS.has(ident.text) && !isLexicallyBound(ident, ident.text)) return true;
+  return false;
+}
+
+/** 式がグローバルルート (globalThis / window / self / 非束縛の top・parent・frames、それら自身を指し直す静的参照、またはその別名) か */
 function isGlobalRootExpr(node, globalAliases) {
   const expr = unwrapExpr(node);
-  if (ts.isIdentifier(expr)) return GLOBAL_ROOTS.has(expr.text) || globalAliases.has(expr.text);
+  if (ts.isIdentifier(expr)) return isGlobalRootIdentifier(expr, globalAliases);
   if (ts.isPropertyAccessExpression(expr) && GLOBAL_SELF_PROPS.has(expr.name.text)) {
     return isGlobalRootExpr(expr.expression, globalAliases);
   }
@@ -433,16 +497,18 @@ function inspectNativeAst(sf, label, { allowed, resolveArg }) {
   const visit = (node) => {
     if (isTypeOnlyNode(node)) return;
 
-    // 0. `chrome` / `globalThis.chrome` / `chrome.runtime` / グローバルルート (window.self 等の自己参照を含む) の値エスケープを禁止
-    if (ts.isIdentifier(node) && (node.text === 'chrome' || GLOBAL_ROOTS.has(node.text))) {
+    // 0. `chrome` / `globalThis.chrome` / `chrome.runtime` / グローバルルート (非束縛の top・parent・frames や window.self 等の自己参照を含む) の値エスケープを禁止
+    if (ts.isIdentifier(node) && (node.text === 'chrome' || GLOBAL_ROOTS.has(node.text) || SHADOWABLE_GLOBAL_ROOTS.has(node.text))) {
       const p = node.parent;
       const isNonValueName = (ts.isPropertyAccessExpression(p) && p.name === node)
         || (ts.isPropertyAssignment(p) && p.name === node)
         || (ts.isMethodDeclaration(p) && p.name === node)
         || (ts.isBindingElement(p) && p.propertyName === node)
         || (ts.isParameter(p) && p.name === node)
-        || (ts.isVariableDeclaration(p) && p.name === node);
-      if (!isNonValueName && !isSafeApiPosition(node)) {
+        || (ts.isVariableDeclaration(p) && p.name === node)
+        || (ts.isImportSpecifier(p) && p.propertyName === node);
+      const isRoot = node.text === 'chrome' || GLOBAL_ROOTS.has(node.text) || !isLexicallyBound(node, node.text);
+      if (isRoot && !isNonValueName && !isSafeApiPosition(node)) {
         errors.push(`${label}: ${node.text} を直接のプロパティ参照以外 (別名・オブジェクト格納・引数渡し等) で参照しています`);
       }
     } else if (
