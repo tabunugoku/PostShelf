@@ -27,13 +27,16 @@ type PostQueueOp =
     owner: symbol;
     added: string[];
     removed: string[];
+    /** 操作を積んだ時点で画面が認識していた世代 (savedAt)。別オーナーの他タブ削除検出で消えないよう操作ごとに持つ */
+    expectedSavedAt: number | undefined;
     run: (expectedSavedAt: number | undefined) => Promise<import('../shared/models').Bookmark | null>;
     afterSuccess: (saved: import('../shared/models').Bookmark) => Promise<void>;
   }
   | {
     kind: 'remove';
     owner: symbol;
-    run: () => Promise<void>;
+    expectedSavedAt: number | undefined;
+    run: (expectedSavedAt: number | undefined) => Promise<void>;
     afterSuccess: () => Promise<void>;
   };
 
@@ -67,7 +70,8 @@ async function drainPostQueue(key: string, queue: PostQueue): Promise<void> {
       const op = queue.ops[0];
       if (op.kind === 'remove') {
         try {
-          await op.run();
+          const expected = op.expectedSavedAt !== undefined ? op.expectedSavedAt : queue.committedSavedAt;
+          await op.run(expected);
         } catch {
           queue.ops.shift();
           queue.removing = false;
@@ -86,7 +90,8 @@ async function drainPostQueue(key: string, queue: PostQueue): Promise<void> {
       }
       let saved: import('../shared/models').Bookmark | null;
       try {
-        saved = await op.run(queue.committedSavedAt);
+        const expected = op.expectedSavedAt !== undefined ? op.expectedSavedAt : queue.committedSavedAt;
+        saved = await op.run(expected);
       } catch {
         queue.ops.shift();
         // 同じポップオーバー由来の未着手 patch だけを取り除き、remove や別ポップオーバーの操作は残す
@@ -214,6 +219,8 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   const queueKey = `${account?.id ?? ''}:${tweetId}`;
   const existingQueue = postQueues.get(queueKey);
   let committedFolders: string[] = existingQueue?.hasCommitted ? [...existingQueue.committedFolders] : [...(existing?.folderIds ?? [])];
+  /** この画面が認識している最新の確定世代 (savedAt)。初回保存後にキューが空になり再生成されても引き継ぐ */
+  let committedSavedAt: number | undefined = existingQueue?.hasCommitted ? existingQueue.committedSavedAt : existing?.savedAt;
   const selected = new Set(committedFolders);
   if (existingQueue) {
     for (const op of existingQueue.ops) {
@@ -322,12 +329,14 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
     onPatchDone: (saved) => {
       if (saved === null) {
         committedFolders = [];
+        committedSavedAt = undefined;
         isSaved = false;
         showUnsave(false);
         rebuildSelection();
         return;
       }
       committedFolders = [...saved.folderIds];
+      committedSavedAt = saved.savedAt;
       isSaved = true;
       showUnsave(true);
       rebuildSelection();
@@ -335,6 +344,7 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
     },
     onRemoveDone: () => {
       committedFolders = [];
+      committedSavedAt = undefined;
       isSaved = false;
       selected.clear();
       chosen = new Set();
@@ -358,7 +368,7 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
     queue.view = view;
     if (!queue.hasCommitted && !queue.draining && queue.ops.length === 0) {
       queue.committedFolders = [...committedFolders];
-      queue.committedSavedAt = existing?.savedAt;
+      queue.committedSavedAt = committedSavedAt;
     }
   };
 
@@ -374,11 +384,13 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
     const added = delta ? delta.added : [...selected].filter((id) => !chosen.has(id));
     const removed = delta ? delta.removed : [...chosen].filter((id) => !selected.has(id));
     chosen = new Set(selected);
+    const opExpectedSavedAt = committedSavedAt;
     queue.ops.push({
       kind: 'patch',
       owner,
       added,
       removed,
+      expectedSavedAt: opExpectedSavedAt,
       run: async (expectedSavedAt) => {
         if (getCurrentAccount()?.id !== account?.id) throw new Error('account switched');
         return patchBookmarkFolders(tweetId, { add: added, remove: removed }, snapshot, expectedSavedAt);
@@ -413,9 +425,10 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
     const removeOp: PostQueueOp = {
       kind: 'remove',
       owner,
-      run: async () => {
+      expectedSavedAt: committedSavedAt,
+      run: async (expectedSavedAt) => {
         if (getCurrentAccount()?.id !== account?.id) throw new Error('account switched');
-        await removeBookmark(tweetId);
+        await removeBookmark(tweetId, expectedSavedAt);
       },
       afterSuccess: async () => {
         requestPrune();

@@ -224,3 +224,78 @@ it('子フォルダを親 A から親 B へ移したあと古いポップオー�
   const saved = await storage.getBookmark('1234567890');
   expect(saved?.folderIds).toEqual(['inbox']);
 });
+
+it('未保存から開いて初回保存したあと別タブで削除されても、同じ開いたままのポップオーバーの次クリックで復活させない (T7-r7 Medium 2)', async () => {
+  storage.setAccountScope('me');
+  const f1 = await storage.createFolder({ name: '棚1' });
+  const f2 = await storage.createFolder({ name: '棚2' });
+  const pop = (await openPopover(article(), anchor()))!;
+  const boxes = [...pop.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+  const cb1 = boxes.find((b) => b.closest('label')?.textContent?.includes('棚1'))!;
+  const cb2 = boxes.find((b) => b.closest('label')?.textContent?.includes('棚2'))!;
+  // 1 回目のクリックで初回保存され、キューが空になる
+  cb1.click();
+  await tick(40);
+  expect((await storage.getBookmark('1234567890'))?.folderIds).toEqual([f1.id]);
+  // 別タブで削除される
+  await storage.removeBookmark('1234567890');
+  // 同じポップオーバーで 2 回目のクリックをしても、初回保存の savedAt を覚えているため復活しない
+  cb2.click();
+  await tick(40);
+  expect(await storage.getBookmark('1234567890')).toBeUndefined();
+});
+
+it('ポップオーバー A が他タブ削除を検出しても、B が積んでいた保留編集の世代指定は消えずポストが復活しない (T7-r7 Medium 3)', async () => {
+  storage.setAccountScope('me');
+  const f1 = await storage.createFolder({ name: '棚1' });
+  const f2 = await storage.createFolder({ name: '棚2' });
+  const f3 = await storage.createFolder({ name: '棚3' });
+  await storage.setBookmarkFolders('1234567890', [f1.id], {
+    text: '架空', author: 'Sample', handle: '@sample', media: [], url: 'https://x.com/sample/status/1234567890',
+  });
+  const popA = (await openPopover(article(), anchor()))!;
+  const orig = storage.patchBookmarkFolders;
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>((r) => (releaseFirst = r));
+  let calls = 0;
+  vi.spyOn(storage, 'patchBookmarkFolders').mockImplementation(async (...args) => {
+    calls++;
+    if (calls === 1) await firstGate;
+    return orig(...args);
+  });
+  const cb2A = [...popA.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((b) => b.closest('label')?.textContent?.includes('棚2'))!;
+  // A の保存をゲートで止め、保存済みの状態で B を開いて保留編集を積んだあと、別タブで削除する
+  cb2A.click();
+  const popB = (await openPopover(article(), anchor()))!;
+  const cb3B = [...popB.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((b) => b.closest('label')?.textContent?.includes('棚3'))!;
+  cb3B.click();
+  await storage.removeBookmark('1234567890');
+  releaseFirst();
+  await tick(40);
+  expect(calls).toBe(2);
+  expect(await storage.getBookmark('1234567890')).toBeUndefined();
+});
+
+it('別タブで削除・再保存された新しい世代のポストを、古いポップオーバーの解除ボタンで消さない (T7-r7 Medium 4)', async () => {
+  storage.setAccountScope('me');
+  const f1 = await storage.createFolder({ name: '棚1' });
+  const first = await storage.setBookmarkFolders('1234567890', [f1.id], {
+    text: '架空', author: 'Sample', handle: '@sample', media: [], url: 'https://x.com/sample/status/1234567890',
+  });
+  const pop = (await openPopover(article(), anchor()))!;
+  // 別タブで削除し、異なる savedAt で再保存する
+  await storage.removeBookmark('1234567890');
+  const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(first.savedAt + 5000);
+  try {
+    const resaved = await storage.setBookmarkFolders('1234567890', [f1.id], {
+      text: '架空', author: 'Sample', handle: '@sample', media: [], url: 'https://x.com/sample/status/1234567890',
+    });
+    expect(resaved.savedAt).toBe(first.savedAt + 5000);
+    const unsaveBtn = pop.querySelector<HTMLButtonElement>(`button[aria-label="${chrome.i18n.getMessage('removeFromPostShelf')}"]`)!;
+    unsaveBtn.click();
+    await tick(40);
+    expect((await storage.getBookmark('1234567890'))?.savedAt).toBe(first.savedAt + 5000);
+  } finally {
+    nowSpy.mockRestore();
+  }
+});
