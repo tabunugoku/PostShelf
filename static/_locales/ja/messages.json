@@ -1730,5 +1730,52 @@
   "demoResUncheckParent": {"message":"A を外すと、その下の C と G も外れます。何も残らなければ「未分類」に入ります（保存は消えません）。"},
   "demoResMove": {"message":"C を（G ごと）B の下へ移すと、C と G に入っていたポストは A から外れ、B に入ります。A の下のほかのフォルダにも入っているポストは、A に残ります。"},
   "demoResDelete": {"message":"C を削除すると、その下の G も消えます（G を上の段へ移すことはしません）。ポストの A への所属は残ります。"},
-  "demoNoFolder": {"message":"C はすでに削除されています。「最初に戻す」で元に戻せます。"}
+  "demoNoFolder": {"message":"C はすでに削除されています。「最初に戻す」で元に戻せます。"},
+  "mcpSection": {"message":"AI エージェント連携（MCP）"},
+  "mcpEnable": {"message":"AI エージェント連携を使う"},
+  "mcpEnableDesc": {"message":"上級者向けの任意機能です。オンにすると、この PC のローカルホスト（127.0.0.1）で MCP サーバーを起動し、AI エージェントから保存済みのポストやフォルダを読み取れるようにします。接続したエージェントが、読み取ったデータを外部の AI サービスへ送ることがあります。"},
+  "mcpPermNote": {"message":"オンにするとき、Chrome が PC 上のホストと通信するための権限（nativeMessaging）の許可を求めます。オフにすると、この許可は外れます。"},
+  "mcpPermDenied": {"message":"ホストとの通信が許可されなかったため、オンにできませんでした。もう一度オンにして許可してください。"},
+  "mcpAllowWrite": {"message":"AI エージェントにフォルダ分けを許す"},
+  "mcpAllowWriteDesc": {"message":"オンにすると、エージェントが新しいフォルダの作成と、保存済みポストのフォルダへの出し入れを行えます。削除・名前変更・アカウントの操作は行いません。"},
+  "mcpPortLabel": {"message":"ポート番号"},
+  "mcpPortNote": {"message":"既定は 17322 です。変えるとホストへつなぎ直します。"},
+  "mcpTailscale": {"message":"Tailscale 経由の接続を許す"},
+  "mcpTailscaleDesc": {"message":"オンにすると、127.0.0.1 に加えて、この PC の Tailscale の IP でも待ち受けます。0.0.0.0 では待ち受けません。"},
+  "mcpStatusLabel": {"message":"接続の状態"},
+  "mcpStatusConnecting": {"message":"接続しています…"},
+  "mcpStatusConnected": {"message":"つながっています"},
+  "mcpStatusDisconnected": {"message":"停止中"},
+  "mcpStatusNotInstalled": {"message":"ホストが登録されていません"},
+  "mcpStatusPortInUse": {
+    "message": "ポート $PORT$ は他のアプリまたは別の Chrome プロファイルで使用中です",
+    "placeholders": {
+      "port": {
+        "content": "$1",
+        "example": "17322"
+      }
+    }
+  },
+  "mcpStatusPermMissing": {"message":"ホストとの通信の許可がありません"},
+  "mcpStatusError": {
+    "message": "接続エラー: $DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1",
+        "example": "Connection closed"
+      }
+    }
+  },
+  "mcpGuideHint": {"message":"はじめに、PC にホストを登録してください。"},
+  "mcpGuideLink": {"message":"セットアップ手順を開く"},
+  "mcpGuideLinkAria": {"message":"セットアップ手順を開く（新しいタブで開きます）"},
+  "mcpUrlLabel": {"message":"接続先の URL"},
+  "mcpTokenLabel": {"message":"認証トークン"},
+  "mcpTokenShow": {"message":"表示"},
+  "mcpTokenHide": {"message":"隠す"},
+  "mcpCopy": {"message":"コピー"},
+  "mcpCopied": {"message":"コピーしました"},
+  "mcpTokenRotate": {"message":"トークンを作り直す"},
+  "mcpTokenRotateConfirm": {"message":"認証トークンを作り直しますか？ 今まで設定していた AI エージェントは、新しいトークンを入れ直すまで接続できなくなります。"},
+  "mcpReconnect": {"message":"つなぎ直す"}
 }

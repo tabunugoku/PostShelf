@@ -385,7 +385,7 @@ footer p{max-width:46em}
 
 <div class="wrap"><div class="nums rv">
   <div><b><span class="ja">0 円</span><span class="en">$0</span></b><span><span class="ja">件数の上限なし</span><span class="en">No limit on saved posts</span></span></div>
-  <div><b><span class="ja">0 件</span><span class="en">0</span></b><span><span class="ja">外部サーバーへの送信</span><span class="en">Sent to external servers</span></span></div>
+  <div><b><span class="ja">0 件</span><span class="en">0</span></b><span><span class="ja">初期設定での外部送信</span><span class="en">Sent by default</span></span></div>
   <div><b><span class="ja">8 言語</span><span class="en">8 languages</span></b><span><span class="ja">アプリの対応言語</span><span class="en">Supported in the app</span></span></div>
   <div><b><span class="ja">3 つ</span><span class="en">3</span></b><span><span class="ja"><span class="ph">必須の権限</span><span class="ph">&nbsp;(サイトの許可は別)</span></span><span class="en">Required permissions (site access is separate)</span></span></div>
 </div></div>
@@ -419,8 +419,8 @@ footer p{max-width:46em}
 
 <section class="sec" style="padding-top:0"><div class="wrap priv">
   <div class="bezel rv"><div class="core">
-    <h2><span class="ja"><span class="ph">保存したポストは、</span><span class="ph">あなたのパソコンから</span><span class="ph">出ません。</span></span><span class="en">Your saved posts never leave your computer.</span></h2>
-    <p class="sub" style="margin-bottom:0"><span class="ja">外部サーバーへの送信も、解析も、アカウント登録もありません。設定「新しいバージョンを確かめる」(初期値はオフ) をオンにしたときだけ、GitHub にバージョン番号を問い合わせます。ソースコードは MIT ライセンスで公開しています。</span><span class="en">No uploads, no analytics, no sign-up. Only if you turn on "Check for new versions" in Settings (off by default), PostShelf asks GitHub for the latest version number. The source code is public under the MIT License.</span></p>
+    <h2><span class="ja"><span class="ph">PostShelf 自身は、</span><span class="ph">保存したポストを</span><span class="ph">外に送りません。</span></span><span class="en">PostShelf itself never sends your saved posts out.</span></h2>
+    <p class="sub" style="margin-bottom:0"><span class="ja">PostShelf 自身は、初期設定では外部サーバーへ何も送らず、解析も、アカウント登録もありません。外部と通信しうる機能は 2 つだけで、どちらも初期設定はオフです。「新しいバージョンを確かめる」をオンにすると、GitHub にバージョン番号を問い合わせます。「AI エージェント連携」をオンにして AI エージェントを接続すると、そのエージェントが読み取ったデータを外部の AI サービスへ送ることがあります。ソースコードは MIT ライセンスで公開しています。</span><span class="en">By default, PostShelf sends nothing to external servers, runs no analytics, and needs no sign-up. Only two optional features can communicate outside your browser, and both are off by default. "Check for new versions" asks GitHub for the latest version number. "AI agent integration" lets a connected AI agent send the data it reads to an external AI service. The source code is public under the MIT License.</span></p>
   </div></div>
   <div class="bezel rv d1"><div class="core">
     <h3 style="margin-bottom:14px;font-size:20px"><span class="ja"><span class="ph">求める権限は、</span><span class="ph">これだけです</span></span><span class="en">These are all the permissions it asks for</span></h3>
@@ -430,6 +430,7 @@ footer p{max-width:46em}
       <li><code>sidePanel</code><span><span class="ja">サイドパネルで開く</span><span class="en">Opens in the side panel</span></span></li>
       <li><code>x.com</code> <code>twitter.com</code><span><span class="ja">この 2 つのサイトでだけ動く</span><span class="en">Runs only on these two sites</span></span></li>
       <li><code>pbs.twimg.com</code><span><span class="ja">画像のキャッシュを使うと決めたときだけ許可する (任意)</span><span class="en">Only if you choose to cache images (optional)</span></span></li>
+      <li><code>nativeMessaging</code><span><span class="ja">AI エージェント連携を使うと決めたときだけ許可する (任意)</span><span class="en">Only if you choose to enable AI agent integration (optional)</span></span></li>
     </ul>
   </div></div>
 </div></section>
@@ -475,7 +476,7 @@ footer p{max-width:46em}
   <span class="tag rv">FAQ</span>
   <h2 class="rv d1"><span class="ja"><span class="ph">入れる前に</span><span class="ph">気になること。</span></span><span class="en">Before you install.</span></h2>
   <div class="faq" style="margin-top:36px">
-    <div class="bezel rv"><div class="core"><h3><span class="ja"><span class="ph">保存したポストは、</span><span class="ph">どこに置かれますか。</span></span><span class="en">Where are my saved posts stored?</span></h3><p><span class="ja">あなたのパソコンの中だけです。外部のサーバーには送りません (新しいバージョンを確かめる設定をオンにしたときは、GitHub にバージョン番号だけを問い合わせます)。拡張機能を削除すると、保存したデータも消えます。設定のエクスポートで、先に書き出しておけます。</span><span class="en">Only on your computer. Nothing is sent to an outside server (if you turn on "Check for new versions", PostShelf only asks GitHub for the latest version number). Removing the extension also removes the saved data, so export it from Settings first if you want a copy.</span></p></div></div>
+    <div class="bezel rv"><div class="core"><h3><span class="ja"><span class="ph">保存したポストは、</span><span class="ph">どこに置かれますか。</span></span><span class="en">Where are my saved posts stored?</span></h3><p><span class="ja">あなたのパソコンの中だけです。PostShelf は外部のサーバーに送りません (新しいバージョンを確かめる設定をオンにしたときは、GitHub にバージョン番号だけを問い合わせます)。AI エージェント連携 (任意、初期値はオフ) をオンにして接続したエージェントは、読み取ったデータを外部の AI サービスへ送ることがあります。拡張機能を削除すると、保存したデータも消えます。設定のエクスポートで、先に書き出しておけます。</span><span class="en">Only on your computer. PostShelf itself sends nothing to an outside server (if you turn on "Check for new versions", PostShelf only asks GitHub for the latest version number). If you turn on the optional AI agent connection (off by default), an agent you connect may send the data it reads to an external AI service. Removing the extension also removes the saved data, so export it from Settings first if you want a copy.</span></p></div></div>
     <div class="bezel rv d1"><div class="core"><h3><span class="ja"><span class="ph">なぜ Chrome ウェブストアに</span><span class="ph">ないのですか。</span></span><span class="en">Why isn't it on the Chrome Web Store?</span></h3><p><span class="ja">いまは、GitHub で ZIP を配布しています。ソースコードと変更履歴をそのまま読めるので、使う権限の中身も自分で確かめられます。ストアへの公開はまだ行っていません。インストールの手順は、上に 4 ステップで書いてあります。</span><span class="en">For now, the ZIP is distributed on GitHub. You can read the source code and the change history as they are, so you can check for yourself what permissions it uses. It is not published on the Chrome Web Store yet. The four install steps are above.</span></p></div></div>
     <div class="bezel rv"><div class="core"><h3><span class="ja">スマホでも使えますか。</span><span class="en">Does it work on a phone?</span></h3><p><span class="ja">使えません。パソコンの Chrome で動く拡張機能です。</span><span class="en">No. It is a Chrome extension for computers.</span></p></div></div>
     <div class="bezel rv d1"><div class="core"><h3><span class="ja"><span class="ph">自動取り込みを使うとき、</span><span class="ph">気をつけることはありますか。</span></span><span class="en">Is there anything to watch out for with automatic import?</span></h3><p><span class="ja">取り込みは任意で、確認の画面で同意してから始まります。速度は抑えてあります。一時停止や停止はいつでもでき、X が制限を出したときは自動で止まります。ただ、自動スクロールは X の規約上の「自動化されたアクセス」とみなされる可能性があるので、使うかどうかはご自身で決めてください。</span><span class="en">It is optional and starts only after you agree on a confirmation screen. It runs at a gentle pace, can be paused or stopped at any time, and stops by itself if X shows a limit. Automatic scrolling may still be treated as "automated access" under X's terms, so it is your call whether to use it.</span></p></div></div>

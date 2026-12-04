@@ -1730,5 +1730,52 @@
   "demoResUncheckParent": {"message":"Unchecking A also removes C and G under it. If nothing is left, the post goes to Unsorted (it isn't deleted)."},
   "demoResMove": {"message":"Moving C (with G) under B takes its posts out of A and puts them in B. Posts that are also in another folder under A stay in A."},
   "demoResDelete": {"message":"Deleting C also deletes G under it (G isn't moved up). The post stays in A."},
-  "demoNoFolder": {"message":"C is already deleted. Press \"Start over\" to bring it back."}
+  "demoNoFolder": {"message":"C is already deleted. Press \"Start over\" to bring it back."},
+  "mcpSection": {"message":"AI agent integration (MCP)"},
+  "mcpEnable": {"message":"Enable AI agent integration"},
+  "mcpEnableDesc": {"message":"Optional feature for advanced users. When enabled, PostShelf starts a local MCP server on 127.0.0.1 so AI agents can read your saved posts and folders. Connected agents may send the data they read to external AI services."},
+  "mcpPermNote": {"message":"When you turn this on, Chrome asks for permission (nativeMessaging) to communicate with the host on your computer. Turning it off removes this permission."},
+  "mcpPermDenied": {"message":"Could not enable because permission to communicate with the host was denied. Turn it on again and allow the permission."},
+  "mcpAllowWrite": {"message":"Allow AI agents to organize folders"},
+  "mcpAllowWriteDesc": {"message":"When enabled, agents can create folders and add or remove saved posts from folders. They cannot delete items, rename folders, or manage accounts."},
+  "mcpPortLabel": {"message":"Port"},
+  "mcpPortNote": {"message":"Default is 17322. Changing this reconnects the host."},
+  "mcpTailscale": {"message":"Allow connections over Tailscale"},
+  "mcpTailscaleDesc": {"message":"When enabled, the host also listens on this computer’s Tailscale IP in addition to 127.0.0.1. It never binds to 0.0.0.0."},
+  "mcpStatusLabel": {"message":"Connection status"},
+  "mcpStatusConnecting": {"message":"Connecting…"},
+  "mcpStatusConnected": {"message":"Connected"},
+  "mcpStatusDisconnected": {"message":"Stopped"},
+  "mcpStatusNotInstalled": {"message":"Host is not registered"},
+  "mcpStatusPortInUse": {
+    "message": "Port $PORT$ is already in use by another app or Chrome profile",
+    "placeholders": {
+      "port": {
+        "content": "$1",
+        "example": "17322"
+      }
+    }
+  },
+  "mcpStatusPermMissing": {"message":"Permission to communicate with the host is missing"},
+  "mcpStatusError": {
+    "message": "Connection error: $DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1",
+        "example": "Connection closed"
+      }
+    }
+  },
+  "mcpGuideHint": {"message":"First, register the host on your computer."},
+  "mcpGuideLink": {"message":"Open setup guide"},
+  "mcpGuideLinkAria": {"message":"Open setup guide (opens in a new tab)"},
+  "mcpUrlLabel": {"message":"Endpoint URL"},
+  "mcpTokenLabel": {"message":"Bearer token"},
+  "mcpTokenShow": {"message":"Show"},
+  "mcpTokenHide": {"message":"Hide"},
+  "mcpCopy": {"message":"Copy"},
+  "mcpCopied": {"message":"Copied"},
+  "mcpTokenRotate": {"message":"Regenerate token"},
+  "mcpTokenRotateConfirm": {"message":"Regenerate the bearer token? Any AI agent already configured will not be able to connect until you update it with the new token."},
+  "mcpReconnect": {"message":"Reconnect"}
 }

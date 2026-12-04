@@ -1,0 +1,49 @@
+{
+  "name": "postshelf-mcp",
+  "version": "1.2.1",
+  "description": "Native Messaging MCP host for the PostShelf Chrome extension",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "postshelf-mcp": "./dist/postshelf-mcp.mjs"
+  },
+  "files": [
+    "dist/postshelf-mcp.mjs",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "postshelf",
+    "mcp",
+    "model-context-protocol",
+    "chrome-extension",
+    "native-messaging"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tabunugoku/PostShelf.git",
+    "directory": "mcp"
+  },
+  "homepage": "https://github.com/tabunugoku/PostShelf/blob/main/docs/MCP.md",
+  "bugs": "https://github.com/tabunugoku/PostShelf/issues",
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.19.1",
+    "@types/node": "^20.19.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.2.4",
+    "zod": "^3.25.76"
+  }
+}

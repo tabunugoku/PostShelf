@@ -1,5 +1,6 @@
 import type { SortKey } from './query';
 import { ALL_FOLDER_ID, INBOX_ID } from './models';
+import { isValidMcpProfileId, MCP_DEFAULT_PORT, MCP_MAX_PORT, MCP_MIN_PORT } from './mcpprotocol';
 
 /** 設定ストア。chrome.storage.local の別キー (`settings`)。storage.ts と同様、直接 chrome.storage を触るのはここだけ。 */
 export interface Settings {
@@ -41,6 +42,14 @@ export interface Settings {
   recentFolderIds?: string[];
   /** 新しいバージョンを確かめる (v73)。既定はオフ。オンのときだけ GitHub の決まった URL を読む (CLAUDE.md の「守ること」の例外) */
   updateCheck: boolean;
+  /** AI エージェント連携 (MCP、v86)。既定はオフ。オンにすると、任意の権限 nativeMessaging を求めて、ホストを起動する */
+  mcpBridge: boolean;
+  /** AI エージェントに、フォルダの作成と、ポストのフォルダ分けを許す (v86)。既定はオフ。ホストの判定とは別に、拡張側でも検査する */
+  mcpAllowWrite: boolean;
+  /** Tailscale (tailnet) の IP でも待ち受ける (v86)。既定はオフ。オフのときは 127.0.0.1 だけ */
+  mcpTailscale: boolean;
+  /** MCP HTTP サーバーのポート (v86)。MCP_MIN_PORT..MCP_MAX_PORT の整数。不正な値は既定に戻す */
+  mcpPort: number;
 }
 
 /** 不正・重複・組み込みの ID は空き ("") にする。後ろの番号は詰めない。最大 9 枠 */
@@ -142,7 +151,7 @@ export type ButtonMode = 'separate' | 'replace';
 
 export const DEFAULT_SIDEBAR_WIDTH = 240;
 
-export const DEFAULT_SETTINGS: Settings = { syncNative: false, buttonMode: 'separate', actionMode: 'popup', lastFolderId: 'all', viewMode: 'post', sortKey: 'savedDesc', viewAccount: '', imageCache: DEFAULT_IMAGE_CACHE, autoCollect: DEFAULT_AUTO_COLLECT, fullText: true, fullTextSpeed: 'slow', fullTextTabs: 1, triageMulti: false, triageKeyMode: 'auto', triageKeyFolders: [], folderTreeCollapsed: [], showInAncestors: true, sidebarWidth: DEFAULT_SIDEBAR_WIDTH, recentFolderIds: [], updateCheck: false };
+export const DEFAULT_SETTINGS: Settings = { syncNative: false, buttonMode: 'separate', actionMode: 'popup', lastFolderId: 'all', viewMode: 'post', sortKey: 'savedDesc', viewAccount: '', imageCache: DEFAULT_IMAGE_CACHE, autoCollect: DEFAULT_AUTO_COLLECT, fullText: true, fullTextSpeed: 'slow', fullTextTabs: 1, triageMulti: false, triageKeyMode: 'auto', triageKeyFolders: [], folderTreeCollapsed: [], showInAncestors: true, sidebarWidth: DEFAULT_SIDEBAR_WIDTH, recentFolderIds: [], updateCheck: false, mcpBridge: false, mcpAllowWrite: false, mcpTailscale: false, mcpPort: MCP_DEFAULT_PORT };
 
 export interface FullTextPlan { gapMinMs: number; gapMaxMs: number; tabs: 1 | 2 | 3 }
 /** 「ゆっくり」は、保存されたタブ数にかかわらず従来の間隔・1 タブを使う。 */
@@ -182,19 +191,49 @@ function normalizeSettings(raw: unknown): Settings {
     ? [...new Set(stored.recentFolderIds.filter((x): x is string => typeof x === 'string'))].slice(0, RECENT_FOLDERS)
     : [];
   merged.updateCheck = stored.updateCheck === true;
+  merged.mcpBridge = stored.mcpBridge === true;
+  merged.mcpAllowWrite = stored.mcpAllowWrite === true;
+  merged.mcpTailscale = stored.mcpTailscale === true;
+  // 整数で範囲内のポートだけ使う。それ以外は既定に戻す
+  const port = stored.mcpPort;
+  const validPort = typeof port === 'number' && Number.isInteger(port) && port >= MCP_MIN_PORT && port <= MCP_MAX_PORT;
+  merged.mcpPort = validPort ? port : MCP_DEFAULT_PORT;
   return merged;
 }
 
-/** 保存済みの設定を読み、欠けた項目と不正値を補正する。 */
-export async function getSettings(): Promise<Settings> {
-  const res = await chrome.storage.local.get(KEY);
-  return normalizeSettings(res[KEY]);
+/**
+ * AI エージェント連携 (MCP) の 4 項目は、`settings` とは別の `mcpSettings` キーにも保存する。
+ * 別の文脈 (x.com の content script など) が古い `settings` を丸ごと書いても、MCP 設定が巻き戻らないようにするため。
+ * `mcpSettings` があれば、その 4 項目を正とする (無ければ `settings` の値を使う。旧版の保存との互換)。
+ */
+const MCP_KEY = 'mcpSettings';
+const MCP_FIELDS = ['mcpBridge', 'mcpAllowWrite', 'mcpTailscale', 'mcpPort'] as const;
+
+/** MCP の 4 項目だけを取り出す (mcpSettings に保存する形) */
+function pickMcp(s: Partial<Settings>): Partial<Settings> {
+  const out: Partial<Settings> = {};
+  for (const field of MCP_FIELDS) {
+    if (s[field] !== undefined) (out as Record<string, unknown>)[field] = s[field];
+  }
+  return out;
 }
 
-/** 設定が変わったら呼ばれる (別タブ・manager からの変更も拾う)。解除関数を返す */
+/** 保存済みの設定を読み、欠けた項目と不正値を補正する。MCP の 4 項目は mcpSettings を優先する。 */
+export async function getSettings(): Promise<Settings> {
+  const res = await chrome.storage.local.get([KEY, MCP_KEY]);
+  const mcp = res[MCP_KEY];
+  const stored = (res[KEY] ?? {}) as Partial<Settings>;
+  const authoritative = mcp && typeof mcp === 'object' ? pickMcp(mcp as Partial<Settings>) : {};
+  return normalizeSettings({ ...stored, ...authoritative });
+}
+
+/** 設定が変わったら呼ばれる (別タブ・manager からの変更も拾う)。`settings` と `mcpSettings` のどちらでも通知する。解除関数を返す */
 export function onSettingsChanged(cb: (s: Settings) => void): () => void {
   const listener = (changes: Record<string, unknown>, area: string) => {
-    if (area === 'local' && KEY in changes) void getSettings().then(cb);
+    // 読み出しに失敗しても、未処理の拒否を残さず、次の変更で追いつく
+    if (area === 'local' && (KEY in changes || MCP_KEY in changes)) {
+      void getSettings().then(cb).catch(() => undefined);
+    }
   };
   chrome.storage.onChanged?.addListener(listener as never);
   return () => chrome.storage.onChanged?.removeListener(listener as never);
@@ -204,55 +243,80 @@ export function onSettingsChanged(cb: (s: Settings) => void): () => void {
 let queue: Promise<unknown> = Promise.resolve();
 
 /**
+ * 設定の書き込みを 1 つずつ行う。Web Locks があれば、manager と sidepanel のような別の拡張ページとも排他する
+ * (それぞれが古い値を読んで全項目を書き戻し、MCP 設定などを上書きしないように)。無い環境は、この実行環境の queue だけで順に行う。
+ * ロックの順序は「postshelf:storage (外) → postshelf:settings (内)」だけ。この中から storage の関数を呼ばない (デッドロック防止)。
+ * fn の中で updateSettings などを呼ぶと、同じ queue で待つので止まる。fn の中では chrome.storage を直接読み書きする。
+ */
+export function withSettingsLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = globalThis.navigator?.locks;
+  // x.com のページ上の content script は、拡張のページとは別の領域として扱う (x.com の上でロックを待たせない)
+  const extensionPage = typeof globalThis.location === 'undefined' || globalThis.location.protocol === 'chrome-extension:';
+  const locked = () => (locks && extensionPage ? locks.request('postshelf:settings', () => fn()) as Promise<T> : fn());
+  const run = queue.then(locked);
+  queue = run.catch(() => undefined);
+  return run;
+}
+
+/**
  * 「最近使った」を更新する (v31)。読み・計算・書きを、updateSettings と同じ直列化の中の 1 回の操作にする
  * (続けて呼んでも、後の書き込みが先の追加を消さない)。失敗は呑み込まず、返す。
  */
 export function updateRecentFolders(used: string[]): Promise<void> {
-  const run = queue.then(async () => {
+  const run = withSettingsLock(async () => {
     const cur = await getSettings();
     await chrome.storage.local.set({ [KEY]: { ...cur, recentFolderIds: pushRecentFolders(cur.recentFolderIds ?? [], used) } });
   });
-  queue = run.catch(() => undefined);
   return run;
 }
 
 export function updateSettings(patch: Partial<Settings>): Promise<Settings> {
-  const run = queue.then(async () => {
-    const next = { ...(await getSettings()), ...patch };
-    await chrome.storage.local.set({ [KEY]: next });
+  return updateSettingsIf(patch, async () => true).then((s) => s as Settings);
+}
+
+/**
+ * 保存の直前に guard を確かめ、通ったときだけ更新する。確かめと保存は同じロックの中で行う (途中で権限や設定が変わらない)。
+ * guard が false のときは何も保存せず null を返す。
+ */
+export function updateSettingsIf(patch: Partial<Settings>, guard: () => Promise<boolean>): Promise<Settings | null> {
+  return withSettingsLock(async () => {
+    // 確かめの前に読み、確かめた後の保存まで同じ値を使う (読みと書きの間に別の変更が割り込まない)
+    const current = await getSettings();
+    if (!(await guard())) return null;
+    const next = { ...current, ...patch };
+    const items: Record<string, unknown> = { [KEY]: next };
+    // MCP の項目を含むときだけ mcpSettings も更新する (MCP に無関係な更新は触らない)
+    if (MCP_FIELDS.some((field) => field in patch)) items[MCP_KEY] = pickMcp(next);
+    await chrome.storage.local.set(items);
     return next;
   });
-  queue = run.catch(() => undefined);
-  return run;
 }
 
 /** 画像キャッシュの設定だけを更新する (他の設定は変えない。更新は 1 つずつ順に行う) */
 export function updateImageCache(patch: Partial<ImageCacheSettings>): Promise<Settings> {
-  const run = queue.then(async () => {
+  const run = withSettingsLock(async () => {
     const cur = await getSettings();
     const next = { ...cur, imageCache: normalizeImageCache({ ...cur.imageCache, ...patch }) };
     await chrome.storage.local.set({ [KEY]: next });
     return next;
   });
-  queue = run.catch(() => undefined);
   return run;
 }
 
 /** 自動取り込みの設定だけを更新する (他の設定は変えない。更新は 1 つずつ順に行う) */
 export function updateAutoCollect(patch: Partial<AutoCollectSettings>): Promise<Settings> {
-  const run = queue.then(async () => {
+  const run = withSettingsLock(async () => {
     const cur = await getSettings();
     const next = { ...cur, autoCollect: normalizeAutoCollect({ ...cur.autoCollect, ...patch }) };
     await chrome.storage.local.set({ [KEY]: next });
     return next;
   });
-  queue = run.catch(() => undefined);
   return run;
 }
 
 /** アカウントごとの案内の記録を 1 つ書き換える (null で消す) */
 export function setCollectOffer(accountId: string, value: 'dismissed' | 'done' | null): Promise<Settings> {
-  const run = queue.then(async () => {
+  const run = withSettingsLock(async () => {
     const cur = await getSettings();
     const offers = { ...cur.autoCollect.offers };
     if (value) offers[accountId] = value;
@@ -261,7 +325,6 @@ export function setCollectOffer(accountId: string, value: 'dismissed' | 'done' |
     await chrome.storage.local.set({ [KEY]: next });
     return next;
   });
-  queue = run.catch(() => undefined);
   return run;
 }
 
@@ -359,6 +422,8 @@ export function onHealthChanged(cb: () => void): () => void {
 export interface SettingsBackup {
   settings: unknown;
   hints: unknown;
+  /** mcpSettings の初期化前の内容 (undefined = キーがなかった) */
+  mcp: unknown;
 }
 
 /**
@@ -367,30 +432,48 @@ export interface SettingsBackup {
  * `settings` キーの内容を丸ごと置き換えるので、設定の項目が増えても漏れない。取り消し用に初期化前の内容を返す。
  */
 export async function resetSettings(): Promise<SettingsBackup> {
-  const backup: SettingsBackup = {
-    settings: (await chrome.storage.local.get(KEY))[KEY],
-    hints: (await chrome.storage.local.get(HINT_KEY))[HINT_KEY],
-  };
-  const cleared = Object.fromEntries(Object.entries(await readHints()).map(([id, h]) => [id, { pending: Number(h.pending) || 0, dismissed: 0 }]));
-  // updateSettings と同じ待ち行列に載せ、進行中の更新と順序が入れ替わらないようにする
-  const run = queue.then(() => chrome.storage.local.set({ [KEY]: { ...DEFAULT_SETTINGS }, [HINT_KEY]: cleared }));
-  queue = run.catch(() => undefined);
-  await run;
-  return backup;
+  // バックアップの読み出しから保存までを 1 つの排他の中で行い、途中で別の書き込みが挟まらないようにする
+  return withSettingsLock(async () => {
+    const saved = await chrome.storage.local.get([KEY, MCP_KEY, HINT_KEY]);
+    const backup: SettingsBackup = { settings: saved[KEY], hints: saved[HINT_KEY], mcp: saved[MCP_KEY] };
+    const cleared = Object.fromEntries(Object.entries(await readHints()).map(([id, h]) => [id, { pending: Number(h.pending) || 0, dismissed: 0 }]));
+    await chrome.storage.local.set({
+      [KEY]: { ...DEFAULT_SETTINGS },
+      [MCP_KEY]: pickMcp(DEFAULT_SETTINGS),
+      [HINT_KEY]: cleared,
+    });
+    return backup;
+  });
 }
 
 /** resetSettings の取り消し */
-export async function restoreSettings(b: SettingsBackup): Promise<void> {
-  const run = queue.then(async () => {
+/**
+ * 初期化の取り消しで保存を戻す。permitted は、保存の直前 (同じロックの中) に権限を確かめる。
+ * 権限が無ければ、連携をオフにした値で戻す (権限なしで連携をオンに戻さない)。
+ * MCP の正本 (mcpSettings) は、戻す値が無いときも、既定か戻す設定から抜き出して必ず書く (古い settings の MCP 値を採用させない)。
+ */
+export function restoreSettings(b: SettingsBackup, permitted?: () => Promise<boolean>): Promise<void> {
+  return withSettingsLock(async () => {
+    const target = permitted && !(await permitted()) ? withMcpBridgeOff(b) : b;
     const items: Record<string, unknown> = {};
-    if (b.settings !== undefined) items[KEY] = b.settings;
-    if (b.hints !== undefined) items[HINT_KEY] = b.hints;
-    if (Object.keys(items).length) await chrome.storage.local.set(items);
-    if (b.settings === undefined) await chrome.storage.local.remove?.(KEY);
-    if (b.hints === undefined) await chrome.storage.local.remove?.(HINT_KEY);
+    if (target.settings !== undefined) items[KEY] = target.settings;
+    if (target.hints !== undefined) items[HINT_KEY] = target.hints;
+    items[MCP_KEY] = target.mcp !== undefined
+      ? target.mcp
+      : pickMcp({ ...DEFAULT_SETTINGS, ...(target.settings as Partial<Settings> | undefined) });
+    await chrome.storage.local.set(items);
+    if (target.settings === undefined) await chrome.storage.local.remove?.(KEY);
+    if (target.hints === undefined) await chrome.storage.local.remove?.(HINT_KEY);
   });
-  queue = run.catch(() => undefined);
-  await run;
+}
+
+/** 連携をオフにした値の組 (権限が拒否されたときの取り消し先。権限なしで連携をオンに戻さない) */
+export function withMcpBridgeOff(backup: SettingsBackup): SettingsBackup {
+  return {
+    ...backup,
+    settings: { ...(backup.settings as object), mcpBridge: false },
+    mcp: backup.mcp === undefined ? undefined : { ...(backup.mcp as object), mcpBridge: false },
+  };
 }
 
 // ---- 画像キャッシュの状態 (v11-B) ----
@@ -662,4 +745,23 @@ export function recordFullTextTry(key: string, now: number, keepMs: number): Pro
   });
   tryQueue = run.catch(() => {});
   return run;
+}
+
+const KEY_MCP_PROFILE_ID = 'mcpProfileId';
+
+/**
+ * この Chrome プロファイル専用の非秘密 ID を返す (未作成なら UUID を作って保存する)。
+ * Bearer トークンファイルをプロファイル間で分離するために Native Messaging ホストへ渡す。
+ */
+export async function getOrCreateMcpProfileId(): Promise<string | undefined> {
+  try {
+    const stored = (await chrome.storage?.local?.get?.(KEY_MCP_PROFILE_ID))?.[KEY_MCP_PROFILE_ID];
+    if (isValidMcpProfileId(stored)) return stored;
+    const generated = globalThis.crypto?.randomUUID?.();
+    if (!isValidMcpProfileId(generated)) return undefined;
+    await chrome.storage?.local?.set?.({ [KEY_MCP_PROFILE_ID]: generated });
+    return generated;
+  } catch {
+    return undefined;
+  }
 }

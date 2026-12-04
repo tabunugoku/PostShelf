@@ -3,9 +3,23 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installChromeMock, installPanelMock } from './chrome-mock';
 import { updateSettings } from '../src/shared/settings';
 
+/** 設定を読む呼び出しか (getSettings は settings と mcpSettings をまとめて読む) */
+const readsSettings = (keys: unknown): boolean =>
+  keys === 'settings' || (Array.isArray(keys) && keys.includes('settings'));
+
 vi.mock('../src/background/fulltext', () => ({
   FullTextQueue: class {},
   cleanupAtStartup: async () => {},
+}));
+// MCP の接続は、このテストの対象 (ツールバーの動作) ではない。起動時の設定の読み出しで、読み出しの数を数えるテストを狂わせないように止める
+vi.mock('../src/background/mcpbridge', () => ({
+  McpBridge: class {
+    start = async () => {};
+    connect = async () => {};
+    disconnect = async () => {};
+    rotateToken = () => false;
+    getStatus = () => ({ state: 'disabled', port: 17322, urls: [] });
+  },
 }));
 
 beforeEach(() => {
@@ -70,7 +84,7 @@ it('同じモードの通知は起動時の読み出し後に読み直しても�
   const responses: (() => void)[] = [];
   vi.spyOn(chrome.storage.local, 'get').mockImplementation((keys: unknown) => {
     const snapshot = get(keys as string);
-    if (keys !== 'settings') return snapshot;
+    if (!readsSettings(keys)) return snapshot;
     return new Promise((resolve) => {
       responses.push(async () => resolve(await snapshot));
     });
@@ -122,7 +136,7 @@ it.each([
   // 起動イベントの場合は通常の初期反映を終えてから、応答の順序を固定する。
   const deferReads = () => vi.spyOn(chrome.storage.local, 'get').mockImplementation((keys: unknown) => {
     const snapshot = get(keys as string);
-    if (keys !== 'settings') return snapshot;
+    if (!readsSettings(keys)) return snapshot;
     return new Promise((resolve) => {
       responses.push(async () => resolve(await snapshot));
     });

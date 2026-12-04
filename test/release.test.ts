@@ -1,12 +1,13 @@
 import { createHash, createPublicKey, generateKeyPairSync } from 'node:crypto';
 import { inflateRawSync } from 'node:zlib';
-import { readdirSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { crc32, extensionIdFromKey, idFromDoc, listZip, makeZip } from '../scripts/lib.mjs';
 import {
-  ALLOWED_NETWORK_URLS, LOCALES, OPTIONAL_HOST_PERMISSIONS, REQUIRED_HOST_PERMISSIONS, REQUIRED_PERMISSIONS, checkCssFontsInZip, checkKeyId, checkLocales, checkManifestFilesInZip, checkNoRemoteCode, checkPermissions,
-  checkReleaseNotes, checkVersion, cssFontUrls, manifestFiles,
+  ALLOWED_NATIVE_HOST, ALLOWED_NETWORK_URLS, LOCALES, OPTIONAL_HOST_PERMISSIONS, OPTIONAL_PERMISSIONS, REQUIRED_HOST_PERMISSIONS, REQUIRED_PERMISSIONS, checkCssFontsInZip, checkKeyId, checkLocales,
+  checkManifestFilesInZip, checkNativeMessaging, checkNoRemoteCode, checkPermissions, checkReleaseNotes, checkVersion, cssFontUrls, manifestFiles,
 } from '../scripts/checks.mjs';
 
 const read = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8');
@@ -61,8 +62,10 @@ describe('v13-C-3: release checks', () => {
     const withHost = { ...manifest, optional_host_permissions: [...manifest.optional_host_permissions, 'https://example.invalid/*'] };
     expect(checkPermissions(withHost)).toHaveLength(1);
     expect(checkPermissions({ ...manifest, optional_host_permissions: undefined })).toHaveLength(1);
+    expect(manifest.optional_permissions).toEqual(OPTIONAL_PERMISSIONS);
     expect(checkPermissions({ ...manifest, optional_permissions: ['tabs'] })).toHaveLength(1);
-    expect(checkPermissions({ ...manifest, optional_permissions: [] })).toEqual([]);
+    expect(checkPermissions({ ...manifest, optional_permissions: [] })).toHaveLength(1);
+    expect(checkPermissions({ ...manifest, optional_permissions: undefined })).toHaveLength(1);
   });
   it('all 8 locales have the same keys and placeholders (and a broken one is reported)', () => {
     const all = Object.fromEntries(LOCALES.map((l: string) => [l, JSON.parse(read(`static/_locales/${l}/messages.json`))]));
@@ -220,5 +223,155 @@ describe('v13-C-3: release checks', () => {
     expect(wf).toContain("'v*'");
     expect(wf).toContain('npm run release:check');
     expect(wf).toContain('postshelf-');
+  });
+  it('CI and the tag workflow also build and test mcp/, check dist/ in CI, cache both lockfiles, and attach the host file', () => {
+    for (const wf of ['.github/workflows/ci.yml', '.github/workflows/release.yml']) {
+      const text = read(wf);
+      expect(text, wf).toContain('working-directory: mcp');
+      expect(text, wf).toContain('mcp/package-lock.json');
+    }
+    expect(read('.github/workflows/ci.yml')).toContain('npm run check:dist');
+    const rel = read('.github/workflows/release.yml');
+    expect(rel).toContain('mcp/dist/postshelf-mcp.mjs');
+    expect(rel).toContain('mcp/package.json');
+    expect(rel).toContain('npm publish --provenance --access public');
+    const mcpPkg = JSON.parse(read('mcp/package.json'));
+    expect(mcpPkg.name).toBe('postshelf-mcp');
+    expect(mcpPkg.private).toBeUndefined();
+    expect(mcpPkg.bin?.['postshelf-mcp']).toBe('./dist/postshelf-mcp.mjs');
+    expect(mcpPkg.publishConfig?.access).toBe('public');
+  });
+});
+
+describe('native messaging host check (v86)', () => {
+  // 一時フォルダに、パスと中身の組から dist または src の形を作る
+  const tree = (files: Record<string, string>) => {
+    const root = mkdtempSync(join(tmpdir(), 'ps-native-'));
+    for (const [p, text] of Object.entries(files)) {
+      mkdirSync(join(root, dirname(p)), { recursive: true });
+      writeFileSync(join(root, p), text);
+    }
+    return root;
+  };
+  // esbuild の出力に近い background.js。定数 MCP_HOST_NAME を直接 connectNative に渡す (素通しラッパーなし)
+  const distBackground = (call: string) => [
+    'var MCP_HOST_NAME = "com.tabunugoku.postshelf";',
+    'const deps = { connectNative: () => chrome.runtime.connectNative(MCP_HOST_NAME) };',
+    call,
+  ].join('\n');
+  // src の形。mcpprotocol.ts の定数と、mcpbridge.ts の呼び出し
+  const srcTree = (bridgeCall: string, extra: Record<string, string> = {}, host = 'com.tabunugoku.postshelf') => tree({
+    'shared/mcpprotocol.ts': `export const MCP_HOST_NAME = '${host}';\n`,
+    'background/mcpbridge.ts': `const deps = { connectNative: () => chrome.runtime.connectNative(MCP_HOST_NAME) };\n${bridgeCall}\n`,
+    ...extra,
+  });
+
+  it('the allowed host name equals MCP_HOST_NAME in src', () => {
+    expect(ALLOWED_NATIVE_HOST).toBe('com.tabunugoku.postshelf');
+    expect(read('src/shared/mcpprotocol.ts')).toContain(`export const MCP_HOST_NAME = '${ALLOWED_NATIVE_HOST}';`);
+  });
+  it('passes when background.js calls only the allowed host and the real src is the same', () => {
+    const dist = tree({ 'background.js': distBackground('deps.connectNative(MCP_HOST_NAME);'), 'content.js': 'const x = 1;' });
+    expect(checkNativeMessaging(dist, 'src')).toEqual([]);
+  });
+  it('reports connectNative in a file other than background.js', () => {
+    const dist = tree({
+      'background.js': distBackground('deps.connectNative(MCP_HOST_NAME);'),
+      'content.js': 'chrome.runtime.connectNative("com.tabunugoku.postshelf");',
+    });
+    const errors = checkNativeMessaging(dist);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('content.js');
+  });
+  it('reports connectNative in a page script too', () => {
+    const dist = tree({ 'background.js': distBackground('deps.connectNative(MCP_HOST_NAME);'), 'manager.html': '<script>connectNative</script>' });
+    expect(checkNativeMessaging(dist)).toHaveLength(1);
+  });
+  it('reports a literal host name other than the allowed one', () => {
+    const dist = tree({ 'background.js': distBackground('deps.connectNative(MCP_HOST_NAME);\nchrome.runtime.connectNative("com.example.evil");') });
+    const errors = checkNativeMessaging(dist);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('com.example.evil');
+  });
+  it('resolves a constant to its value and reports it when it is another host', () => {
+    const dist = tree({
+      'background.js': 'const HOST = "com.example.evil";\nchrome.runtime.connectNative(HOST);',
+    });
+    const errors = checkNativeMessaging(dist);
+    expect(errors.some((e) => e.includes('com.example.evil'))).toBe(true);
+  });
+  it('reports an argument it cannot resolve, such as a function call', () => {
+    const dist = tree({ 'background.js': distBackground('deps.connectNative(MCP_HOST_NAME);\ndeps.connectNative(getHost());') });
+    const errors = checkNativeMessaging(dist);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('決められません');
+  });
+  it('reports background.js that never calls the allowed host', () => {
+    const dist = tree({ 'background.js': 'const x = 1;' });
+    expect(checkNativeMessaging(dist)).toEqual(['dist/background.js に connectNative の呼び出しがありません'].map(() => 'background.js: com.tabunugoku.postshelf を呼ぶ connectNative がありません'));
+  });
+  it('reports a src file other than mcpbridge.ts that calls connectNative', () => {
+    const dist = tree({ 'background.js': distBackground('deps.connectNative(MCP_HOST_NAME);') });
+    const src = srcTree('deps.connectNative(MCP_HOST_NAME);', {
+      'background/other.ts': 'chrome.runtime.connectNative(MCP_HOST_NAME);',
+    });
+    const errors = checkNativeMessaging(dist, src);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('other.ts');
+  });
+  it('reports a literal host name in mcpbridge.ts, which must use MCP_HOST_NAME', () => {
+    const dist = tree({ 'background.js': distBackground('deps.connectNative(MCP_HOST_NAME);') });
+    const src = srcTree('deps.connectNative(\'com.example.evil\');');
+    const errors = checkNativeMessaging(dist, src);
+    expect(errors.some((e) => e.includes('com.example.evil'))).toBe(true);
+  });
+  it('reports MCP_HOST_NAME in src when its value is another host', () => {
+    const dist = tree({ 'background.js': distBackground('deps.connectNative(MCP_HOST_NAME);') });
+    const src = srcTree('deps.connectNative(MCP_HOST_NAME);', {}, 'com.example.other');
+    const errors = checkNativeMessaging(dist, src);
+    expect(errors.some((e) => e.includes('com.example.other'))).toBe(true);
+  });
+  it('catches AST bypasses: bracket access, dynamic chrome.runtime index, runtime aliases, Reflect.get, sendNativeMessage, passthrough wrapper, destructuring, alias, and reassigned variable', () => {
+    const cases = [
+      distBackground('chrome.runtime["connectNative"]("com.example.evil");'),
+      distBackground('const k = "connect" + "Native"; chrome.runtime[k]("com.example.evil");'),
+      distBackground('const rt = chrome.runtime; const k = "connect" + "Native"; rt[k]("com.example.evil");'),
+      distBackground('const { runtime } = chrome; const k = "connect" + "Native"; runtime[k]("com.example.evil");'),
+      distBackground('const box = { rt: chrome.runtime }; const k = "connect" + "Native"; box.rt[k]("com.example.evil");'),
+      distBackground('function callApi(rt) { return rt; } callApi(chrome.runtime);'),
+      distBackground('const r = chrome.runtime || null; void r;'),
+      distBackground('const c = globalThis.chrome; void c;'),
+      distBackground('const k = "chr" + "ome"; const c = globalThis[k]; void c;'),
+      distBackground('const g = globalThis; const k = "chr" + "ome"; const c = g[k]; void c;'),
+      distBackground('const g = window; const k = "chr" + "ome"; Reflect.get(g, k);'),
+      distBackground('const box = { g: globalThis }; const k = "chr" + "ome"; const c = box.g[k]; void c;'),
+      distBackground('const arr = [window]; const k = "chr" + "ome"; const c = arr[0][k]; void c;'),
+      distBackground('function take(x) { return x; } const c = take(self); void c;'),
+      distBackground('const g = globalThis.self; const k = "chr" + "ome"; const c = g[k]; void c;'),
+      distBackground('const g = window.top; const k = "chr" + "ome"; const c = g[k]; void c;'),
+      distBackground('const g = self.window.globalThis; const k = "chr" + "ome"; const c = g[k]; void c;'),
+      distBackground('const { self: g } = window; const k = "chr" + "ome"; const c = g[k]; void c;'),
+      distBackground('const k = "chr" + "ome"; const c = globalThis["self"][k]; void c;'),
+      distBackground('function take(x) { return x; } const c = take(window.self); void c;'),
+      distBackground('const g = top; const k = "chr" + "ome"; const c = g[k]; void c;'),
+      distBackground('const k = "chr" + "ome"; const c = parent[k]; void c;'),
+      distBackground('const c = frames.chrome; void c;'),
+      distBackground('function take(x) { return x; } const c = take(parent); void c;'),
+      distBackground('const obj = { parent() { const k = "chr" + "ome"; return parent[k]; } }; void obj;'),
+      distBackground('class C { top() { const g = top; return g; } } void C;'),
+      distBackground('const k = "chr" + "ome"; const c = window[k]; void c;'),
+      distBackground('const r = window.chrome.runtime; void r;'),
+      'var MCP_HOST_NAME = "com.tabunugoku.postshelf";\nconst rt = chrome.runtime;\nrt.connectNative(MCP_HOST_NAME);',
+      distBackground('const k = "connect" + "Native"; Reflect.get(chrome.runtime, k)("com.example.evil");'),
+      distBackground('chrome.runtime.sendNativeMessage("com.tabunugoku.postshelf", {});'),
+      'var MCP_HOST_NAME = "com.tabunugoku.postshelf";\nconst deps = { connectNative: (name) => chrome.runtime.connectNative(name) };\ndeps.connectNative(MCP_HOST_NAME);',
+      distBackground('const { connectNative: fn } = chrome.runtime; fn("com.example.evil");'),
+      distBackground('const fn = chrome.runtime.connectNative; fn("com.example.evil");'),
+      'let HOST = "com.tabunugoku.postshelf"; HOST = "com.example.evil";\nchrome.runtime.connectNative(HOST);',
+    ];
+    for (const code of cases) {
+      const dist = tree({ 'background.js': code });
+      expect(checkNativeMessaging(dist).length, code).toBeGreaterThan(0);
+    }
   });
 });

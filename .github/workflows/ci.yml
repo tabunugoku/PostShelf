@@ -13,10 +13,28 @@ jobs:
         with:
           node-version: lts/*
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mcp/package-lock.json
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - name: Check built dist/ and src/
+        run: npm run check:dist
+      # AI エージェント連携 (v86) の Native Messaging ホスト。拡張機能とは別の npm の依存を持つ
+      - name: Install mcp/ dependencies
+        working-directory: mcp
+        run: npm ci
+      - name: mcp/ typecheck
+        working-directory: mcp
+        run: npm run typecheck
+      - name: mcp/ test
+        working-directory: mcp
+        run: npm test
+      - name: mcp/ build
+        working-directory: mcp
+        run: npm run build
       # zip の直下に manifest.json が来るよう dist/ の中身を固める (展開してそのまま chrome://extensions に読み込める)
       - name: Zip dist
         run: cd dist && zip -r ../postshelf-dist.zip .

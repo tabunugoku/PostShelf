@@ -1730,5 +1730,52 @@
   "demoResUncheckParent": {"message":"取消勾选 A 后，它下面的 C 和 G 也会被移除。如果没有剩下任何文件夹，帖子会进入“未分类”（不会被删除）。"},
   "demoResMove": {"message":"将 C（连同 G）移到 B 下后，原本在 C 和 G 中的帖子会从 A 移除，并放入 B。同时也在 A 下其他文件夹中的帖子，会保留在 A。"},
   "demoResDelete": {"message":"删除 C 后，它下面的 G 也会被删除（G 不会移到上一层）。帖子在 A 中的所属会保留。"},
-  "demoNoFolder": {"message":"C 已被删除。点击“重新开始”即可恢复。"}
+  "demoNoFolder": {"message":"C 已被删除。点击“重新开始”即可恢复。"},
+  "mcpSection": {"message":"AI 代理集成 (MCP)"},
+  "mcpEnable": {"message":"启用 AI 代理集成"},
+  "mcpEnableDesc": {"message":"面向高级用户的可选功能。开启后会在本机 (127.0.0.1) 启动 MCP 服务器，使 AI 代理可以读取已保存的帖子和文件夹。已连接的代理可能会将读取的数据发送到外部 AI 服务。"},
+  "mcpPermNote": {"message":"开启时，Chrome 会请求与本机宿主通信的权限 (nativeMessaging)。关闭后会撤回此权限。"},
+  "mcpPermDenied": {"message":"由于未授予与宿主通信的权限，无法开启。请重新开启并允许权限。"},
+  "mcpAllowWrite": {"message":"允许 AI 代理整理文件夹"},
+  "mcpAllowWriteDesc": {"message":"开启后，代理可以创建文件夹以及将已保存的帖子加入或移出文件夹。不会执行删除、重命名或账号操作。"},
+  "mcpPortLabel": {"message":"端口号"},
+  "mcpPortNote": {"message":"默认为 17322。更改后会重新连接宿主。"},
+  "mcpTailscale": {"message":"允许通过 Tailscale 连接"},
+  "mcpTailscaleDesc": {"message":"开启后，除 127.0.0.1 外，还会在本机的 Tailscale IP 上监听。绝不会绑定到 0.0.0.0。"},
+  "mcpStatusLabel": {"message":"连接状态"},
+  "mcpStatusConnecting": {"message":"正在连接…"},
+  "mcpStatusConnected": {"message":"已连接"},
+  "mcpStatusDisconnected": {"message":"已停止"},
+  "mcpStatusNotInstalled": {"message":"未注册宿主"},
+  "mcpStatusPortInUse": {
+    "message": "端口 $PORT$ 已被其他应用或另一个 Chrome 配置文件占用",
+    "placeholders": {
+      "port": {
+        "content": "$1",
+        "example": "17322"
+      }
+    }
+  },
+  "mcpStatusPermMissing": {"message":"缺少与宿主通信的权限"},
+  "mcpStatusError": {
+    "message": "连接错误：$DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1",
+        "example": "Connection closed"
+      }
+    }
+  },
+  "mcpGuideHint": {"message":"请先在本机注册宿主。"},
+  "mcpGuideLink": {"message":"打开设置指南"},
+  "mcpGuideLinkAria": {"message":"打开设置指南（在新标签页中打开）"},
+  "mcpUrlLabel": {"message":"连接 URL"},
+  "mcpTokenLabel": {"message":"认证令牌"},
+  "mcpTokenShow": {"message":"显示"},
+  "mcpTokenHide": {"message":"隐藏"},
+  "mcpCopy": {"message":"复制"},
+  "mcpCopied": {"message":"已复制"},
+  "mcpTokenRotate": {"message":"重新生成令牌"},
+  "mcpTokenRotateConfirm": {"message":"要重新生成认证令牌吗？已配置的 AI 代理在更新为新令牌之前将无法连接。"},
+  "mcpReconnect": {"message":"重新连接"}
 }

@@ -39,7 +39,7 @@ it.each([
   listener({ settings: { newValue: { sidebarWidth: 350 } } }, 'local');
   await vi.waitFor(() => expect(cb).toHaveBeenCalledTimes(1));
   expect(cb).toHaveBeenCalledWith(expected);
-  expect(get).toHaveBeenCalledExactlyOnceWith('settings');
+  expect(get).toHaveBeenCalledExactlyOnceWith(['settings', 'mcpSettings']);
   unwatch();
 });
 
@@ -50,7 +50,7 @@ it('設定を消した通知は読み直して既定値を渡す', async () => {
   const get = vi.spyOn(chrome.storage.local, 'get');
   await chrome.storage.local.remove('settings');
   await vi.waitFor(() => expect(cb).toHaveBeenCalledWith(DEFAULT_SETTINGS));
-  expect(get).toHaveBeenCalledExactlyOnceWith('settings');
+  expect(get).toHaveBeenCalledExactlyOnceWith(['settings', 'mcpSettings']);
   unwatch();
 });
 

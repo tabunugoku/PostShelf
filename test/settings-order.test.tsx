@@ -27,6 +27,7 @@ describe('settings page section order (v13-B)', () => {
     'ツールバーアイコンのクリック時の動作',
     'データ',
     'データの保存と移行',
+    'AI エージェント連携（MCP）',
     '情報',
     'X の画面構造',
     'PostShelf について',

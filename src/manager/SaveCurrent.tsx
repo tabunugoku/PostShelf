@@ -114,7 +114,7 @@ export function SaveCurrent(props: { folders: Folder[]; onSaved: () => void; /**
   /** 保存する (チェックの切り替えの結果)。全フォルダを外しても、保存は残る (「未分類」になる)。保存の解除は、ごみ箱だけ */
   const commit = async (c: Current, sel: string[]) => {
     const st = c.st;
-    await setBookmarkFolders(c.tweetId, sel, c.snapshot);
+    const saved = await setBookmarkFolders(c.tweetId, sel, c.snapshot, st.exists ? st.saved : undefined);
     // 画像のキャッシュと全文の取得は、保存の状態が変わったとき (新しく保存したとき) だけ要求する
     if (!st.exists) {
       st.exists = true;
@@ -125,7 +125,7 @@ export function SaveCurrent(props: { folders: Folder[]; onSaved: () => void; /**
     const added = sel.filter((id) => !st.saved.includes(id));
     if (added.length) void updateRecentFolders(added).catch(() => {}); // 「最近使った」(失敗しても保存は成功)
     // 保存した名前は、いちばん下のフォルダだけ (所属は祖先にも保存している)
-    const leaves = leafMemberFolders(props.folders, sel);
+    const leaves = leafMemberFolders(props.folders, saved ? saved.folderIds : sel);
     const names = leaves.length
       ? leaves.map(displayName)
       : [displayName(props.folders.find((f) => f.id === INBOX_ID) ?? { id: INBOX_ID, name: '', icon: '', order: 0 })];

@@ -1730,5 +1730,52 @@
   "demoResUncheckParent": {"message":"取消勾選 A 後，它底下的 C 和 G 也會被移除。如果沒有剩下任何資料夾，貼文會進入「未分類」（不會被刪除）。"},
   "demoResMove": {"message":"將 C（連同 G）移到 B 底下後，原本在 C 和 G 中的貼文會從 A 移除，並放入 B。同時也在 A 底下其他資料夾中的貼文，會保留在 A。"},
   "demoResDelete": {"message":"刪除 C 後，它底下的 G 也會被刪除（G 不會移到上一層）。貼文在 A 中的所屬會保留。"},
-  "demoNoFolder": {"message":"C 已被刪除。按「重新開始」即可復原。"}
+  "demoNoFolder": {"message":"C 已被刪除。按「重新開始」即可復原。"},
+  "mcpSection": {"message":"AI 代理整合 (MCP)"},
+  "mcpEnable": {"message":"啟用 AI 代理整合"},
+  "mcpEnableDesc": {"message":"面向進階使用者的選用功能。開啟後會在本機 (127.0.0.1) 啟動 MCP 伺服器，讓 AI 代理可以讀取已儲存的貼文與資料夾。已連線的代理可能會將讀取的資料傳送到外部 AI 服務。"},
+  "mcpPermNote": {"message":"開啟時，Chrome 會要求與本機主機通訊的權限 (nativeMessaging)。關閉後會撤回此權限。"},
+  "mcpPermDenied": {"message":"由於未授予與主機通訊的權限，無法開啟。請重新開啟並允許權限。"},
+  "mcpAllowWrite": {"message":"允許 AI 代理整理資料夾"},
+  "mcpAllowWriteDesc": {"message":"開啟後，代理可以建立資料夾以及將已儲存的貼文加入或移出資料夾。不會執行刪除、重新命名或帳號操作。"},
+  "mcpPortLabel": {"message":"連接埠號"},
+  "mcpPortNote": {"message":"預設為 17322。變更後會重新連線主機。"},
+  "mcpTailscale": {"message":"允許透過 Tailscale 連線"},
+  "mcpTailscaleDesc": {"message":"開啟後，除 127.0.0.1 外，還會在本機的 Tailscale IP 上監聽。絕不會繫結到 0.0.0.0。"},
+  "mcpStatusLabel": {"message":"連線狀態"},
+  "mcpStatusConnecting": {"message":"正在連線…"},
+  "mcpStatusConnected": {"message":"已連線"},
+  "mcpStatusDisconnected": {"message":"已停止"},
+  "mcpStatusNotInstalled": {"message":"未註冊主機"},
+  "mcpStatusPortInUse": {
+    "message": "連接埠 $PORT$ 已被其他應用程式或另一個 Chrome 設定檔佔用",
+    "placeholders": {
+      "port": {
+        "content": "$1",
+        "example": "17322"
+      }
+    }
+  },
+  "mcpStatusPermMissing": {"message":"缺少與主機通訊的權限"},
+  "mcpStatusError": {
+    "message": "連線錯誤：$DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1",
+        "example": "Connection closed"
+      }
+    }
+  },
+  "mcpGuideHint": {"message":"請先在本機註冊主機。"},
+  "mcpGuideLink": {"message":"開啟設定指南"},
+  "mcpGuideLinkAria": {"message":"開啟設定指南（在新分頁中開啟）"},
+  "mcpUrlLabel": {"message":"連線 URL"},
+  "mcpTokenLabel": {"message":"驗證權杖"},
+  "mcpTokenShow": {"message":"顯示"},
+  "mcpTokenHide": {"message":"隱藏"},
+  "mcpCopy": {"message":"複製"},
+  "mcpCopied": {"message":"已複製"},
+  "mcpTokenRotate": {"message":"重新產生權杖"},
+  "mcpTokenRotateConfirm": {"message":"要重新產生驗證權杖嗎？已設定的 AI 代理在更新為新權杖之前將無法連線。"},
+  "mcpReconnect": {"message":"重新連線"}
 }

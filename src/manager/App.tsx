@@ -81,6 +81,7 @@ import { Triage } from './Triage';
 import { SearchContext } from './PostText';
 import { AvatarContext, buildAvatarFallback, type AvatarFallback } from './avatars';
 import { SettingsPage } from './Settings';
+import { ensureMcpConnected } from './mcpControl';
 import { clearStorageError, reportStorageError, useStorageError } from './errorBus';
 import { AutoCollectDialog } from '../shared/AutoCollectDialog';
 import { OfferBanner, ProgressBanner, startAutoCollect, useCollectRun, watchStart } from './AutoCollect';
@@ -196,6 +197,10 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
       document.removeEventListener('dragend', clearDrag);
       document.removeEventListener('keydown', cancel);
     };
+  }, []);
+  // 管理画面を開いたとき: 連携がオンで切れていれば、つなぎ直す (つながっていれば何もしない。計画書の「開いたときにつなぎ直す」)
+  useEffect(() => {
+    void ensureMcpConnected().catch(() => undefined);
   }, []);
   const [showHow, setShowHow] = useState(false);
   const [bannerOn, setBannerOn] = useState(false);

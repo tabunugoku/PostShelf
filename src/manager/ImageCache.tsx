@@ -112,14 +112,14 @@ export function ImageCacheSection(props: { surface: 'tab' | 'sidepanel'; /** 設
   // ---- フォルダ ----
   /** フォルダを選んで使えるようにする。選ばなかった / 使えなかったときは null */
   const pickFolder = async (): Promise<DirHandleLike | null> => {
-    const w = window as unknown as { showDirectoryPicker?: (o: { mode: 'readwrite' }) => Promise<DirHandleLike> };
-    if (!w.showDirectoryPicker) {
+    const showPicker = (window as unknown as { showDirectoryPicker?: (o: { mode: 'readwrite' }) => Promise<DirHandleLike> }).showDirectoryPicker;
+    if (!showPicker) {
       note(t('cacheDirUnsupported'), true);
       return null;
     }
     let handle: DirHandleLike;
     try {
-      handle = await w.showDirectoryPicker({ mode: 'readwrite' });
+      handle = await showPicker({ mode: 'readwrite' });
     } catch (e) {
       if ((e as Error)?.name !== 'AbortError') note(t('cacheDirUnsupported'), true);
       return null;

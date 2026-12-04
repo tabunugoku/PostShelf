@@ -76,7 +76,7 @@ it.each(['Enter', 'button'] as const)('stages two marks and the N-created folder
   expect(document.activeElement).toBe(document.querySelector('.triage-confirm'));
   expect(document.activeElement).not.toBe(document.querySelector('[aria-keyshortcuts=N]'));
   await confirm(method);
-  expect(save).toHaveBeenCalledExactlyOnceWith('111', ids, queue[0].snapshot);
+  expect(save).toHaveBeenCalledExactlyOnceWith('111', ids, queue[0].snapshot, []);
   expect((await storage.getBookmark('111'))?.folderIds).toEqual(ids);
   expect((await getSettings()).recentFolderIds).toEqual(ids);
   expect(changed).toHaveBeenCalledTimes(2); progress(2);
@@ -86,14 +86,14 @@ it.each(['Enter', 'button'] as const)('stages two marks and the N-created folder
 it('confirms only the new folder when no marks were present', async () => {
   await mount(); await prepare(); const save = vi.spyOn(storage, 'setBookmarkFolders');
   await submit(); const f = await created(); expect(save).not.toHaveBeenCalled(); progress(1);
-  await confirm(); expect(save).toHaveBeenCalledExactlyOnceWith('111', [f.id], queue[0].snapshot); progress(2);
+  await confirm(); expect(save).toHaveBeenCalledExactlyOnceWith('111', [f.id], queue[0].snapshot, []); progress(2);
 });
 
 it('retains saved assignments and records only newly confirmed folders as recent', async () => {
   queue[0].folderIds = [folders[0].id]; await storage.setBookmarkFolders('111', queue[0].folderIds, queue[0].snapshot);
   await mount(); await prepare(); const save = vi.spyOn(storage, 'setBookmarkFolders'); await submit(); const f = await created();
   expect(save).not.toHaveBeenCalled(); expect((await storage.getBookmark('111'))?.folderIds).toEqual([folders[0].id]);
-  await confirm(); expect(save).toHaveBeenCalledExactlyOnceWith('111', [folders[0].id, f.id], queue[0].snapshot);
+  await confirm(); expect(save).toHaveBeenCalledExactlyOnceWith('111', [folders[0].id, f.id], queue[0].snapshot, [folders[0].id]);
   expect((await getSettings()).recentFolderIds).toEqual([f.id]); progress(2);
 });
 
@@ -101,7 +101,7 @@ it('uses current marks without restoring a saved assignment whose mark was remov
   queue[0].folderIds = [folders[0].id]; await storage.setBookmarkFolders('111', queue[0].folderIds, queue[0].snapshot);
   await mount(); await key('1'); await key('2'); await prepare();
   const save = vi.spyOn(storage, 'setBookmarkFolders'); await submit(); const f = await created(); expect(save).not.toHaveBeenCalled();
-  await confirm(); expect(save).toHaveBeenCalledExactlyOnceWith('111', [folders[1].id, f.id], queue[0].snapshot); progress(2);
+  await confirm(); expect(save).toHaveBeenCalledExactlyOnceWith('111', [folders[1].id, f.id], queue[0].snapshot, [folders[0].id]); progress(2);
 });
 
 it('keeps the created folder and marks after confirmation failure, then retries without another creation', async () => {
@@ -161,7 +161,7 @@ it('stages creation through other folders and removes the inbox mark without con
   expect(labels[0].querySelector<HTMLInputElement>('input')!.checked).toBe(false);
   expect(labels.find(el => el.textContent === f.name)?.querySelector<HTMLInputElement>('input')?.checked).toBe(true);
   await key('Escape', document.querySelector('.menu')!); await click(document.querySelector<HTMLButtonElement>('.triage-confirm')!);
-  expect(save).toHaveBeenCalledExactlyOnceWith('111', [f.id], queue[0].snapshot); progress(2);
+  expect(save).toHaveBeenCalledExactlyOnceWith('111', [f.id], queue[0].snapshot, []); progress(2);
 });
 
 it('preserves both draft marks when creating through other folders until confirmation', async () => {
@@ -170,7 +170,7 @@ it('preserves both draft marks when creating through other folders until confirm
   await click([...document.querySelectorAll<HTMLButtonElement>('.menu button')].find(b => b.textContent === t('addFolder'))!);
   await inputName('.menu'); const save = vi.spyOn(storage, 'setBookmarkFolders'); await submit('.menu'); const f = await created();
   expect(save).not.toHaveBeenCalled(); progress(1); await confirm();
-  expect(save).toHaveBeenCalledExactlyOnceWith('111', [folders[0].id, folders[1].id, f.id], queue[0].snapshot); progress(2);
+  expect(save).toHaveBeenCalledExactlyOnceWith('111', [folders[0].id, folders[1].id, f.id], queue[0].snapshot, []); progress(2);
 });
 
 it('replaces the inbox mark when N creates a user folder', async () => {
@@ -180,5 +180,5 @@ it('replaces the inbox mark when N creates a user folder', async () => {
   await click(inbox); expect(inbox.checked).toBe(true); await key('Escape', inbox);
   await prepare(); const save = vi.spyOn(storage, 'setBookmarkFolders'); await submit(); const f = await created();
   expect(save).not.toHaveBeenCalled(); progress(1); await confirm();
-  expect(save).toHaveBeenCalledExactlyOnceWith('111', [f.id], queue[0].snapshot); progress(2);
+  expect(save).toHaveBeenCalledExactlyOnceWith('111', [f.id], queue[0].snapshot, []); progress(2);
 });

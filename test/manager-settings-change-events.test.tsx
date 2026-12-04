@@ -8,6 +8,10 @@ import { DEFAULT_SETTINGS } from '../src/shared/settings';
 import { setAccountScope } from '../src/shared/storage';
 import { installChromeMock } from './chrome-mock';
 
+/** 設定を読む呼び出しか (getSettings は settings と mcpSettings をまとめて読む) */
+const readsSettings = (keys: unknown): boolean =>
+  keys === 'settings' || (Array.isArray(keys) && keys.includes('settings'));
+
 const flush = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 15)));
 let data: Record<string, unknown>;
 beforeEach(() => {
@@ -40,7 +44,7 @@ it('木の初期読み出し中の変更も通知で読み直し、最後は保�
   let defer = true;
   vi.spyOn(chrome.storage.local, 'get').mockImplementation((keys: unknown) => {
     const snapshot = get(keys as string);
-    if (keys !== 'settings' || !defer) return snapshot;
+    if (!readsSettings(keys) || !defer) return snapshot;
     return new Promise((resolve) => {
       responses.push(async () => resolve(await snapshot));
     });

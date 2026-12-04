@@ -16,6 +16,9 @@
   "optional_host_permissions": [
     "https://pbs.twimg.com/*"
   ],
+  "optional_permissions": [
+    "nativeMessaging"
+  ],
   "background": {
     "service_worker": "background.js"
   },

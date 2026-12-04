@@ -150,8 +150,13 @@ export function createFolderPicker(opts: {
   theme: PickerTheme;
   /** チェックの変化 (新規作成フォルダの自動選択を含む) のたびに呼ばれる */
   /** source は新規作成からの選択だけ 'created'。チェック操作では省略する。 */
+  /** delta は画面で直接操作された追加・解除 ID (親フォルダの自動補完は含めない)。保存側で最新ツリーの祖先を補う。 */
   /** 作成時に false を返すと、作成済みフォルダへの割り当てだけを再試行できる。 */
-  onChange: (selected: Set<string>, source?: 'created') => void | boolean | Promise<void | boolean>;
+  onChange: (
+    selected: Set<string>,
+    source?: 'created',
+    delta?: { added: string[]; removed: string[] },
+  ) => void | boolean | Promise<void | boolean>;
   /**
    * x.com のポップオーバー用の追加機能 (v28): 保存状態の見出し、絞り込み欄 (8 つ以上)、「最近使った」(6 つ以上)。
    * 渡さなければ有効にしない (manager の「フォルダを変更」は見た目を変えない)。recentIds は新しい順。存在しないフォルダは飛ばす
@@ -306,7 +311,7 @@ export function createFolderPicker(opts: {
         // 作ったフォルダを最後に入れ直す (呼び出し側が、最後の項目を新しく作ったものとして扱うため)
         selected.delete(f.id);
         selected.add(f.id);
-        if (await onChange(selected, 'created') === false) return false;
+        if (await onChange(selected, 'created', { added: [f.id], removed: [] }) === false) return false;
       }
       closeMenu();
     },
@@ -493,8 +498,16 @@ export function createFolderPicker(opts: {
     });
     cb.addEventListener('change', () => {
       if (opts.onToggle) return void opts.onToggle(f.id, cb.checked);
+      const before = new Set(selected);
       normalize(f.id, cb.checked);
-      void onChange(selected);
+      // 追加時は直接チェックした ID だけを渡す (開いたあとに親が変わっていても旧親を明示追加しないため)。
+      // 解除時は画面で外した ID 群をそのまま渡す
+      const delta = cb.checked
+        ? (f.id === INBOX_ID
+          ? { added: [INBOX_ID], removed: [...before].filter((id) => id !== INBOX_ID) }
+          : { added: [f.id], removed: [] })
+        : { added: [], removed: [...before].filter((id) => !selected.has(id)) };
+      void onChange(selected, undefined, delta);
     });
     cb.addEventListener('focus', () => (cb.style.outline = `2px solid ${th.accent}`));
     cb.addEventListener('blur', () => (cb.style.outline = 'none'));

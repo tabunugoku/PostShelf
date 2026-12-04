@@ -16,12 +16,12 @@
 ## 2. 体制
 | 役割 | 担当 | Orca での形 |
 |---|---|---|
-| 統括: 設計、開発の指揮、スキルの取捨選択、Task の分割と spec、コミット、PR | Gemini 4 Neon | Run のコーディネーター (`antigravity`) |
+| 統括: 設計、開発の指揮、スキルの取捨選択、Task の分割と spec、コミット、PR | Gemini 4 Neon | Run のコーディネーター (`antigravity` / `--model gemini-4-neon-high`) |
 | 実装 | Claude Haiku | ワーカー: `--agent claude --model claude-haiku-5-5` |
-| 敵対的レビュー | GPT-6.2 Sol | ワーカー: `--agent codex --model <Sol のモデル ID>` |
+| 敵対的レビュー | GPT-6.2 Sol | ワーカー: `--agent codex --model gpt-6.2-sol` (2026-12-26 まで) |
 | 承認、実機の確認、main へのマージ | 利用者 | — |
 
-**Sol の契約は 12 月の途中で切れる。** 切れる日は利用者に聞いて、この表の下に書き足す。その日以降の敵対的レビューは Neon が受け持つ。ただし、統括の会話の中ではやらず、`--agent antigravity` の**別のワーカー**として起動する。そのワーカーには設計の経緯を渡さず、差分・`CLAUDE.md`・計画の本文だけを読ませる (書いた側の見方に引きずられないため)。
+**Sol の契約は 2026-12-26 で切れる。** 契約終了後の敵対的レビューは Neon が受け持つ。ただし、統括の会話の中ではやらず、`--agent antigravity --model gemini-4-neon-high` の**別のワーカー**として起動する (`~/.gemini/antigravity-cli/settings.json` には既定モデルの明示設定がないため、モデル ID を明示指定する)。そのワーカーには設計の経緯を渡さず、差分・`CLAUDE.md`・計画の本文だけを読ませる (書いた側の見方に引きずられないため)。
 
 決まり:
 - **コミットと push は Neon が行う。** ワーカーはコミットしない。1 項目 1 コミットにそろえ、各コミットで `npm run typecheck`・`npm test`・`npm run build` が通るようにする
@@ -89,7 +89,13 @@ spec は、それだけで完結させる (ワーカーはこの指示書も計�
 - **CLAUDE.md の「守ること」全体**: 外部通信 (ホストは外へ送らない)、文言は `t()` 経由、実在のアカウントや本文を使っていないか、X の DOM や API に触れていないか
 
 ## 8. 未確定のこと
-- T0 の結果 (任意の権限で足りるか)
-- Sol のモデル ID (CLAUDE.md の旧体制では `gpt-6.1-sol`。6.2 の ID は利用者に確かめる) と、Neon のモデル ID (`antigravity` の既定が Gemini 4 Neon かどうか)
-- Sol の契約の終了日
 - Edge・Chromium への対応 (今回は Chrome だけ。`install --browser` で後から足す)
+
+確定済み (2026-12-03):
+- T0 実機確認の結果 (3 点すべて OK。任意の権限 `optional_permissions: ["nativeMessaging"]` の方針で確定):
+  1. `chrome.permissions.request({ permissions: ['nativeMessaging'] })` の許可直後に、拡張の再読み込みなしで service worker の `chrome.runtime.connectNative` が `function` になり接続・通信できた
+  2. Windows の `.cmd` 経由で Node (`process.execPath`) が起動し、ping/pong が通った (実測 `argv` には `chrome-extension://<id>/` と `--parent-window=0` が渡るため、`mcp/src/cli.ts` はこれらを通常起動の引数として受け入れる必要がある)
+  3. ポートを開いたまま無通信で 134 秒放置しても service worker は停止せず (同一インスタンス ID・同一ホスト PID)、`port.disconnect()` でホストは `stdin end` により即終了した
+- Sol の契約終了日: 2026-12-26
+- Sol のモデル ID: `gpt-6.2-sol` (`~/.codex/models_cache.json` で確認)
+- Neon のモデル ID: `gemini-4-neon-high` (`agy models` で確認。`~/.gemini/antigravity-cli/settings.json` に既定モデルの明示設定がないため、`--agent antigravity --model gemini-4-neon-high` を明示指定する)
