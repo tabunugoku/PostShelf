@@ -345,6 +345,28 @@ function isLiteralChromeRuntime(node) {
   );
 }
 
+/** 式が真偽値判定だけに使われており、値自体が外へ返らないか (if / ?: 条件 / ! / while 等) */
+function isBooleanOnlyContext(node) {
+  const { cur, parent } = outerExprAndParent(node);
+  if (!parent) return false;
+  if (ts.isIfStatement(parent) && parent.expression === cur) return true;
+  if (ts.isWhileStatement(parent) && parent.expression === cur) return true;
+  if (ts.isDoStatement(parent) && parent.expression === cur) return true;
+  if (ts.isForStatement(parent) && parent.condition === cur) return true;
+  if (ts.isConditionalExpression(parent) && parent.condition === cur) return true;
+  if (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) return true;
+  if (
+    ts.isBinaryExpression(parent)
+    && (
+      parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+      || parent.operatorToken.kind === ts.SyntaxKind.BarBarToken
+    )
+  ) {
+    return isBooleanOnlyContext(parent);
+  }
+  return false;
+}
+
 /** `chrome` または `chrome.runtime` を値として取り出さず、静的なプロパティ参照・存在確認だけに使っているか */
 function isSafeApiPosition(node) {
   const { cur, parent } = outerExprAndParent(node);
@@ -353,30 +375,20 @@ function isSafeApiPosition(node) {
   if (ts.isPropertyAccessExpression(parent) && parent.expression === cur) return true;
   // typeof chrome / typeof chrome.runtime
   if (ts.isTypeOfExpression(parent)) return true;
-  // !chrome / !chrome.runtime
-  if (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) return true;
-  // if (chrome.runtime) / chrome.runtime ? ... : ...
-  if (ts.isIfStatement(parent) && parent.expression === cur) return true;
-  if (ts.isConditionalExpression(parent) && parent.condition === cur) return true;
-  // chrome && ... / chrome.runtime !== undefined などの存在確認
-  if (ts.isBinaryExpression(parent)) {
-    const op = parent.operatorToken.kind;
-    if (
-      op === ts.SyntaxKind.AmpersandAmpersandToken
-      || op === ts.SyntaxKind.BarBarToken
-      || op === ts.SyntaxKind.EqualsEqualsToken
-      || op === ts.SyntaxKind.EqualsEqualsEqualsToken
-      || op === ts.SyntaxKind.ExclamationEqualsToken
-      || op === ts.SyntaxKind.ExclamationEqualsEqualsToken
-    ) {
-      // 右辺として値を返す (a && chrome.runtime) ことを防ぐため、&&/|| は左辺の条件側だけ許す
-      if ((op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken) && parent.right === cur) {
-        return false;
-      }
-      return true;
-    }
+  // 厳密/緩い比較 (chrome.runtime === undefined 等は真偽値のみ返す)
+  if (
+    ts.isBinaryExpression(parent)
+    && (
+      parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken
+      || parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+      || parent.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsToken
+      || parent.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken
+    )
+  ) {
+    return true;
   }
-  return false;
+  // && / || / if / ! などの真偽値専用文脈 (const x = chrome.runtime || null のような値返却は不可)
+  return isBooleanOnlyContext(cur);
 }
 
 /**
@@ -396,7 +408,7 @@ function inspectNativeAst(sf, label, { allowed, resolveArg }) {
   const visit = (node) => {
     if (isTypeOnlyNode(node)) return;
 
-    // 0. `chrome` / `chrome.runtime` の値エスケープ (別名代入・オブジェクト格納・関数引数・配列格納・戻り値など) を禁止
+    // 0. `chrome` / `globalThis.chrome` / `chrome.runtime` 等の値エスケープ (別名・オブジェクト格納・引数渡し・論理式での値返却等) を禁止
     if (ts.isIdentifier(node) && node.text === 'chrome') {
       const p = node.parent;
       const isNonValueName = (ts.isPropertyAccessExpression(p) && p.name === node)
@@ -406,8 +418,14 @@ function inspectNativeAst(sf, label, { allowed, resolveArg }) {
       if (!isNonValueName && !isSafeApiPosition(node)) {
         errors.push(`${label}: chrome を直接のプロパティ参照以外 (別名・オブジェクト格納・引数渡し等) で参照しています`);
       }
+    } else if (
+      ts.isPropertyAccessExpression(node)
+      && isChromeExpr(node, chromeAliases)
+      && !isSafeApiPosition(node)
+    ) {
+      errors.push(`${label}: globalThis.chrome 等を直接のプロパティ参照以外で参照しています`);
     }
-    if (isLiteralChromeRuntime(node) && !isSafeApiPosition(node)) {
+    if ((isLiteralChromeRuntime(node) || (ts.isPropertyAccessExpression(node) && isChromeRuntime(node, chromeAliases, runtimeAliases))) && !isSafeApiPosition(node)) {
       errors.push(`${label}: chrome.runtime を直接のプロパティ参照以外 (別名・オブジェクト格納・引数渡し等) で参照しています`);
     }
 
