@@ -317,13 +317,75 @@ function isReflectOrDescriptorCall(call) {
   return false;
 }
 
+/** 括弧・型注釈を遡って外側の親ノードと、式としての最終ノードを返す */
+function outerExprAndParent(node) {
+  let cur = node;
+  while (
+    cur.parent
+    && (
+      ts.isParenthesizedExpression(cur.parent)
+      || ts.isAsExpression(cur.parent)
+      || ts.isTypeAssertionExpression(cur.parent)
+      || ts.isNonNullExpression(cur.parent)
+    )
+  ) {
+    cur = cur.parent;
+  }
+  return { cur, parent: cur.parent };
+}
+
+/** そのまま `chrome.runtime` (別名なし・添字なし) か */
+function isLiteralChromeRuntime(node) {
+  const expr = unwrapExpr(node);
+  return (
+    ts.isPropertyAccessExpression(expr)
+    && expr.name.text === 'runtime'
+    && ts.isIdentifier(unwrapExpr(expr.expression))
+    && unwrapExpr(expr.expression).text === 'chrome'
+  );
+}
+
+/** `chrome` または `chrome.runtime` を値として取り出さず、静的なプロパティ参照・存在確認だけに使っているか */
+function isSafeApiPosition(node) {
+  const { cur, parent } = outerExprAndParent(node);
+  if (!parent) return false;
+  // chrome.xxx / chrome.runtime.xxx の静的なプロパティ参照
+  if (ts.isPropertyAccessExpression(parent) && parent.expression === cur) return true;
+  // typeof chrome / typeof chrome.runtime
+  if (ts.isTypeOfExpression(parent)) return true;
+  // !chrome / !chrome.runtime
+  if (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) return true;
+  // if (chrome.runtime) / chrome.runtime ? ... : ...
+  if (ts.isIfStatement(parent) && parent.expression === cur) return true;
+  if (ts.isConditionalExpression(parent) && parent.condition === cur) return true;
+  // chrome && ... / chrome.runtime !== undefined などの存在確認
+  if (ts.isBinaryExpression(parent)) {
+    const op = parent.operatorToken.kind;
+    if (
+      op === ts.SyntaxKind.AmpersandAmpersandToken
+      || op === ts.SyntaxKind.BarBarToken
+      || op === ts.SyntaxKind.EqualsEqualsToken
+      || op === ts.SyntaxKind.EqualsEqualsEqualsToken
+      || op === ts.SyntaxKind.ExclamationEqualsToken
+      || op === ts.SyntaxKind.ExclamationEqualsEqualsToken
+    ) {
+      // 右辺として値を返す (a && chrome.runtime) ことを防ぐため、&&/|| は左辺の条件側だけ許す
+      if ((op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken) && parent.right === cur) {
+        return false;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * AST を使って 1 ファイル内の Native Messaging API (connectNative / sendNativeMessage) の参照と呼び出しを検査する。
  * - sendNativeMessage は全ファイルで禁止。
+ * - `chrome` および `chrome.runtime` を変数・オブジェクト・配列・関数引数・戻り値へ逃がす参照 (間接参照の入口) を全ファイルで禁止。
  * - allowed === false のファイルは、connectNative の参照・添字・分割代入を 1 つでも見つけたら失敗。
- * - allowed === true のファイルは、素通しラッパーの例外を持たず、すべての connectNative 呼び出しが
- *   ALLOWED_NATIVE_HOST を直接渡していること、かつ chrome.runtime.connectNative(ALLOWED_NATIVE_HOST) が
- *   直接呼ばれていることを確かめる。chrome / chrome.runtime の別名を介した動的添字や Reflect.get も禁止する。
+ * - allowed === true のファイルは、すべての connectNative 呼び出しが ALLOWED_NATIVE_HOST を直接渡しており、
+ *   かつリテラル `chrome.runtime.connectNative(ALLOWED_NATIVE_HOST)` が直接呼ばれていることを確かめる。
  */
 function inspectNativeAst(sf, label, { allowed, resolveArg }) {
   const errors = [];
@@ -333,6 +395,21 @@ function inspectNativeAst(sf, label, { allowed, resolveArg }) {
 
   const visit = (node) => {
     if (isTypeOnlyNode(node)) return;
+
+    // 0. `chrome` / `chrome.runtime` の値エスケープ (別名代入・オブジェクト格納・関数引数・配列格納・戻り値など) を禁止
+    if (ts.isIdentifier(node) && node.text === 'chrome') {
+      const p = node.parent;
+      const isNonValueName = (ts.isPropertyAccessExpression(p) && p.name === node)
+        || (ts.isPropertyAssignment(p) && p.name === node)
+        || (ts.isMethodDeclaration(p) && p.name === node)
+        || (ts.isBindingElement(p) && p.propertyName === node);
+      if (!isNonValueName && !isSafeApiPosition(node)) {
+        errors.push(`${label}: chrome を直接のプロパティ参照以外 (別名・オブジェクト格納・引数渡し等) で参照しています`);
+      }
+    }
+    if (isLiteralChromeRuntime(node) && !isSafeApiPosition(node)) {
+      errors.push(`${label}: chrome.runtime を直接のプロパティ参照以外 (別名・オブジェクト格納・引数渡し等) で参照しています`);
+    }
 
     // 1. 添字アクセス: obj['connectNative'|'sendNativeMessage'] と、chrome / chrome.runtime (別名含む) への動的添字を禁止
     if (ts.isElementAccessExpression(node)) {
@@ -392,15 +469,8 @@ function inspectNativeAst(sf, label, { allowed, resolveArg }) {
       } else if (!allowed) {
         errors.push(`${label}: connectNative を使っています`);
       } else {
-        // 括弧・型注釈を遡って、直接の CallExpression の呼び出し先になっているかを見る
-        let cur = node;
-        while (
-          cur.parent
-          && (ts.isParenthesizedExpression(cur.parent) || ts.isAsExpression(cur.parent) || ts.isNonNullExpression(cur.parent))
-        ) {
-          cur = cur.parent;
-        }
-        const call = cur.parent && ts.isCallExpression(cur.parent) && cur.parent.expression === cur ? cur.parent : null;
+        const { cur, parent } = outerExprAndParent(node);
+        const call = parent && ts.isCallExpression(parent) && parent.expression === cur ? parent : null;
         if (!call) {
           errors.push(`${label}: connectNative を直接呼び出さずに参照しています (別名への代入は禁止)`);
         } else if (call.arguments.length !== 1 || ts.isSpreadElement(call.arguments[0])) {
@@ -414,7 +484,8 @@ function inspectNativeAst(sf, label, { allowed, resolveArg }) {
             errors.push(`${label}: connectNative が許可していないホスト名 (${host}) を呼んでいます`);
           } else {
             resolvedCount++;
-            if (isChromeRuntime(node.expression, chromeAliases, runtimeAliases)) directRuntimeCount++;
+            // 直接呼び出しの計上は、別名を含めずリテラルの `chrome.runtime.connectNative(...)` のみ
+            if (isLiteralChromeRuntime(node.expression)) directRuntimeCount++;
           }
         }
       }
