@@ -2,7 +2,14 @@ import { CONTROL_HEIGHT, FONT_STACK, POPOVER_SHADOW, RADIUS_CARD, RADIUS_CONTROL
 import { queryFirst } from '../shared/selectors';
 import { jaWrapRule, t, uiLang } from '../shared/strings';
 import { extractTweet, tweetIdOf } from './snapshot';
-import { getBookmark, getBookmarkState, isRealBookmarkRef, listFolders, patchBookmarkFolders, removeBookmarkChecked, type PatchBookmarkResult, type RemoveBookmarkResult } from '../shared/storage';
+import {
+  getBookmarkState,
+  listFolders,
+  patchBookmarkFolders,
+  removeBookmarkChecked,
+  type PatchBookmarkResult,
+  type RemoveBookmarkResult,
+} from '../shared/storage';
 import { displayName, isBuiltinFolder } from '../shared/models';
 import { xTheme } from './theme';
 import { createFolderPicker, divider, iconButton } from '../shared/folderPicker';
@@ -236,17 +243,11 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   if (!ex) return null;
   const { tweetId, snapshot } = ex;
   const account = getCurrentAccount(); // 保存先は、判定できた現在のアカウントだけ
-  const [allFolders, existingBookmark, settings, existingState] = await Promise.all([
+  const [allFolders, resolvedState, settings] = await Promise.all([
     listFolders(),
-    getBookmark(tweetId),
-    getSettings(),
     getBookmarkState(tweetId),
+    getSettings(),
   ]);
-  // 実ストレージの原子的読み出し (existingState) を常に正とする (モック差し替え時だけ existingBookmark を使う)
-  const resolvedState = existingState
-    ?? (existingBookmark && !isRealBookmarkRef(existingBookmark)
-      ? { bookmark: existingBookmark, gen: `0:0:${existingBookmark.savedAt}` }
-      : undefined);
   const existing = resolvedState?.bookmark;
   const folders = allFolders.filter((f) => !isBuiltinFolder(f.id));
   const owner = Symbol('popover');

@@ -40,10 +40,10 @@ afterEach(() => {
 
 it('最初の読み出しが未解決でも 3 つとも 1 回ずつ始まり、同時には 1 つしか開かない', async () => {
   const folderRead = deferred<typeof folders>();
-  const bookmarkRead = deferred<Bookmark | undefined>();
+  const bookmarkRead = deferred<{ bookmark: Bookmark; gen: string } | undefined>();
   const settingsRead = deferred<settings.Settings>();
   const readFolders = vi.spyOn(storage, 'listFolders').mockReturnValue(folderRead.promise);
-  const readBookmark = vi.spyOn(storage, 'getBookmark').mockReturnValue(bookmarkRead.promise);
+  const readBookmark = vi.spyOn(storage, 'getBookmarkState').mockReturnValue(bookmarkRead.promise);
   const readSettings = vi.spyOn(settings, 'getSettings').mockReturnValue(settingsRead.promise);
   const opening = open();
   const concurrent = open();
@@ -52,7 +52,7 @@ it('最初の読み出しが未解決でも 3 つとも 1 回ずつ始まり、�
   expect(readSettings).toHaveBeenCalledOnce();
   expect(document.querySelector('.postshelf-popover')).toBeNull();
   folderRead.resolve(folders);
-  bookmarkRead.resolve(bookmark);
+  bookmarkRead.resolve({ bookmark, gen: '0:0:1' });
   settingsRead.resolve({ ...settings.DEFAULT_SETTINGS, recentFolderIds: ['f5', 'missing', 'f2', 'f7'] });
   const pop = (await opening)!;
   expect(await concurrent).toBeNull();
@@ -68,7 +68,7 @@ it('最初の読み出しが未解決でも 3 つとも 1 回ずつ始まり、�
 
 it('最近使った ID が無い場合も組み込みを除く同じ一覧を表示する', async () => {
   vi.spyOn(storage, 'listFolders').mockResolvedValue(folders);
-  vi.spyOn(storage, 'getBookmark').mockResolvedValue(undefined);
+  vi.spyOn(storage, 'getBookmarkState').mockResolvedValue(undefined);
   vi.spyOn(settings, 'getSettings').mockResolvedValue({ ...settings.DEFAULT_SETTINGS, recentFolderIds: undefined });
   const pop = (await open())!;
   expect([...pop.querySelectorAll<HTMLElement>('[data-picker-folder]')].map(row => row.dataset.pickerFolder))
@@ -78,7 +78,7 @@ it('最近使った ID が無い場合も組み込みを除く同じ一覧を表
 
 it.each(['folders', 'bookmark', 'settings'])('%s の読み出し失敗も以前と同じエラー表示になり、再度開ける', async (failed) => {
   const readFolders = vi.spyOn(storage, 'listFolders').mockResolvedValue(folders);
-  const readBookmark = vi.spyOn(storage, 'getBookmark').mockResolvedValue(undefined);
+  const readBookmark = vi.spyOn(storage, 'getBookmarkState').mockResolvedValue(undefined);
   const readSettings = vi.spyOn(settings, 'getSettings').mockResolvedValue(settings.DEFAULT_SETTINGS);
   const error = new Error('読み出し失敗');
   if (failed === 'folders') readFolders.mockRejectedValueOnce(error);
