@@ -226,6 +226,7 @@ it('handleStorageOp は不正な入れ子 snapshot・quote・segments・FillView
     snapshot: { text: 'a', author: 'b', handle: '@c', media: [], url: 'javascript:alert(1)' },
   });
   expect(badUrl.ok).toBe(false);
+  // 不正な quote / segments は項目だけ落とし、本文の保存自体は成功させる (Opus M5)
   const badQuote = await handleStorageOp('setBookmarkFolders', {
     accountId: 'sample_a',
     tweetId: '1',
@@ -235,13 +236,15 @@ it('handleStorageOp は不正な入れ子 snapshot・quote・segments・FillView
       quote: { author: 'q', handle: '@q', text: 't', media: [], url: 'javascript:alert(1)' },
     },
   });
-  expect(badQuote.ok).toBe(false);
+  expect(badQuote.ok).toBe(true);
+  expect((await storage.getBookmarkOf('sample_a', '1'))?.snapshot.quote).toBeUndefined();
   const badSegments = await handleStorageOp('refreshFullText', {
     accountId: 'sample_a',
     tweetId: '1',
     full: { text: 'a', segments: [{ t: 'link', text: 'x', url: 'javascript:alert(1)' }] },
   });
-  expect(badSegments.ok).toBe(false);
+  expect(badSegments.ok).toBe(true);
+  expect((await storage.getBookmarkOf('sample_a', '1'))?.snapshot.segments).toBeUndefined();
   const badFill = await handleStorageOp('fillMissing', {
     accountId: 'sample_a',
     items: [{ tweetId: '1', snapshot: { avatar: 'https://pbs.twimg.com/a.jpg' } }],
@@ -894,6 +897,68 @@ it('管理画面の一括追加のあとに MCP が別フォルダを追加し�
   await storage.restoreBookmarks(undo);
   const after = await storage.getBookmarkOf('sample_a', '830');
   expect([...(after?.folderIds ?? [])].sort()).toEqual([f1.id, fB.id].sort());
+});
+
+it('baseFolderIds 付き setBookmarkFolders は並行する MCP のフォルダ追加を消さない (Opus H2)', async () => {
+  const f1 = await storage.createFolder({ name: '棚1' });
+  const f2 = await storage.createFolder({ name: '棚2' });
+  const fMcp = await storage.createFolder({ name: 'MCP棚' });
+  const snap = bookmark('840', 'sample_a', [f1.id], 500).snapshot;
+  await storage.setBookmarkFolders('840', [f1.id], snap);
+  // MCP が並行して fMcp を追加する
+  await storage.changeFoldersOf('sample_a', ['840'], { add: [fMcp.id] });
+  // 仕分け・SaveCurrent 側が旧選択 [f1.id] を基準に [f1.id, f2.id] へ更新しても fMcp が残る
+  const saved = await storage.setBookmarkFolders('840', [f1.id, f2.id], snap, [f1.id]);
+  expect([...saved.folderIds].sort()).toEqual([f1.id, f2.id, fMcp.id].sort());
+});
+
+it('同じアカウントに空 ID フォルダが 2 つある壊れたバックアップでも別々の ID を割り当て重複させない (Opus M1)', async () => {
+  const backup = {
+    app: 'PostShelf',
+    version: 2,
+    exportedAt: 7000,
+    folders: [
+      { id: '', accountId: 'sample_a', name: '空棚A', icon: 'ti-folder', order: 0 },
+      { id: '', accountId: 'sample_a', name: '空棚B', icon: 'ti-star', order: 1 },
+    ],
+    bookmarks: [bookmark('850', 'sample_a', [''], 100)],
+  };
+  await storage.importData(backup);
+  const folders = (await storage.listFolders()).filter((f) => f.name === '空棚A' || f.name === '空棚B');
+  expect(folders).toHaveLength(2);
+  expect(folders[0].id).not.toBe(folders[1].id);
+  expect(folders.every((f) => f.id !== '')).toBe(true);
+});
+
+it('storageOps の parseValidSnapshot / refreshFullText は不正な segments・quote だけを落とし本文の保存を通す (Opus M5)', async () => {
+  const tooManySegments = Array.from({ length: 2005 }, () => ({ t: 'text', v: 'a' }));
+  const res = await handleStorageOp('patchBookmarkFolders', {
+    accountId: 'sample_a',
+    tweetId: '860',
+    change: { add: [INBOX_ID], remove: [] },
+    snapshot: {
+      text: '長い架空本文',
+      author: 'Sample',
+      handle: '@sample',
+      url: 'https://x.com/sample/status/860',
+      media: [],
+      segments: tooManySegments,
+      quote: { author: 123 },
+      truncated: true,
+    },
+  });
+  expect(res.ok).toBe(true);
+  const saved = await storage.getBookmarkOf('sample_a', '860');
+  expect(saved?.snapshot.text).toBe('長い架空本文');
+  expect(saved?.snapshot.segments).toBeUndefined();
+  expect(saved?.snapshot.quote).toBeUndefined();
+  const ft = await handleStorageOp('refreshFullText', {
+    accountId: 'sample_a',
+    tweetId: '860',
+    full: { text: '全文取得された非常に長い架空本文', segments: tooManySegments },
+  });
+  expect(ft).toEqual({ ok: true, value: true });
+  expect((await storage.getBookmarkOf('sample_a', '860'))?.snapshot.text).toBe('全文取得された非常に長い架空本文');
 });
 
 it('assignAccount で set 成功・remove 失敗後に再試行しても、保存済みの ID 対応で旧フォルダ ID の誤結合を防ぐ (T7-r7 Medium 5)', async () => {

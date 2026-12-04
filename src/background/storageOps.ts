@@ -74,10 +74,9 @@ function parseValidSnapshot(v: unknown): Bookmark['snapshot'] | undefined {
   ) {
     return undefined;
   }
+  // segments / quote は任意項目。cleanSnapshot と同じく、上限超えや不正形ならその項目だけを落として本文の保存を続ける
   const segments = v.segments === undefined ? undefined : parseValidSegments(v.segments);
-  if (v.segments !== undefined && segments === undefined) return undefined;
   const quote = v.quote === undefined ? undefined : cleanQuote(v.quote);
-  if (v.quote !== undefined && quote === undefined) return undefined;
   // 余分な未知プロパティや不正 URL を落とすため、ホワイトリストの項目だけを cleanSnapshot へ通す
   return cleanSnapshot({
     text: v.text,
@@ -113,7 +112,6 @@ function parseValidFillView(v: unknown): FillView | undefined {
     return undefined;
   }
   const quote = v.quote === undefined ? undefined : cleanQuote(v.quote);
-  if (v.quote !== undefined && quote === undefined) return undefined;
   return {
     author: v.author,
     handle: v.handle,
@@ -190,7 +188,8 @@ async function dispatchStorageOp(op: StorageOpName, p: Record<string, unknown>):
     }
     case 'patchBookmarkFolders': {
       const snapshot = parseValidSnapshot(p.snapshot);
-      const validGen = p.expectedGen === undefined || (typeof p.expectedGen === 'string' && p.expectedGen.length > 0 && p.expectedGen.length <= 128);
+      const validGen = p.expectedGen === undefined
+        || (typeof p.expectedGen === 'string' && p.expectedGen.length > 0 && p.expectedGen.length <= 128);
       if (
         !isValidMcpId(p.accountId)
         || !isValidMcpId(p.tweetId)
@@ -214,7 +213,8 @@ async function dispatchStorageOp(op: StorageOpName, p: Record<string, unknown>):
       );
     }
     case 'removeBookmark': {
-      const validGen = p.expectedGen === undefined || (typeof p.expectedGen === 'string' && p.expectedGen.length > 0 && p.expectedGen.length <= 128);
+      const validGen = p.expectedGen === undefined
+        || (typeof p.expectedGen === 'string' && p.expectedGen.length > 0 && p.expectedGen.length <= 128);
       if (!isValidMcpId(p.accountId) || !isValidMcpId(p.tweetId) || !validGen) {
         throw new Error('invalid removeBookmark');
       }
@@ -253,8 +253,8 @@ async function dispatchStorageOp(op: StorageOpName, p: Record<string, unknown>):
       ) {
         throw new Error('invalid refreshFullText');
       }
+      // segments が上限超え等で不正な場合も、全文 text の保存自体は通す
       const segments = p.full.segments === undefined ? undefined : parseValidSegments(p.full.segments);
-      if (p.full.segments !== undefined && segments === undefined) throw new Error('invalid refreshFullText');
       return refreshFullText(p.accountId, p.tweetId, {
         text: p.full.text,
         ...(segments !== undefined && segments.length > 0 ? { segments } : {}),

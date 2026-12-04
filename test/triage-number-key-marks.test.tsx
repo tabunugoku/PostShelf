@@ -47,7 +47,7 @@ it('marks two number keys without saving, then confirms once and advances', asyn
   expect(folderButton(1).getAttribute('aria-pressed')).toBe('true');
   expect(folderButton(2).getAttribute('aria-pressed')).toBe('true');
   await key('Enter');
-  expect(save).toHaveBeenCalledExactlyOnceWith('111', [folders[0].id,folders[1].id], queue[0].snapshot);
+  expect(save).toHaveBeenCalledExactlyOnceWith('111', [folders[0].id,folders[1].id], queue[0].snapshot, []);
   expect((await storage.getBookmark('111'))?.folderIds).toEqual([folders[0].id,folders[1].id]);
   expect((await getSettings()).recentFolderIds).toEqual([folders[0].id,folders[1].id]);
   expect(changed).toHaveBeenCalledOnce(); progress(2);
@@ -87,7 +87,7 @@ it('keeps other-folder checks as marks and confirms from the checkbox in the por
   await click(box(10)); await click(box(11)); progress(1);
   expect(save).not.toHaveBeenCalled(); expect(document.querySelector('.menu')).not.toBeNull();
   box(11).focus(); await key('Enter', box(11));
-  expect(save).toHaveBeenCalledExactlyOnceWith('111',[folders[9].id,folders[10].id],queue[0].snapshot);
+  expect(save).toHaveBeenCalledExactlyOnceWith('111',[folders[9].id,folders[10].id],queue[0].snapshot,[]);
   progress(2); expect(document.querySelector('.menu')).toBeNull(); expect(root().contains(document.activeElement)).toBe(true);
 });
 it('reopens other folders with the unconfirmed marks', async () => {

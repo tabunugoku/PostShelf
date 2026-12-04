@@ -298,7 +298,10 @@ export function runStorageMigration(): Promise<void> {
     }
     let folders: Folder[] = raw[KEY_FOLDERS] ?? [];
     let map: BookmarkMap = raw[KEY_BOOKMARKS] ?? {};
-    const provenance: Record<string, string> = (raw[KEY_EMPTY_FOLDER_MAP] && typeof raw[KEY_EMPTY_FOLDER_MAP] === 'object' ? raw[KEY_EMPTY_FOLDER_MAP] : {}) as Record<string, string>;
+    const rawProv = raw[KEY_EMPTY_FOLDER_MAP];
+    const provenance: Record<string, string> = (
+      rawProv && typeof rawProv === 'object' ? rawProv : {}
+    ) as Record<string, string>;
     let nextProvenance: Record<string, string> | undefined;
     if (version < 2) {
       ({ folders, bookmarks: map } = migrateToV2({ folders, bookmarks: map }));
@@ -539,23 +542,37 @@ function replaceEmptyFolderIds(
   provenance: Readonly<Record<string, string>> = {},
   sourceTag = 'stored',
 ): { folders: Folder[]; bookmarks: Bookmark[]; provenance: Record<string, string>; changed: boolean } {
-  const emptyFolderByAccount = new Map<string, Folder>();
-  for (const f of folders) {
+  const emptyEntries: { index: number; accountId: string; folder: Folder; occurrence: number }[] = [];
+  const countByAccount = new Map<string, number>();
+  for (let i = 0; i < folders.length; i++) {
+    const f = folders[i];
+    if (f.id !== '') continue;
     const accountId = f.accountId ?? UNKNOWN_ACCOUNT_ID;
-    if (f.id === '' && !emptyFolderByAccount.has(accountId)) emptyFolderByAccount.set(accountId, f);
+    const occurrence = countByAccount.get(accountId) ?? 0;
+    countByAccount.set(accountId, occurrence + 1);
+    emptyEntries.push({ index: i, accountId, folder: f, occurrence });
   }
   const nextProvenance: Record<string, string> = { ...provenance };
-  if (emptyFolderByAccount.size === 0) return { folders, bookmarks, provenance: nextProvenance, changed: false };
+  if (emptyEntries.length === 0) return { folders, bookmarks, provenance: nextProvenance, changed: false };
 
-  const chosenByAccount = new Map<string, string>();
-  for (const [accountId, emptyFolder] of emptyFolderByAccount.entries()) {
-    const originKey = emptyFolderOriginKey(accountId, emptyFolder, sourceTag);
-    const sameSetIds = new Set(
-      folders.filter((f) => (f.accountId ?? UNKNOWN_ACCOUNT_ID) === accountId && f.id !== '').map((f) => f.id),
-    );
+  // 同一アカウントに空 ID フォルダが複数あっても、1 件ごとに衝突しない別の ID を割り当てる (重複 ID を作らない)
+  const chosenByIndex = new Map<number, string>();
+  const primaryByAccount = new Map<string, string>();
+  const usedIdsByAccount = new Map<string, Set<string>>();
+  for (const entry of emptyEntries) {
+    const { index, accountId, folder: emptyFolder, occurrence } = entry;
+    let sameSetIds = usedIdsByAccount.get(accountId);
+    if (!sameSetIds) {
+      sameSetIds = new Set(
+        folders.filter((f) => (f.accountId ?? UNKNOWN_ACCOUNT_ID) === accountId && f.id !== '').map((f) => f.id),
+      );
+      usedIdsByAccount.set(accountId, sameSetIds);
+    }
     const existingIds = new Set(
       existingFolders.filter((f) => (f.accountId ?? UNKNOWN_ACCOUNT_ID) === accountId && f.id !== '').map((f) => f.id),
     );
+    const originTag = occurrence === 0 ? sourceTag : `${sourceTag}#${occurrence}`;
+    const originKey = emptyFolderOriginKey(accountId, emptyFolder, originTag);
     const reservedByOtherOrigins = new Set(
       Object.entries(nextProvenance)
         .filter(([k]) => k.startsWith(`${accountId}\u0000`) && k !== originKey)
@@ -575,22 +592,24 @@ function replaceEmptyFolderIds(
       chosen = candidate;
       nextProvenance[originKey] = chosen;
     }
-    chosenByAccount.set(accountId, chosen);
+    sameSetIds.add(chosen);
+    chosenByIndex.set(index, chosen);
+    if (!primaryByAccount.has(accountId)) primaryByAccount.set(accountId, chosen);
   }
 
-  const remap = (accountId: string, id: string): string =>
-    id === '' ? (chosenByAccount.get(accountId) ?? id) : id;
-  const nextFolders = folders.map((f) => {
+  const remapRef = (accountId: string, id: string): string =>
+    id === '' ? (primaryByAccount.get(accountId) ?? id) : id;
+  const nextFolders = folders.map((f, i) => {
     const accountId = f.accountId ?? UNKNOWN_ACCOUNT_ID;
-    const id = remap(accountId, f.id);
-    const parentId = f.parentId === '' ? (chosenByAccount.get(accountId) ?? f.parentId) : f.parentId;
+    const id = chosenByIndex.get(i) ?? f.id;
+    const parentId = f.parentId === '' ? (primaryByAccount.get(accountId) ?? f.parentId) : f.parentId;
     if (id === f.id && parentId === f.parentId) return f;
     return { ...f, id, ...(parentId !== undefined ? { parentId } : {}) };
   });
   const nextBookmarks = bookmarks.map((b) => {
     const accountId = b.accountId ?? UNKNOWN_ACCOUNT_ID;
     if (!b.folderIds.includes('')) return b;
-    const remapped = b.folderIds.map((id) => remap(accountId, id)).filter((id) => id !== '');
+    const remapped = b.folderIds.map((id) => remapRef(accountId, id)).filter((id) => id !== '');
     return { ...b, folderIds: normalizeFolderIds(remapped) };
   });
   return { folders: nextFolders, bookmarks: nextBookmarks, provenance: nextProvenance, changed: true };
@@ -1006,16 +1025,8 @@ export async function getSavedIds(accountId: string = scope): Promise<Set<string
   return new Set((await keysOf(accountId)).map((key) => key.slice(prefix.length)));
 }
 
-/** getBookmark が実ストレージから読み出したオブジェクト参照 (popover での二重読み判定に使う) */
-const realBookmarkRefs = new WeakSet<Bookmark>();
-
-/** 実ストレージから getBookmark が返した参照かどうか (テストで差し替えた戻り値との判別用) */
-export const isRealBookmarkRef = (b: Bookmark): boolean => realBookmarkRefs.has(b);
-
 export async function getBookmark(tweetId: string): Promise<Bookmark | undefined> {
-  const b = await readOne(scope, tweetId);
-  if (b) realBookmarkRefs.add(b);
-  return b;
+  return readOne(scope, tweetId);
 }
 
 /** 現在のアカウントのブックマークと保存世代を 1 回の読み出しで取得する (ポップオーバー用) */
@@ -1082,12 +1093,19 @@ export function setBookmarkFolders(
   tweetId: string,
   folderIds: string[],
   snapshot: Bookmark['snapshot'],
+  baseFolderIds?: string[],
 ): Promise<Bookmark> {
   const target = scope;
   if (shouldRelayToBackground()) {
-    return relayStorageOp<Bookmark>('setBookmarkFolders', { accountId: target, tweetId, folderIds, snapshot });
+    return relayStorageOp<Bookmark>('setBookmarkFolders', {
+      accountId: target,
+      tweetId,
+      folderIds,
+      snapshot,
+      ...(baseFolderIds !== undefined ? { baseFolderIds } : {}),
+    });
   }
-  return setBookmarkFoldersOf(target, tweetId, folderIds, snapshot);
+  return setBookmarkFoldersOf(target, tweetId, folderIds, snapshot, baseFolderIds);
 }
 
 /** 指定したアカウントでポストの所属フォルダを設定する (background の代理実行用。scope は使わない) */
@@ -1096,13 +1114,25 @@ export function setBookmarkFoldersOf(
   tweetId: string,
   folderIds: string[],
   snapshot: Bookmark['snapshot'],
+  baseFolderIds?: string[],
 ): Promise<Bookmark> {
   const isMine = mineOf(target);
   return serial(async () => {
     const { folders: all, map } = await readFoldersAndMap([bookmarkKey(target, tweetId)]);
-    const ids = withAncestors(folderIds, all.filter(isMine)); // 「未分類」は他のフォルダと同時には持たない
-    const nextFolders = ids.includes(INBOX_ID) ? withInboxFolder(all, target) : all;
+    const accountFolders = all.filter(isMine);
     const prev = map[bookmarkKey(target, tweetId)];
+    // baseFolderIds が渡された既存ポストは差分適用とし、編集中に MCP 等が別フォルダへ追加した所属を消さない
+    let targetIds = folderIds;
+    if (baseFolderIds !== undefined && prev) {
+      const baseSet = new Set(baseFolderIds.filter((id) => id !== INBOX_ID));
+      const nextSet = new Set(folderIds.filter((id) => id !== INBOX_ID));
+      const added = [...nextSet].filter((id) => !baseSet.has(id));
+      const removed = new Set([...baseSet].filter((id) => !nextSet.has(id)));
+      const kept = prev.folderIds.filter((id) => id !== INBOX_ID && !removed.has(id));
+      targetIds = [...kept, ...added];
+    }
+    const ids = withAncestors(targetIds, accountFolders); // 「未分類」は他のフォルダと同時には持たない
+    const nextFolders = ids.includes(INBOX_ID) ? withInboxFolder(all, target) : all;
     const b: Bookmark = {
       accountId: target,
       tweetId,

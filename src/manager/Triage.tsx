@@ -192,10 +192,10 @@ export function Triage(props: {
       const ids = [...marks];
       const before = savedIds(cur);
       if (ids.length !== before.length || ids.some(id => !before.includes(id))) {
-        await setBookmarkFolders(cur.tweetId, ids, cur.snapshot);
+        const saved = await setBookmarkFolders(cur.tweetId, ids, cur.snapshot, before);
         const added = ids.filter(id => !before.includes(id));
         if (added.length) void updateRecentFolders(added).catch(() => {});
-        mark(cur, ids.length ? ids : [INBOX_ID]);
+        mark(cur, saved ? saved.folderIds : (ids.length ? ids : [INBOX_ID]));
         void props.onChanged();
       }
       setError('');
@@ -378,11 +378,12 @@ export function Triage(props: {
                             busy.current = true;
                             try {
                               const ids = [...sel];
+                              const before = assigned[cur.tweetId] ?? [];
                               // 最後のチェックを外して戻る「未分類」は、新しい分類には数えない。
-                              const added = ids.filter((id) => id !== INBOX_ID && !(assigned[cur.tweetId] ?? []).includes(id));
-                              await setBookmarkFolders(cur.tweetId, ids, cur.snapshot);
+                              const added = ids.filter((id) => id !== INBOX_ID && !before.includes(id));
+                              const saved = await setBookmarkFolders(cur.tweetId, ids, cur.snapshot, before);
                               if (added.length) void updateRecentFolders(added).catch(() => {});
-                              mark(cur, ids);
+                              mark(cur, saved ? saved.folderIds : ids);
                               setError('');
                               void props.onChanged();
                               if (added.length) {
