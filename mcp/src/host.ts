@@ -27,7 +27,7 @@ import { registerTools, type RequestContext, type RpcCall } from './tools.js';
 
 /** MCP サーバーに名乗る名前とバージョン (パッケージの版と揃える) */
 const SERVER_NAME = 'postshelf';
-const SERVER_VERSION = '1.2.1';
+const SERVER_VERSION = '2.0.0';
 
 /**
  * ツール入力に含めてよい配列要素の総数の上限 (SDK が検査する)。add_to_folders の tweetIds 500 件と folderIds 100 件が通る値

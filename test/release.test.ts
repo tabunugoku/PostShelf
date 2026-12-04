@@ -47,9 +47,9 @@ describe('v13-C-1: fixed extension ID', () => {
 });
 
 describe('v13-C-3: release checks', () => {
-  it('the manifest version equals package.json (1.2.1)', () => {
+  it('the manifest version equals package.json (2.0.0)', () => {
     expect(checkVersion(manifest, pkg)).toEqual([]);
-    expect(manifest.version).toBe('1.2.1');
+    expect(manifest.version).toBe('2.0.0');
     expect(checkVersion({ ...manifest, version: '9.9.9' }, pkg)).toHaveLength(1);
   });
   it('an added permission fails the check', () => {
@@ -237,6 +237,8 @@ describe('v13-C-3: release checks', () => {
     expect(rel).toContain('npm publish --provenance --access public');
     const mcpPkg = JSON.parse(read('mcp/package.json'));
     expect(mcpPkg.name).toBe('postshelf-mcp');
+    expect(mcpPkg.version).toBe(pkg.version);
+    expect(read('mcp/src/host.ts')).toContain(`const SERVER_VERSION = '${pkg.version}';`);
     expect(mcpPkg.private).toBeUndefined();
     expect(mcpPkg.bin?.['postshelf-mcp']).toBe('./dist/postshelf-mcp.mjs');
     expect(mcpPkg.publishConfig?.access).toBe('public');
