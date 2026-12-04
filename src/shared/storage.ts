@@ -56,6 +56,8 @@ const KEY_ACCOUNTS = 'accounts';
 const KEY_LAST_ACCOUNT = 'lastSeenAccount';
 const KEY_SCHEMA = 'schemaVersion';
 const KEY_REPAIRED = 'folderIdsRepaired';
+/** 空文字フォルダ ID を置換した際のアカウントごとの割当先 ID の対応表 (同一由来の再取り込みだけで再利用するため) */
+const KEY_EMPTY_FOLDER_MAP = 'emptyFolderIdMap';
 export const SCHEMA_VERSION = 3;
 
 export class StorageError extends Error {}
@@ -203,30 +205,41 @@ function verifyMigration(map: BookmarkMap, converted: BookmarkMap): void {
   }
 }
 
+/** スキーマ 3 に残る旧空 ID フォルダと所属参照を修復し、割当対応表を保存する */
+async function repairStoredEmptyFolderIds(): Promise<void> {
+  await serial(async () => {
+    const [curFolders, curMap, provenance] = await Promise.all([
+      readAllFolders(),
+      readMap(),
+      read<Record<string, string>>(KEY_EMPTY_FOLDER_MAP, {}),
+    ]);
+    if (!curFolders.some((f) => f.id === '')) return;
+    const replaced = replaceEmptyFolderIds(curFolders, Object.values(curMap), [], provenance);
+    if (!replaced.changed) return;
+    const nextMap: BookmarkMap = Object.fromEntries(Object.keys(curMap).map((k, i) => [k, replaced.bookmarks[i]]));
+    await writeBookmarkChanges(curMap, nextMap, {
+      [KEY_FOLDERS]: replaced.folders,
+      [KEY_EMPTY_FOLDER_MAP]: replaced.provenance,
+    });
+  });
+}
+
 let storageMigration: Promise<void> | undefined;
 /** 裏方だけが旧データを移し、書き込みの検証後に古いキーを削除する。 */
 export function runStorageMigration(): Promise<void> {
   storageMigration ??= (async () => {
-    const raw = await chrome.storage.local.get<Record<string, any>>([KEY_SCHEMA, KEY_REPAIRED, KEY_FOLDERS, KEY_BOOKMARKS]);
+    const raw = await chrome.storage.local.get<Record<string, any>>([KEY_SCHEMA, KEY_REPAIRED, KEY_FOLDERS, KEY_BOOKMARKS, KEY_EMPTY_FOLDER_MAP]);
     const version = raw[KEY_SCHEMA] ?? 0;
     const rawFoldersList = (Array.isArray(raw[KEY_FOLDERS]) ? raw[KEY_FOLDERS] : []) as Folder[];
     const hasEmptyFolder = rawFoldersList.some((f) => f.id === '');
     if (version >= SCHEMA_VERSION && !(KEY_BOOKMARKS in raw)) {
-      if (!hasEmptyFolder) return;
-      // スキーマ 3 に残った旧空 ID フォルダと所属参照を、起動時に衝突しない非空 ID へ修復する
-      await serial(async () => {
-        const curFolders = await readAllFolders();
-        if (!curFolders.some((f) => f.id === '')) return;
-        const curMap = await readMap();
-        const replaced = replaceEmptyFolderIds(curFolders, Object.values(curMap));
-        if (!replaced.changed) return;
-        const nextMap: BookmarkMap = Object.fromEntries(Object.keys(curMap).map((k, i) => [k, replaced.bookmarks[i]]));
-        await writeBookmarkChanges(curMap, nextMap, { [KEY_FOLDERS]: replaced.folders });
-      });
+      if (hasEmptyFolder) await repairStoredEmptyFolderIds();
       return;
     }
     let folders: Folder[] = raw[KEY_FOLDERS] ?? [];
     let map: BookmarkMap = raw[KEY_BOOKMARKS] ?? {};
+    const provenance: Record<string, string> = (raw[KEY_EMPTY_FOLDER_MAP] && typeof raw[KEY_EMPTY_FOLDER_MAP] === 'object' ? raw[KEY_EMPTY_FOLDER_MAP] : {}) as Record<string, string>;
+    let nextProvenance: Record<string, string> | undefined;
     if (version < 2) {
       ({ folders, bookmarks: map } = migrateToV2({ folders, bookmarks: map }));
     } else {
@@ -235,9 +248,10 @@ export function runStorageMigration(): Promise<void> {
       map = migrateToV2({ bookmarks: map }).bookmarks;
     }
     if (version < SCHEMA_VERSION && !raw[KEY_REPAIRED]) {
-      const repaired = repairedFolderData(map, folders);
+      const repaired = repairedFolderData(map, folders, provenance);
       folders = repaired.folders;
       map = repaired.map;
+      if (repaired.provenanceChanged) nextProvenance = repaired.provenance;
     }
     const converted = migrateToV3(map);
     verifyMigration(map, converted);
@@ -252,6 +266,7 @@ export function runStorageMigration(): Promise<void> {
       items[KEY_SCHEMA] = SCHEMA_VERSION;
       items[KEY_REPAIRED] = true;
       if (!jsonEq(folders, raw[KEY_FOLDERS] ?? [])) items[KEY_FOLDERS] = folders;
+      if (nextProvenance) items[KEY_EMPTY_FOLDER_MAP] = nextProvenance;
     }
     if (Object.keys(items).length) await chrome.storage.local.set(items);
     const written = await chrome.storage.local.get(Object.keys(additions));
@@ -259,6 +274,10 @@ export function runStorageMigration(): Promise<void> {
       throw new StorageError('migration readback failed');
     }
     if (KEY_BOOKMARKS in raw) await chrome.storage.local.remove(KEY_BOOKMARKS);
+    // 旧 bookmarks キーの回収と空 ID フォルダが同時に残っていた場合も、同じ移行実行の完了前に修復を済ませる
+    if (hasEmptyFolder && version >= SCHEMA_VERSION) {
+      await repairStoredEmptyFolderIds();
+    }
   })().finally(() => { storageMigration = undefined; });
   return storageMigration;
 }
@@ -390,45 +409,48 @@ export async function repairFolderIds(): Promise<void> {
 export const EMPTY_FOLDER_ID_FALLBACK = 'imported_empty_folder';
 
 /**
- * フォルダ配列とブックマークの空文字フォルダ ID ('') を、アカウント単位で衝突しない安定した非空 ID へ置き換える。
- * - 同一セット内にすでに `EMPTY_FOLDER_ID_FALLBACK` がある場合は `_2`, `_3`, ... へ進めて既存フォルダを上書きしない。
- * - `existingFolders` を渡した場合 (インポート時)、既存に同名で別の衝突が無ければ同じ ID を再利用して再取り込みを冪等にし、
- *   別名フォルダや入力側の衝突がある場合は空き番号へ進めて既存フォルダと所属を守る。
+ * フォルダ配列とブックマークの空文字フォルダ ID ('') を、アカウント単位で衝突しない非空 ID へ置き換える。
+ * - `provenance` にアカウントの割当先 ID が既に記録されていれば、同一由来 (同じ空 ID バックアップの再取り込み) として
+ *   その ID を再利用する (フォルダ名が変わっていても重複しない)。
+ * - 未記録のアカウントでは、`sameSetIds` と `existingFolders` のすべての既存 ID を避けた空き ID を新しく割り当て、
+ *   同名の既存フォルダがあっても決して上書きしない。
  */
 function replaceEmptyFolderIds(
   folders: Folder[],
   bookmarks: Bookmark[],
   existingFolders: readonly Folder[] = [],
-): { folders: Folder[]; bookmarks: Bookmark[]; changed: boolean } {
-  const emptyFolderByAccount = new Map<string, Folder>();
+  provenance: Readonly<Record<string, string>> = {},
+): { folders: Folder[]; bookmarks: Bookmark[]; provenance: Record<string, string>; changed: boolean } {
+  const emptyAccounts = new Set<string>();
   for (const f of folders) {
-    const accountId = f.accountId ?? UNKNOWN_ACCOUNT_ID;
-    if (f.id === '' && !emptyFolderByAccount.has(accountId)) emptyFolderByAccount.set(accountId, f);
+    if (f.id === '') emptyAccounts.add(f.accountId ?? UNKNOWN_ACCOUNT_ID);
   }
-  if (emptyFolderByAccount.size === 0) return { folders, bookmarks, changed: false };
+  const nextProvenance: Record<string, string> = { ...provenance };
+  if (emptyAccounts.size === 0) return { folders, bookmarks, provenance: nextProvenance, changed: false };
 
   const chosenByAccount = new Map<string, string>();
-  for (const [accountId, emptyFolder] of emptyFolderByAccount.entries()) {
+  for (const accountId of emptyAccounts) {
     const sameSetIds = new Set(
       folders.filter((f) => (f.accountId ?? UNKNOWN_ACCOUNT_ID) === accountId && f.id !== '').map((f) => f.id),
     );
-    const existingMap = new Map(
-      existingFolders
-        .filter((f) => (f.accountId ?? UNKNOWN_ACCOUNT_ID) === accountId && f.id !== '')
-        .map((f) => [f.id, f]),
+    const existingIds = new Set(
+      existingFolders.filter((f) => (f.accountId ?? UNKNOWN_ACCOUNT_ID) === accountId && f.id !== '').map((f) => f.id),
     );
-    let suffix = 1;
-    let candidate = EMPTY_FOLDER_ID_FALLBACK;
-    while (true) {
-      const takenInSame = sameSetIds.has(candidate);
-      const existing = existingMap.get(candidate);
-      // 既存に同じ ID がある場合、同名の前回取り込み分なら冪等に再利用し、別名フォルダなら衝突を避ける
-      const collidesExisting = existing !== undefined && existing.name !== emptyFolder.name;
-      if (!takenInSame && !collidesExisting) break;
-      suffix++;
-      candidate = `${EMPTY_FOLDER_ID_FALLBACK}_${suffix}`;
+    const recorded = nextProvenance[accountId];
+    let chosen: string;
+    if (typeof recorded === 'string' && recorded !== '' && !sameSetIds.has(recorded)) {
+      chosen = recorded;
+    } else {
+      let suffix = 1;
+      let candidate = EMPTY_FOLDER_ID_FALLBACK;
+      while (sameSetIds.has(candidate) || existingIds.has(candidate)) {
+        suffix++;
+        candidate = `${EMPTY_FOLDER_ID_FALLBACK}_${suffix}`;
+      }
+      chosen = candidate;
+      nextProvenance[accountId] = chosen;
     }
-    chosenByAccount.set(accountId, candidate);
+    chosenByAccount.set(accountId, chosen);
   }
 
   const remap = (accountId: string, id: string): string =>
@@ -446,14 +468,18 @@ function replaceEmptyFolderIds(
     const remapped = b.folderIds.map((id) => remap(accountId, id)).filter((id) => id !== '');
     return { ...b, folderIds: normalizeFolderIds(remapped) };
   });
-  return { folders: nextFolders, bookmarks: nextBookmarks, changed: true };
+  return { folders: nextFolders, bookmarks: nextBookmarks, provenance: nextProvenance, changed: true };
 }
 
 /** 移行前にも書き込まずに所属を修復し、ポストの内容が変わらないことを検証する。 */
-function repairedFolderData(raw: unknown, rawFolders: unknown): { map: BookmarkMap; folders: Folder[] } {
+function repairedFolderData(
+  raw: unknown,
+  rawFolders: unknown,
+  provenance: Readonly<Record<string, string>> = {},
+): { map: BookmarkMap; folders: Folder[]; provenance: Record<string, string>; provenanceChanged: boolean } {
   const map = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as BookmarkMap;
   const origFolders = (Array.isArray(rawFolders) ? rawFolders : []) as Folder[];
-  const replaced = replaceEmptyFolderIds(origFolders, Object.values(map));
+  const replaced = replaceEmptyFolderIds(origFolders, Object.values(map), [], provenance);
   const folders = replaced.folders;
   const workMap: BookmarkMap = replaced.changed
     ? Object.fromEntries(Object.keys(map).map((k, i) => [k, replaced.bookmarks[i]]))
@@ -477,7 +503,7 @@ function repairedFolderData(raw: unknown, rawFolders: unknown): { map: BookmarkM
     if (!jsonEq(rest, orig)) throw bad();
   }
   if (changed === 0) {
-    return { map: out, folders };
+    return { map: out, folders, provenance: replaced.provenance, provenanceChanged: replaced.changed };
   }
   // 「未分類」に入ったポストがあるアカウントには、受け皿のフォルダ (名前なし = 表示時に解決) を用意する
   const nextFolders = [...folders];
@@ -486,7 +512,7 @@ function repairedFolderData(raw: unknown, rawFolders: unknown): { map: BookmarkM
     if (mineF.some((f) => f.id === INBOX_ID)) continue;
     nextFolders.push({ id: INBOX_ID, name: '', icon: 'ti-star', order: mineF.reduce((m, f) => Math.max(m, f.order), -1) + 1, accountId });
   }
-  return { map: out, folders: nextFolders };
+  return { map: out, folders: nextFolders, provenance: replaced.provenance, provenanceChanged: replaced.changed };
 }
 
 // ---- 読み書きの共通部品 (scope のデータだけを扱う) ----
@@ -1244,11 +1270,20 @@ export function importData(json: unknown): Promise<number> {
     const rawBookmarks = d.bookmarks
       .filter(validBookmark)
       .map((b) => ({ ...b, folderIds: normalizeFolderIds(b.folderIds), snapshot: cleanSnapshot(b.snapshot), accountId: acc(b.accountId) }));
-    // 空文字のフォルダ ID は、既存ストレージの分も含めて安定した非空 ID へ置き換える (同じバックアップを再取り込みしても増えない)
-    const existingFolders = await readAllFolders();
-    const existingMap = await readMap();
-    const existingReplaced = replaceEmptyFolderIds(existingFolders, Object.values(existingMap));
-    const importedReplaced = replaceEmptyFolderIds(rawFolders, rawBookmarks, existingReplaced.folders);
+    // 空文字のフォルダ ID は、移行元と割当 ID の対応表を使って同一由来の再取り込みだけで再利用し、既存フォルダを上書きしない
+    const [existingFolders, existingMap, provenance] = await Promise.all([
+      readAllFolders(),
+      readMap(),
+      read<Record<string, string>>(KEY_EMPTY_FOLDER_MAP, {}),
+    ]);
+    const existingReplaced = replaceEmptyFolderIds(existingFolders, Object.values(existingMap), [], provenance);
+    const importedReplaced = replaceEmptyFolderIds(
+      rawFolders,
+      rawBookmarks,
+      existingReplaced.folders,
+      existingReplaced.provenance,
+    );
+    const provenanceChanged = existingReplaced.changed || importedReplaced.changed;
     const folders = importedReplaced.folders;
     const bookmarks = importedReplaced.bookmarks;
     const curFolders = new Map(existingReplaced.folders.map((f) => [bookmarkKey(f.accountId ?? UNKNOWN_ACCOUNT_ID, f.id), f]));
@@ -1287,6 +1322,7 @@ export function importData(json: unknown): Promise<number> {
     await writeBookmarkChanges(before, map, {
       [KEY_FOLDERS]: [...curFolders.values()],
       [KEY_ACCOUNTS]: accounts,
+      ...(provenanceChanged ? { [KEY_EMPTY_FOLDER_MAP]: importedReplaced.provenance } : {}),
     });
     return bookmarks.length;
   });
@@ -1766,13 +1802,21 @@ export function assignAccount(from: string, to: string): Promise<{ moved: number
 /** 1 つのアカウントのフォルダ・ポスト・アカウント情報を削除する (取り消し不可。X 側には触らない) */
 export function deleteAccountData(accountId: string): Promise<void> {
   return serial(async () => {
-    const [folders, map, accounts] = await Promise.all([readAllFolders(), readMap(), read<Record<string, Account>>(KEY_ACCOUNTS, {})]);
+    const [folders, map, accounts, provenance] = await Promise.all([
+      readAllFolders(),
+      readMap(),
+      read<Record<string, Account>>(KEY_ACCOUNTS, {}),
+      read<Record<string, string>>(KEY_EMPTY_FOLDER_MAP, {}),
+    ]);
     const before = { ...map };
     for (const [k, b] of Object.entries(map)) if (b.accountId === accountId) delete map[k];
     delete accounts[accountId];
+    const hasProv = accountId in provenance;
+    if (hasProv) delete provenance[accountId];
     await writeBookmarkChanges(before, map, {
       [KEY_FOLDERS]: folders.filter((f) => f.accountId !== accountId),
       [KEY_ACCOUNTS]: accounts,
+      ...(hasProv ? { [KEY_EMPTY_FOLDER_MAP]: provenance } : {}),
     });
   });
 }
@@ -1795,7 +1839,7 @@ export function deleteAllData(): Promise<void> {
     const keys = await keysOf();
     await chrome.storage.local.set({ [KEY_FOLDERS]: [], [KEY_ACCOUNTS]: {}, [KEY_SCHEMA]: SCHEMA_VERSION, [KEY_REPAIRED]: true });
     // 旧キー bookmarks も消す (残すと、次の起動で裏方が回収して、消したポストが戻る)
-    await chrome.storage.local.remove([...keys, KEY_LAST_ACCOUNT, KEY_BOOKMARKS]);
+    await chrome.storage.local.remove([...keys, KEY_LAST_ACCOUNT, KEY_BOOKMARKS, KEY_EMPTY_FOLDER_MAP]);
   });
 }
 

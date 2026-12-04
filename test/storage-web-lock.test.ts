@@ -301,16 +301,52 @@ it('importData は空文字のフォルダ ID を安定した非空 ID へ置き
   expect(await storage.importData(backup)).toBe(1);
   const folders = await storage.listFoldersOf('sample_a');
   expect(folders.some((f) => f.id === '')).toBe(false);
-  // 既存の空 ID 棚と別名の取り込み空 ID 棚は互いに上書きせず、再取り込みでも増えない
-  expect(folders.find((f) => f.name === '既存の空ID棚')?.id).toBe(storage.EMPTY_FOLDER_ID_FALLBACK);
+  // 既存の空 ID 棚が imported_empty_folder を取り、同アカウントへの再取り込みは由来対応表から同じ ID を再利用する
+  expect(folders.find((f) => f.id === storage.EMPTY_FOLDER_ID_FALLBACK)?.name).toBe('空IDの親');
   const parent = folders.filter((f) => f.name === '空IDの親');
   expect(parent).toHaveLength(1);
-  expect(parent[0].id).toBe(`${storage.EMPTY_FOLDER_ID_FALLBACK}_2`);
   const child = folders.find((f) => f.id === 'child_1');
-  expect(child?.parentId).toBe(`${storage.EMPTY_FOLDER_ID_FALLBACK}_2`);
+  expect(child?.parentId).toBe(storage.EMPTY_FOLDER_ID_FALLBACK);
   const bm = await storage.getBookmarkOf('sample_a', '50');
-  expect(bm?.folderIds).toContain(`${storage.EMPTY_FOLDER_ID_FALLBACK}_2`);
+  expect(bm?.folderIds).toContain(storage.EMPTY_FOLDER_ID_FALLBACK);
   expect(bm?.folderIds).not.toContain('');
+});
+
+it('同一アカウントに同名の既存フォルダが候補 ID にあっても上書きせず別 ID を割り当て、再取り込みでは由来対応表から再利用する (T7-r5 Medium 4)', async () => {
+  data.folders = [{ id: storage.EMPTY_FOLDER_ID_FALLBACK, accountId: 'sample_a', name: '仕事', icon: 'ti-folder', order: 0 }];
+  seedBookmarks(data, [bookmark('90', 'sample_a', [storage.EMPTY_FOLDER_ID_FALLBACK], 50)]);
+  const backup = {
+    app: 'PostShelf',
+    version: 2,
+    exportedAt: 1,
+    accounts: [{ id: 'sample_a', handle: 'sample_a', lastSeenAt: 10 }],
+    folders: [{ id: '', accountId: 'sample_a', name: '仕事', icon: 'ti-folder', order: 1 }],
+    bookmarks: [bookmark('51', 'sample_a', [''], 100)],
+  };
+  await storage.importData(backup);
+  // 同じバックアップを再取り込みしても重複しない
+  await storage.importData(backup);
+  const folders = await storage.listFoldersOf('sample_a');
+  const existing = folders.find((f) => f.id === storage.EMPTY_FOLDER_ID_FALLBACK);
+  const imported = folders.find((f) => f.id === `${storage.EMPTY_FOLDER_ID_FALLBACK}_2`);
+  expect(existing?.name).toBe('仕事');
+  expect(imported?.name).toBe('仕事');
+  expect(folders.filter((f) => f.name === '仕事')).toHaveLength(2);
+  expect((await storage.getBookmarkOf('sample_a', '90'))?.folderIds).toEqual([storage.EMPTY_FOLDER_ID_FALLBACK]);
+  expect((await storage.getBookmarkOf('sample_a', '51'))?.folderIds).toEqual([`${storage.EMPTY_FOLDER_ID_FALLBACK}_2`]);
+});
+
+it('スキーマ 3 で旧 bookmarks キーと空 ID フォルダが同時に残っても、1 回の runStorageMigration で両方修復する (T7-r5 Low 1)', async () => {
+  data.schemaVersion = 3;
+  data.folders = [{ id: '', accountId: 'sample_a', name: '旧空ID棚', icon: 'ti-folder', order: 0 }];
+  data.bookmarks = { 'sample_a:99': bookmark('99', 'sample_a', [''], 10) };
+  await storage.runStorageMigration();
+  expect(data.bookmarks).toBeUndefined();
+  const folders = await storage.listFoldersOf('sample_a');
+  expect(folders.some((f) => f.id === '')).toBe(false);
+  const repaired = folders.find((f) => f.name === '旧空ID棚');
+  expect(repaired?.id).toBe(storage.EMPTY_FOLDER_ID_FALLBACK);
+  expect((await storage.getBookmarkOf('sample_a', '99'))?.folderIds).toEqual([storage.EMPTY_FOLDER_ID_FALLBACK]);
 });
 
 it('同一アカウントに既存の imported_empty_folder と空 ID の取り込みがあっても上書きせず別 ID を割り当てる (T7-r4 Medium 2)', async () => {
