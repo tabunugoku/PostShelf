@@ -2,7 +2,7 @@ import { CONTROL_HEIGHT, FONT_STACK, POPOVER_SHADOW, RADIUS_CARD, RADIUS_CONTROL
 import { queryFirst } from '../shared/selectors';
 import { jaWrapRule, t, uiLang } from '../shared/strings';
 import { extractTweet, tweetIdOf } from './snapshot';
-import { getBookmark, getBookmarkState, listFolders, patchBookmarkFolders, removeBookmarkChecked, type PatchBookmarkResult, type RemoveBookmarkResult } from '../shared/storage';
+import { getBookmark, getBookmarkState, isRealBookmarkRef, listFolders, patchBookmarkFolders, removeBookmarkChecked, type PatchBookmarkResult, type RemoveBookmarkResult } from '../shared/storage';
 import { displayName, isBuiltinFolder } from '../shared/models';
 import { xTheme } from './theme';
 import { createFolderPicker, divider, iconButton } from '../shared/folderPicker';
@@ -242,7 +242,12 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
     getSettings(),
     getBookmarkState(tweetId),
   ]);
-  const existing = existingBookmark ? (existingState?.bookmark ?? existingBookmark) : undefined;
+  // 実ストレージの原子的読み出し (existingState) を常に正とする (モック差し替え時だけ existingBookmark を使う)
+  const resolvedState = existingState
+    ?? (existingBookmark && !isRealBookmarkRef(existingBookmark)
+      ? { bookmark: existingBookmark, gen: `0:0:${existingBookmark.savedAt}` }
+      : undefined);
+  const existing = resolvedState?.bookmark;
   const folders = allFolders.filter((f) => !isBuiltinFolder(f.id));
   const owner = Symbol('popover');
   const queueKey = `${account?.id ?? ''}:${tweetId}`;
@@ -251,7 +256,7 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   /** この画面が認識している最新の確定世代。初回保存後にキューが空になり再生成されても引き継ぐ */
   let committedGen: string | undefined = existingQueue?.hasCommitted
     ? existingQueue.committedGen
-    : (existing ? (existingState?.gen ?? `0:0:${existing.savedAt}`) : undefined);
+    : resolvedState?.gen;
   const selected = new Set(committedFolders);
   if (existingQueue) {
     for (const op of existingQueue.ops) {
@@ -429,9 +434,12 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
       afterSuccess: async () => {
         if (account) requestCache(tweetId, account.id); // キャッシュがオンなら、background が画像を取得して保存する
         if (account && snapshot.truncated) requestFullText(tweetId, account.id); // たたまれた状態で保存したとき: 設定がオンなら、background が全文を取る (v24)
-        // 連動モード (設定オンのときだけ): PostShelf の保存有無に X のブックマークを合わせる
+        // 連動モード (設定オンのときだけ): クリック直前のアカウントと保存状態を確認してから X 側へ反映する
         try {
-          if ((await getSettings()).syncNative) setNativeBookmark(article, true);
+          const [curSettings, curState] = await Promise.all([getSettings(), getBookmarkState(tweetId)]);
+          if (curSettings.syncNative && getCurrentAccount()?.id === account?.id && curState) {
+            setNativeBookmark(article, true);
+          }
         } catch {
           /* 設定を読めなくても、保存は成功している。X 側の同期だけ飛ばす */
         }
@@ -464,7 +472,11 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
       afterSuccess: async () => {
         requestPrune();
         try {
-          if ((await getSettings()).syncNative) setNativeBookmark(article, false);
+          // 削除直後から X 側クリックまでの間に別タブが再保存・アカウント切替した場合は X 側を解除しない
+          const [curSettings, curState] = await Promise.all([getSettings(), getBookmarkState(tweetId)]);
+          if (curSettings.syncNative && getCurrentAccount()?.id === account?.id && !curState) {
+            setNativeBookmark(article, false);
+          }
         } catch {
           /* 設定を読めなくても、削除は成功している */
         }

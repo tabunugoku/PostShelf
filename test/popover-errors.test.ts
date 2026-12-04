@@ -340,3 +340,48 @@ it('別タブで再保存された新世代とフォルダ編集が競合した�
   expect(cb3.checked).toBe(false);
   expect(unsaveBtn.style.display).toBe('flex');
 });
+
+it('開く直前に別タブで保存された場合も getBookmarkState の結果を捨てず保存済みとして開く (T7-r9 Medium 3)', async () => {
+  storage.setAccountScope('me');
+  const f1 = await storage.createFolder({ name: '棚1' });
+  await storage.setBookmarkFolders('1234567890', [f1.id], {
+    text: '架空', author: 'Sample', handle: '@sample', media: [], url: 'https://x.com/sample/status/1234567890',
+  });
+  // getBookmark は保存前の undefined を返し、getBookmarkState は保存後の実状態を返す競合を再現
+  vi.spyOn(storage, 'getBookmark').mockResolvedValueOnce(undefined);
+  const pop = (await openPopover(article(), anchor()))!;
+  const cb1 = [...pop.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((b) => b.closest('label')?.textContent?.includes('棚1'))!;
+  const unsaveBtn = pop.querySelector<HTMLButtonElement>(`button[aria-label="${chrome.i18n.getMessage('removeFromPostShelf')}"]`)!;
+  expect(cb1.checked).toBe(true);
+  expect(unsaveBtn.style.display).toBe('flex');
+});
+
+it('削除完了から X 側クリックまでの間に別タブで再保存されたら X 側のブックマークを外さない (T7-r9 Medium 4)', async () => {
+  storage.setAccountScope('me');
+  const f1 = await storage.createFolder({ name: '棚1' });
+  await chrome.storage.local.set({ settings: { syncNative: true } });
+  await storage.setBookmarkFolders('1234567890', [f1.id], {
+    text: '架空', author: 'Sample', handle: '@sample', media: [], url: 'https://x.com/sample/status/1234567890',
+  });
+  const art = article();
+  const nativeRemove = document.createElement('button');
+  nativeRemove.setAttribute('data-testid', 'removeBookmark');
+  const nativeRemoveClicks = vi.fn();
+  nativeRemove.addEventListener('click', nativeRemoveClicks);
+  art.append(nativeRemove);
+  const pop = (await openPopover(art, anchor()))!;
+  // removeBookmarkChecked 完了後に別タブが即座に再保存する競合を再現
+  const origRemove = storage.removeBookmarkChecked;
+  vi.spyOn(storage, 'removeBookmarkChecked').mockImplementationOnce(async (...args) => {
+    const res = await origRemove(...args);
+    await storage.setBookmarkFolders('1234567890', [f1.id], {
+      text: '架空', author: 'Sample', handle: '@sample', media: [], url: 'https://x.com/sample/status/1234567890',
+    });
+    return res;
+  });
+  const unsaveBtn = pop.querySelector<HTMLButtonElement>(`button[aria-label="${chrome.i18n.getMessage('removeFromPostShelf')}"]`)!;
+  unsaveBtn.click();
+  await tick(40);
+  expect(await storage.getBookmark('1234567890')).toBeDefined();
+  expect(nativeRemoveClicks).not.toHaveBeenCalled();
+});
