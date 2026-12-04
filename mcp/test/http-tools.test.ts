@@ -36,7 +36,7 @@ async function startHarness(): Promise<Harness> {
     output: ext.hostOutput,
     log: () => undefined,
   });
-  ext.send({ type: 'config', protocolVersion: 1, port, tailscale: false });
+  ext.send({ type: 'config', profileId: '00000000-0000-4000-8000-000000000001', protocolVersion: 1, port, tailscale: false });
   await waitFor(() => ext.latestStatus('listening'));
   return {
     ext,
@@ -402,7 +402,7 @@ describe('待ち受けのアドレス', () => {
     const configDir = mkdtempSync(join(tmpdir(), 'postshelf-mcp-test-'));
     const done = runNativeHost({ configDir, input: ext.hostInput, output: ext.hostOutput, log: () => undefined });
     try {
-      ext.send({ type: 'config', protocolVersion: 1, port, tailscale: false });
+      ext.send({ type: 'config', profileId: '00000000-0000-4000-8000-000000000001', protocolVersion: 1, port, tailscale: false });
       const status = await waitFor(() => ext.latestStatus('port_in_use'));
       expect(status.state).toBe('port_in_use');
     } finally {

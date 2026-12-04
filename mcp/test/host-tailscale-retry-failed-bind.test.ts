@@ -46,7 +46,7 @@ describe('bind できなかった Tailscale の IP の再試行', () => {
     });
     try {
       const port = await freePort();
-      ext.send({ type: 'config', protocolVersion: 1, port, tailscale: true });
+      ext.send({ type: 'config', profileId: '00000000-0000-4000-8000-000000000001', protocolVersion: 1, port, tailscale: true });
       await waitFor(() => ext.latestStatus('listening'));
 
       // IP が増えて 1 回目の更新 (bind に失敗する)

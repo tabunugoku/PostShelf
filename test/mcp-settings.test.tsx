@@ -546,4 +546,20 @@ describe('未翻訳のエラー詳細を承認済みキーで表示する (T7 Lo
     expect(document.body.textContent).toContain(label('mcpStatusNotInstalled'));
     expect(document.body.textContent).not.toContain('connectNative failed');
   });
+
+  it('接続済みでも status.rotateError があれば失敗理由を表示する (T7-r3 Medium 4)', async () => {
+    await updateSettings({ mcpBridge: true });
+    replies.mcpStatus = {
+      ok: true,
+      status: {
+        state: 'connected',
+        port: 17322,
+        urls: ['http://127.0.0.1:17322/mcp'],
+        token: 'sample-token-0001',
+        rotateError: 'disk full',
+      },
+    };
+    await mount();
+    expect(document.body.textContent).toContain('disk full');
+  });
 });

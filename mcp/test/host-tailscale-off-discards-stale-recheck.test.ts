@@ -61,14 +61,14 @@ describe('Tailscale をオフにしたあとの見直し', () => {
     });
     try {
       const port = await freePort();
-      ext.send({ type: 'config', protocolVersion: 1, port, tailscale: true });
+      ext.send({ type: 'config', profileId: '00000000-0000-4000-8000-000000000001', protocolVersion: 1, port, tailscale: true });
       await waitFor(() => ext.latestStatus('listening'));
       // 2 回目の見直しが門の向こうで止まっている
       await waitFor(() => (resolveCalls >= 2 ? true : undefined));
 
       // 止まっている見直しの後ろに、オフの設定と、その後の見直しを並べる
       currentIps = ['100.64.0.9'];
-      ext.send({ type: 'config', protocolVersion: 1, port, tailscale: false });
+      ext.send({ type: 'config', profileId: '00000000-0000-4000-8000-000000000001', protocolVersion: 1, port, tailscale: false });
       await tick(60);
 
       // 門を開けると、止まっていた見直しが先に終わり、次にオフの設定が処理される

@@ -337,5 +337,5 @@ export async function uninstall(env: InstallEnv): Promise<void> {
   if (env.platform === 'win32' && existsSync(layout.dir) && readdirSync(layout.dir).length === 0) {
     rmdirSync(layout.dir);
   }
-  env.log('登録を消しました。設定 (~/.postshelf-mcp/config.json) は残しています。');
+  env.log('登録を消しました。設定 (~/.postshelf-mcp/ 内のプロファイル別トークンファイル) は残しています。');
 }

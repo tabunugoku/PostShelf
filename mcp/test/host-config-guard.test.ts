@@ -7,11 +7,11 @@ import { describe, expect, it } from 'vitest';
 import { runNativeHost } from '../src/host.js';
 import { FakeExtension, freePort, waitFor } from './helpers.js';
 
+const TEST_PROFILE = '00000000-0000-4000-8000-000000000001';
+
 describe('設定を用意できないとき', () => {
-  it('config.json を作れなければ startHttp を呼ばず、error の状態を返す', async () => {
-    const configDir = mkdtempSync(join(tmpdir(), 'postshelf-mcp-guard-'));
-    // config.json の位置にディレクトリを置き、設定ファイルを書けなくする
-    mkdirSync(join(configDir, 'config.json'));
+  it('profileId が無い config は拒否し、共通 config.json へフォールバックしない (T7-r3 Medium 1)', async () => {
+    const configDir = mkdtempSync(join(tmpdir(), 'postshelf-mcp-noprofile-'));
     const ext = new FakeExtension();
     let started = false;
     const done = runNativeHost({
@@ -25,7 +25,36 @@ describe('設定を用意できないとき', () => {
       },
     });
     try {
-      ext.send({ type: 'config', protocolVersion: 1, port: await freePort(), tailscale: false });
+      ext.send({ type: 'config', protocolVersion: 1, port: await freePort(), tailscale: false } as any);
+      const status = await waitFor(() => ext.latestStatus('error'));
+      expect(started).toBe(false);
+      expect(status.urls).toEqual([]);
+      expect(status.message).toContain('プロファイル ID');
+    } finally {
+      ext.end();
+      await done;
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
+  it('設定ファイルを作れなければ startHttp を呼ばず、error の状態を返す', async () => {
+    const configDir = mkdtempSync(join(tmpdir(), 'postshelf-mcp-guard-'));
+    // config-<profileId>.json の位置にディレクトリを置き、設定ファイルを書けなくする
+    mkdirSync(join(configDir, `config-${TEST_PROFILE}.json`));
+    const ext = new FakeExtension();
+    let started = false;
+    const done = runNativeHost({
+      configDir,
+      input: ext.hostInput,
+      output: ext.hostOutput,
+      log: () => undefined,
+      startHttp: async () => {
+        started = true;
+        throw new Error('startHttp は呼ばれないはず');
+      },
+    });
+    try {
+      ext.send({ type: 'config', profileId: TEST_PROFILE, protocolVersion: 1, port: await freePort(), tailscale: false });
       const status = await waitFor(() => ext.latestStatus('error'));
       expect(started).toBe(false);
       expect(status.urls).toEqual([]);

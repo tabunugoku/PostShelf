@@ -170,10 +170,10 @@ const EXPORT_TOO_LARGE_MESSAGE = 'Export data exceeds the 100 MiB MCP limit; use
 /** Chrome プロファイルごとの識別子を置く storage キー (秘密情報ではない。exportData() には含まれない) */
 const KEY_MCP_PROFILE_ID = 'mcpProfileId';
 
-const configMessage = (s: Settings, requestId: string, profileId?: string): ExtensionToHostMessage => ({
+const configMessage = (s: Settings, requestId: string, profileId: string): ExtensionToHostMessage => ({
   type: 'config',
   requestId,
-  ...(profileId ? { profileId } : {}),
+  profileId,
   protocolVersion: MCP_PROTOCOL_VERSION,
   port: s.mcpPort,
   tailscale: s.mcpTailscale,
@@ -202,7 +202,8 @@ function isHostStatus(m: Record<string, unknown>): boolean {
     && (m.tailscaleIps === undefined || isStringArray(m.tailscaleIps))
     && isOptionalString(m.tailscaleDnsName)
     && isOptionalString(m.message)
-    && isOptionalString(m.requestId);
+    && isOptionalString(m.requestId)
+    && isOptionalString(m.profileId);
 }
 
 /** ホストから届いたメッセージの形を確かめる。型が合わないものは無視する (null)。エージェントからの RPC は params を後で確かめる */
@@ -398,6 +399,8 @@ export class McpBridge {
   private pendingConfigId: string | null = null;
   /** トークンの作り直しの途中。ホストが新しいトークンを返すまで続く (要求 ID は id に持つ) */
   private rotation: { id: string; previousToken?: string; timer: unknown } | null = null;
+  /** 直近のトークン作り直しの失敗理由 (接続状態・構成切替と独立して保持し、失敗を画面へ確実に伝える) */
+  private lastRotateError: string | undefined;
   private unsubscribe: (() => void) | null = null;
   private unsubscribePermission: (() => void) | null = null;
   /** 直前に送った設定 (ポートとトンネルの組)。同じ値を続けて送らないための記録 */
@@ -481,9 +484,11 @@ export class McpBridge {
       // 確認のあいだに構成が変わっていれば、送らない
       if (!session.ready || session.configEpoch !== epoch || !this.isCurrent(session)) return false;
       const id = this.nextRequestId('rot');
+      this.lastRotateError = undefined;
       this.rotation = { id, previousToken: this.status.token, timer: null };
       this.status = { ...this.status, token: undefined };
       this.rotation.timer = this.deps.setTimer(() => {
+        this.lastRotateError = 'rotate_token timeout';
         this.finishRotation();
         // 応答が来なければ、古い接続のまま放置せず閉じる。再接続で最新のトークンを同期する
         if (this.session === session) {
@@ -503,7 +508,12 @@ export class McpBridge {
   /** 管理画面に出す状態 (トークンを含む。メモリの値だけで、保存はしない。ブロードキャストには載せない) */
   getStatus(): McpBridgeStatus {
     const ips = this.status.tailscaleIps;
-    const status: McpBridgeStatus = { ...this.status, urls: [...this.status.urls], ...(ips ? { tailscaleIps: [...ips] } : {}) };
+    const status: McpBridgeStatus = {
+      ...this.status,
+      urls: [...this.status.urls],
+      ...(ips ? { tailscaleIps: [...ips] } : {}),
+      ...(this.lastRotateError ? { rotateError: this.lastRotateError } : {}),
+    };
     // トークンは、待ち受けが確定し (接続中・構成の反映済み)、作り直しの途中でないときだけ返す。
     // 構成の反映待ちの間は、古い構成のトークンを画面に出さない
     const tokenUsable = status.state === 'connected' && this.session !== null && this.session.ready && this.rotation === null;
@@ -657,6 +667,11 @@ export class McpBridge {
     }
     const profileId = await this.ensureProfileId();
     if (!this.isCurrent(session)) return;
+    // プロファイル ID を読取・保存できないまま共通 config.json へフォールバックしない (別プロファイルとトークンを共有させない)
+    if (!profileId) {
+      this.failSession(session, 'profileId unavailable');
+      return;
+    }
     const key = `${latest.mcpPort}:${latest.mcpTailscale}`;
     if (key === this.lastSentConfig) return;
     this.lastSentConfig = key;
@@ -689,6 +704,7 @@ export class McpBridge {
   private close(state: McpBridgeStatus['state']): void {
     this.clearRetryTimer();
     this.finishRotation();
+    this.lastRotateError = undefined;
     const session = this.session;
     this.session = null;
     this.lastSentConfig = '';
@@ -790,8 +806,10 @@ export class McpBridge {
       if (rotatedToken !== undefined) {
         if (rotatedToken !== this.status.token) session.tokenEpoch += 1;
         this.status = { ...this.status, token: rotatedToken };
+        this.lastRotateError = undefined;
         this.finishRotation();
       } else if (msg.state !== 'listening') {
+        this.lastRotateError = msg.message || 'rotate_token failed';
         this.finishRotation();
       }
       // 構成切替の待ち中 (pendingConfigId あり) なら、接続中表示と URL は新構成の応答まで上書きしない
@@ -802,6 +820,13 @@ export class McpBridge {
     }
     // 構成の切替中 (pendingConfigId あり) に届いた旧構成の自発通知などは、接続済みや旧 URL で上書きせず捨てる
     if (this.pendingConfigId !== null && !forConfig) return;
+    // 旧ホストなど、こちらが送った profileId をエコーしない・一致しない待ち受け応答は、共通トークン共有を防ぐため拒否して停止する
+    if (forConfig && msg.state === 'listening' && msg.profileId !== this.profileId) {
+      this.pendingConfigId = null;
+      this.clearHelloTimer(session);
+      this.failSession(session, 'incompatible host');
+      return;
+    }
     // 再接続の回数を戻すのは、ホストが待ち受けを始め、こちらの要求への応答か、要求の無い状態変化のときだけ
     const unsolicited = requestId === undefined && this.pendingConfigId === null;
     if (msg.state === 'listening' && (forConfig || unsolicited)) this.retries = 0;
@@ -819,6 +844,7 @@ export class McpBridge {
     } else if (forConfig && msg.token !== undefined && msg.token !== this.rotation.previousToken) {
       // 構成切替応答がすでに新しいトークンを運んできた場合も作り直しを完了させる
       token = msg.token;
+      this.lastRotateError = undefined;
       this.finishRotation();
     }
     // トークンが変わったら、旧トークンのもとで受けた RPC を通さない

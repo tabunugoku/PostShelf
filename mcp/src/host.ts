@@ -156,6 +156,7 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
     const status: McpHostStatusMessage = {
       type: 'host_status',
       requestId,
+      ...(activeProfileId !== undefined ? { profileId: activeProfileId } : {}),
       state,
       port,
       urls: state === 'listening' && running ? running.urls : [],
@@ -330,8 +331,8 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
         sendStatus('error', port, `ポート番号が範囲外です: ${port}`, message.requestId);
         return;
       }
-      if (message.profileId !== undefined && !isValidMcpProfileId(message.profileId)) {
-        sendStatus('error', port, 'プロファイル ID の形式が正しくありません', message.requestId);
+      if (!isValidMcpProfileId(message.profileId)) {
+        sendStatus('error', port, 'プロファイル ID が必要です (形式が正しくありません)', message.requestId);
         return;
       }
       await startWith(port, message.tailscale === true, message.requestId, message.profileId);

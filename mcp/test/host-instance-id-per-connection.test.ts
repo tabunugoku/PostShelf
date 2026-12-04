@@ -35,12 +35,12 @@ describe('instanceId の寿命', () => {
     });
     try {
       const firstPort = await freePort();
-      ext.send({ type: 'config', protocolVersion: 1, port: firstPort, tailscale: false });
+      ext.send({ type: 'config', profileId: '00000000-0000-4000-8000-000000000001', protocolVersion: 1, port: firstPort, tailscale: false });
       await waitFor(() => (instanceIds.length === 1 ? true : undefined));
 
       // 別のポートで設定を送り直し、待ち受けを作り直させる
       const secondPort = await freePort();
-      ext.send({ type: 'config', protocolVersion: 1, port: secondPort, tailscale: false });
+      ext.send({ type: 'config', profileId: '00000000-0000-4000-8000-000000000001', protocolVersion: 1, port: secondPort, tailscale: false });
       await waitFor(() => (instanceIds.length === 2 ? true : undefined));
 
       expect(instanceIds[0]).toBeTruthy();

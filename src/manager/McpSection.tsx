@@ -14,11 +14,11 @@ import { Confirm } from './ui';
 function localizeErrorDetail(detail: string | undefined, s?: McpBridgeStatus | null): string {
   const raw = detail?.trim() ?? '';
   if (raw === 'the current settings are not applied yet; try again shortly') return t('mcpStatusConnecting');
-  if (raw === 'connectNative failed') return t('mcpStatusNotInstalled');
-  if (raw === 'host_status timeout' || raw === 'rotate_token timeout' || raw === 'postMessage failed') {
+  if (raw === 'connectNative failed' || raw === 'incompatible host') return t('mcpStatusNotInstalled');
+  if (raw === 'host_status timeout' || raw === 'rotate_token timeout' || raw === 'rotate_token failed' || raw === 'postMessage failed') {
     return t('mcpStatusDisconnected');
   }
-  if (raw === 'unexpected error') return t('errorStorage');
+  if (raw === 'unexpected error' || raw === 'profileId unavailable') return t('errorStorage');
   if (raw) return raw;
   if (s?.state === 'connecting') return t('mcpStatusConnecting');
   if (s?.state === 'host_not_installed') return t('mcpStatusNotInstalled');
@@ -258,6 +258,7 @@ export function McpSection(props: { reloadKey?: number }) {
 
   const urls = status?.urls ?? [];
   const token = status?.token ?? '';
+  const shownRotateError = rotateError ?? (status?.rotateError ? localizeErrorDetail(status.rotateError, status) : null);
 
   return (
     <fieldset class="setting-group mcp-section">
@@ -285,7 +286,7 @@ export function McpSection(props: { reloadKey?: number }) {
             <strong>{statusText(status)}</strong>
             <button type="button" onClick={() => void reconnect()}>{t('mcpReconnect')}</button>
           </p>
-          {rotateError && <p class="error" role="alert">{t('mcpStatusError', rotateError)}</p>}
+          {shownRotateError && <p class="error" role="alert">{t('mcpStatusError', shownRotateError)}</p>}
           {status?.state === 'host_not_installed' && (
             <p class="muted setting-desc">
               {t('mcpGuideHint')}{' '}

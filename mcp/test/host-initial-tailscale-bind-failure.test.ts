@@ -27,7 +27,7 @@ describe('起動時の Tailscale の IP の bind 失敗', () => {
       tailscaleRecheckMs: 20,
     });
     try {
-      ext.send({ type: 'config', protocolVersion: 1, port, tailscale: true });
+      ext.send({ type: 'config', profileId: '00000000-0000-4000-8000-000000000001', protocolVersion: 1, port, tailscale: true });
       await waitFor(() => ext.latestStatus('listening'));
 
       // 起動時の失敗に加えて、再検出での再試行もログに出る (起動が落ちていないことの確認にもなる)

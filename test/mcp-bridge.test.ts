@@ -46,8 +46,17 @@ function fakePort() {
         onDisc = cb;
       },
     },
-    /** ホストからメッセージが届いた */
-    emit: (m: unknown) => onMsg?.(m),
+    /** ホストからメッセージが届いた (host_status で profileId を省略した既存テストは、直近の config の profileId を自動エコーする) */
+    emit: (m: unknown) => {
+      if (m && typeof m === 'object' && (m as any).type === 'host_status' && !('profileId' in m)) {
+        const lastCfg = [...posted].reverse().find((p) => p.type === 'config');
+        if (lastCfg?.profileId) {
+          onMsg?.({ ...(m as Record<string, unknown>), profileId: lastCfg.profileId });
+          return;
+        }
+      }
+      onMsg?.(m);
+    },
     /** ホストとの接続が切れた */
     drop: () => onDisc?.(),
   };
@@ -1733,5 +1742,78 @@ describe('T7 最終レビューの回帰テスト', () => {
     expect(data.mcpProfileId).toBe(cfg?.profileId);
     const exported = JSON.stringify(await storage.exportData());
     expect(exported).not.toContain(cfg.profileId);
+  });
+
+  it('profileId を取得・保存できないときは config を送らずエラーで停止する (T7-r3 Medium 1)', async () => {
+    await updateSettings({ mcpBridge: true });
+    vi.spyOn(chrome.storage.local, 'set').mockRejectedValueOnce(new Error('quota'));
+    const { deps, ports } = setup();
+    const bridge = new McpBridge(deps);
+    await bridge.start();
+    await flush();
+    expect(ports[0].posted.filter((m) => m.type === 'config')).toHaveLength(0);
+    expect(bridge.getStatus().state).toBe('error');
+    expect(bridge.getStatus().errorMessage).toBe('profileId unavailable');
+  });
+
+  it('旧ホストが host_status に profileId をエコーしないときは拒否して停止する (T7-r3 Medium 1)', async () => {
+    await updateSettings({ mcpBridge: true });
+    const { deps, ports } = setup();
+    const bridge = new McpBridge(deps);
+    await bridge.start();
+    const cfg1 = ports[0].posted.find((m) => m.type === 'config')?.requestId;
+    ports[0].emit({
+      type: 'host_status',
+      requestId: cfg1,
+      profileId: undefined,
+      state: 'listening',
+      port: 17322,
+      urls: ['http://127.0.0.1:17322/mcp'],
+      token: 'sample-token-0001',
+    });
+    await flush();
+    expect(bridge.getStatus().state).toBe('error');
+    expect(bridge.getStatus().errorMessage).toBe('incompatible host');
+    expect(bridge.getStatus().token).toBeUndefined();
+  });
+
+  it('rotate_token が失敗し同時の構成切替が成功しても、rotateError として失敗理由を保持して画面へ伝える (T7-r3 Medium 4)', async () => {
+    await updateSettings({ mcpBridge: true, mcpPort: 17322 });
+    const { deps, ports, state } = setup();
+    const bridge = new McpBridge(deps);
+    await bridge.start();
+    const cfg1 = ports[0].posted.find((m) => m.type === 'config')?.requestId;
+    ports[0].emit({
+      type: 'host_status',
+      requestId: cfg1,
+      state: 'listening',
+      port: 17322,
+      urls: ['http://127.0.0.1:17322/mcp'],
+      token: 'sample-token-0001',
+    });
+    await flush();
+
+    expect(await bridge.rotateToken()).toBe(true);
+    const rotId = ports[0].posted.find((m) => m.type === 'rotate_token')?.id;
+    const nextSettings = await updateSettings({ mcpPort: 17323 });
+    state.settingsCb?.(nextSettings);
+    await flush();
+
+    // 作り直しは失敗し、続いて構成切替が成功する
+    ports[0].emit({ type: 'host_status', requestId: rotId, state: 'error', port: 17322, urls: [], message: 'disk full' });
+    await flush();
+    const configs = ports[0].posted.filter((m) => m.type === 'config');
+    const cfg2 = configs[configs.length - 1]?.requestId;
+    ports[0].emit({
+      type: 'host_status',
+      requestId: cfg2,
+      state: 'listening',
+      port: 17323,
+      urls: ['http://127.0.0.1:17323/mcp'],
+      token: 'sample-token-0001',
+    });
+    await flush();
+    expect(bridge.getStatus().state).toBe('connected');
+    expect(bridge.getStatus().rotateError).toBe('disk full');
   });
 });

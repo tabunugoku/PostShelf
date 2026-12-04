@@ -146,14 +146,15 @@ describe('ホストのトークン読み直し', () => {
     const ext = new FakeExtension();
     const done = runNativeHost({ configDir, input: ext.hostInput, output: ext.hostOutput, log: () => undefined });
     try {
-      ext.send({ type: 'config', protocolVersion: 1, port, tailscale: false });
+      const profileId = '00000000-0000-4000-8000-000000000001';
+      ext.send({ type: 'config', profileId, protocolVersion: 1, port, tailscale: false });
       const first = await waitFor(() => ext.latestStatus('listening'));
       const oldToken = first.token!;
       expect(first.tailscaleIps).toEqual([]);
       expect(first.tailscaleDnsName).toBeUndefined();
 
       // 別の経路 (別プロセス) で作り直す
-      const newToken = rotateToken(configDir).token;
+      const newToken = rotateToken(configDir, profileId).token;
 
       const withOld = await rawRequest({ port, headers: { authorization: `Bearer ${oldToken}` }, body: '{}' });
       expect(withOld.status).toBe(401);
@@ -192,7 +193,7 @@ describe('ツールの入力と RPC エラー', () => {
     };
     const done = runNativeHost({ configDir, input: ext.hostInput, output: ext.hostOutput, log: () => undefined });
     try {
-      ext.send({ type: 'config', protocolVersion: 1, port, tailscale: false });
+      ext.send({ type: 'config', profileId: '00000000-0000-4000-8000-000000000001', protocolVersion: 1, port, tailscale: false });
       const token = (await waitFor(() => ext.latestStatus('listening'))).token!;
       const response = await rawRequest({
         port,
@@ -294,7 +295,7 @@ describe('実行時情報の保存に失敗したときのロールバック', (
       },
     });
     try {
-      ext.send({ type: 'config', protocolVersion: 1, port, tailscale: false });
+      ext.send({ type: 'config', profileId: '00000000-0000-4000-8000-000000000001', protocolVersion: 1, port, tailscale: false });
       const status = await waitFor(() => ext.latestStatus('error'));
       expect(status.urls).toEqual([]);
       // 閉じられていれば、同じポートをもう一度開ける

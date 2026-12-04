@@ -20,6 +20,8 @@ function fakeServer(port: number, state: { closed: number }): RunningHttpServer 
   } as unknown as RunningHttpServer;
 }
 
+const TEST_PROFILE = '00000000-0000-4000-8000-000000000001';
+
 describe('待ち受けを公開する前のトークンの確認', () => {
   it('listening の状態には、保存された設定と同じトークンを載せる', async () => {
     const configDir = mkdtempSync(join(tmpdir(), 'postshelf-mcp-listen-'));
@@ -34,10 +36,11 @@ describe('待ち受けを公開する前のトークンの確認', () => {
     });
     try {
       const port = await freePort();
-      ext.send({ type: 'config', protocolVersion: 1, port, tailscale: false, requestId: 'req-1' });
+      ext.send({ type: 'config', profileId: TEST_PROFILE, protocolVersion: 1, port, tailscale: false, requestId: 'req-1' });
       const status = await waitFor(() => ext.latestStatus('listening'));
       expect(status.requestId).toBe('req-1');
-      expect(status.token).toBe(loadOrCreateConfig(configDir).token);
+      expect(status.profileId).toBe(TEST_PROFILE);
+      expect(status.token).toBe(loadOrCreateConfig(configDir, undefined, TEST_PROFILE).token);
       expect(state.closed).toBe(0);
     } finally {
       ext.end();
@@ -56,16 +59,16 @@ describe('待ち受けを公開する前のトークンの確認', () => {
       output: ext.hostOutput,
       log: () => undefined,
       startHttp: async (options) => fakeServer(options.port, state),
-      // runtime.json を書いた直後に、config.json の位置をディレクトリに差し替える (読み直しと書き直しを失敗させる)
+      // runtime.json を書いた直後に、config-<profileId>.json の位置をディレクトリに差し替える (読み直しと書き直しを失敗させる)
       writeRuntime: (dir, info) => {
         writeRuntime(dir, info);
-        rmSync(join(dir, 'config.json'), { force: true });
-        mkdirSync(join(dir, 'config.json'));
+        rmSync(join(dir, `config-${TEST_PROFILE}.json`), { force: true });
+        mkdirSync(join(dir, `config-${TEST_PROFILE}.json`));
       },
     });
     try {
       const port = await freePort();
-      ext.send({ type: 'config', protocolVersion: 1, port, tailscale: false, requestId: 'req-2' });
+      ext.send({ type: 'config', profileId: TEST_PROFILE, protocolVersion: 1, port, tailscale: false, requestId: 'req-2' });
       const status = await waitFor(() => ext.latestStatus('error'));
       expect(status.requestId).toBe('req-2');
       expect(status.urls).toEqual([]);

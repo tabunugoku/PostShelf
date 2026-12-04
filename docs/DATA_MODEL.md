@@ -55,7 +55,7 @@
 - **v24 / v43**: `fullText` (長いポストの全文を取得する。既定オン。無ければオンとして扱う)、`fullTextSpeed` (`'slow'` = 既定、4〜8 秒・1 タブ / `'standard'` = 2〜5 秒・同時に 1〜3 タブ)、`fullTextTabs` (`1 | 2 | 3`。「標準」のときだけ使う)。いずれも設定の初期化の対象
 - `triageMulti` (仕分けで複数のフォルダを選び、Enter で確定する。既定オフ)、`showInAncestors` (親・祖先のフォルダにも表示する。既定オン。保存済みの所属は変えない)。端末ごとで、設定の初期化の対象
 - **v86** (AI エージェント連携 (MCP)。既定はすべてオフ): `mcpBridge` (boolean、既定 false。オンで Native Messaging のホストを起動する)、`mcpAllowWrite` (boolean、既定 false。オンでフォルダ分けを許す)、`mcpTailscale` (boolean、既定 false。オンで Tailscale の IP でも待ち受ける)、`mcpPort` (number、既定 17322。`MCP_MIN_PORT`〜`MCP_MAX_PORT` の整数。不正な値は既定に戻す)。この 4 項目は `settings` に加えて、別のキー `mcpSettings` にも保存する (別の文脈が古い `settings` を丸ごと書いても、MCP の設定が巻き戻らないため)。`mcpSettings` があれば、その 4 項目を正とする
-- **認証トークンは、ホスト側 (`~/.postshelf-mcp/config.json`) だけに保存する**。拡張機能の `chrome.storage` (`settings` と `mcpSettings` を含む) にも、`exportData()` (JSON の書き出し) にも入れない。拡張機能の background では、トークンをメモリにだけ置く (`src/background/mcpbridge.ts`)
+- **認証トークンは、ホスト側 (`~/.postshelf-mcp/config-<プロファイルID>.json`) だけに Chrome プロファイルごとに分けて保存する**。拡張機能の `chrome.storage` (`settings` と `mcpSettings` を含む) にも、`exportData()` (JSON の書き出し) にも入れない。拡張機能の background では、トークンをメモリにだけ置く (`src/background/mcpbridge.ts`)。`chrome.storage.local` の `mcpProfileId` はプロファイル識別のための非秘密 UUID のみで、`exportData()` には含まれない
 - 全文の取得の状態: `fullTextRun` (進み具合。`chrome.storage.local`) と `fullTextTries` (自動の再試行の記録)。取得のために開いた裏のタブの記録 `fullTextTab` は、ブラウザの終了で消える **`chrome.storage.session`** に置く (**v65**。タブ ID は 1 回の起動の中でだけ一意なので、起動をまたぐと別のタブを指しうる。旧版が `storage.local` に残した記録は、閉じずに捨てる)
 - 不正値は読み込み時に既定値へ戻す
 

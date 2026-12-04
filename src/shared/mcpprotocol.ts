@@ -267,6 +267,8 @@ export interface McpHostStatusMessage {
   type: 'host_status';
   /** 対応する config / rotate_token 要求の ID (古い応答や遅延通知の区別に使う) */
   requestId?: string;
+  /** このホストが認証に使っている Chrome プロファイル識別子 (旧ホストとの不整合を検出するためにエコーする) */
+  profileId?: string;
   state: McpHostRuntimeState;
   port: number;
   urls: string[];
@@ -284,8 +286,8 @@ export interface McpConfigMessage {
   type: 'config';
   /** この設定反映に対応する host_status を照合するための要求 ID */
   requestId?: string;
-  /** Chrome プロファイルごとに Bearer トークンを分離する識別子 (UUID。省略時は既定の config.json) */
-  profileId?: string;
+  /** Chrome プロファイルごとに Bearer トークンを分離する識別子 (UUID 必須。共通 config.json へのフォールバックを防ぐ) */
+  profileId: string;
   protocolVersion: number;
   port: number;
   tailscale: boolean;
@@ -348,6 +350,8 @@ export interface McpBridgeStatus {
   tailscaleIps?: string[];
   tailscaleDnsName?: string;
   errorMessage?: string;
+  /** 直近のトークン作り直し失敗の理由 (構成切替の成功と独立して保持し、次の作り直し成功・切断で消す) */
+  rotateError?: string;
 }
 
 /** 管理画面 → service worker の制御メッセージ */

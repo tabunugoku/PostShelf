@@ -52,7 +52,7 @@ describe('Tailscale の状態の見直し', () => {
       tailscaleRecheckMs: 20,
     });
     try {
-      ext.send({ type: 'config', protocolVersion: 1, port, tailscale: true });
+      ext.send({ type: 'config', profileId: '00000000-0000-4000-8000-000000000001', protocolVersion: 1, port, tailscale: true });
       await waitFor(() => ext.latestStatus('listening'));
 
       // IP が増えたあとの、新しい IP を含む listening の通知を待つ

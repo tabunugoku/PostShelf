@@ -53,7 +53,7 @@ X のブックマークフォルダは Premium 限定で、名前/アイコン/�
 - 待ち受け: `127.0.0.1` と、設定「Tailscale 経由の接続を許す」(既定オフ) をオンにしたときだけ Tailscale の IP (`100.64.0.0/10`、`fd7a:115c:a1e4::/48`)。`0.0.0.0` には bind しない。すべての要求に Bearer トークンを求め、`Origin` 付きの要求と不正な `Host` を拒否する
 - 操作: 読み取り (アカウント・フォルダ・ポストの検索と詳細・全データの書き出し) と、フォルダ分け (フォルダの作成、ポストのフォルダへの出し入れ)。削除・名前変更・アカウント操作はしない。書き込みは設定「AI エージェントにフォルダ分けを許す」(既定オフ) をオンにしたときだけ
 - 既定はオフ。設定「AI エージェント連携を使う」をオンにし、Chrome が任意の権限 `nativeMessaging` を求めて許可したときだけ、ホストを起動する。権限は `optional_permissions` に置き、必須の権限は増やさない
-- トークンはホスト側 (`~/.postshelf-mcp/config.json`) だけに保存し、拡張機能の `chrome.storage` と `exportData()` には入れない
+- トークンはホスト側 (`~/.postshelf-mcp/config-<プロファイルID>.json`) だけに Chrome プロファイルごとに分けて保存し、拡張機能の `chrome.storage` と `exportData()` には入れない
 - 外部への送信: PostShelf とホストは外部へ送らない。ただし、接続したエージェントが読み取ったデータを外部の AI サービスへ送ることがある。設定の画面と `docs/MCP.md` に明記する
 - 利用の手順は `docs/MCP.md`。実機の確認は `docs/MANUAL_TEST.md` の「v86」節 (実機未確認)。`checkNativeMessaging` (`scripts/checks.mjs`) が、connectNative を background.js の 1 ホストだけに限る (`release:check` と CI)
 
