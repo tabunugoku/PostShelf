@@ -274,7 +274,10 @@ function isLexicallyBound(node, name) {
       return true;
     }
     if (ts.isFunctionLike(cur)) {
-      if (cur.name && ts.isIdentifier(cur.name) && cur.name.text === name) return true;
+      // メソッド名 (オブジェクトリテラルやクラスのメソッド名) は字句束縛を作らないため、関数宣言・関数式の名前に限定する
+      if ((ts.isFunctionDeclaration(cur) || ts.isFunctionExpression(cur)) && cur.name && ts.isIdentifier(cur.name) && cur.name.text === name) {
+        return true;
+      }
       if (cur.parameters.some((p) => bindingDeclaresName(p.name, name))) return true;
     }
     cur = cur.parent;

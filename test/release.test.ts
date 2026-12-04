@@ -349,6 +349,8 @@ describe('native messaging host check (v86)', () => {
       distBackground('const k = "chr" + "ome"; const c = parent[k]; void c;'),
       distBackground('const c = frames.chrome; void c;'),
       distBackground('function take(x) { return x; } const c = take(parent); void c;'),
+      distBackground('const obj = { parent() { const k = "chr" + "ome"; return parent[k]; } }; void obj;'),
+      distBackground('class C { top() { const g = top; return g; } } void C;'),
       distBackground('const k = "chr" + "ome"; const c = window[k]; void c;'),
       distBackground('const r = window.chrome.runtime; void r;'),
       'var MCP_HOST_NAME = "com.tabunugoku.postshelf";\nconst rt = chrome.runtime;\nrt.connectNative(MCP_HOST_NAME);',
