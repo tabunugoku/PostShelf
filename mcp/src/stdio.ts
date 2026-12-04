@@ -75,6 +75,32 @@ export interface StdioDeps {
   port?: number;
   /** ポートが待ち受けていない (ECONNREFUSED) かの確認 (テストで差し替える。省略時は実際に接続を試す) */
   isRefused?: (port: number) => Promise<boolean>;
+  /** 同一ポートの重複候補 (PID 再利用の残骸) を Bearer を送らずに証明で絞る検証関数 (省略時は probeHostProof) */
+  verifyProof?: (port: number, instanceId: string, token: string) => Promise<boolean>;
+}
+
+/** 認証なしで GET /mcp のチャレンジ証明だけを確かめ、そのポートのホストが指定 instanceId か判定する (Bearer は送らない) */
+async function probeHostProofDefault(port: number, instanceId: string, token: string, probeTimeoutMs = 1_000): Promise<boolean> {
+  const agent = new Agent({ keepAlive: false, maxSockets: 1 });
+  const controller = new AbortController();
+  const limitMs = Math.max(1, Math.min(probeTimeoutMs, 1_000));
+  const timer = setTimeout(() => controller.abort(), limitMs);
+  try {
+    const challenge = randomBytes(16).toString('hex');
+    const probe = await exchange(agent, port, {
+      method: 'GET',
+      headers: { accept: 'application/json, text/event-stream', [CHALLENGE_HEADER]: challenge },
+      maxBodyBytes: 64 * 1024,
+      signal: controller.signal,
+      acceptSocket: () => true,
+    });
+    return isProofValid(probe, { port, instanceId, token, body: '', timeoutMs: limitMs, maxBodyBytes: 64 * 1024 }, challenge);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    agent.destroy();
+  }
 }
 
 /**
@@ -352,6 +378,8 @@ export async function runStdioRelay(deps: StdioDeps): Promise<void> {
   const maxBodyBytes = deps.maxBodyBytes ?? MAX_RELAY_BODY_BYTES;
   const isAlive = deps.isProcessAlive ?? isProcessAliveDefault;
   const isRefused = deps.isRefused ?? isPortRefusedDefault;
+  const verifyProof = deps.verifyProof
+    ?? ((port: number, instanceId: string, token: string) => probeHostProofDefault(port, instanceId, token, timeoutMs));
   const explicitPort = deps.port;
   const rl = createInterface({ input: deps.input, crlfDelay: Infinity });
   // 最初に証明が通ったホストの instanceId。セッション中はこの待ち受けだけに転送する
@@ -380,12 +408,34 @@ export async function runStdioRelay(deps: StdioDeps): Promise<void> {
     if (alive.length === 0) {
       return isRequest ? rpcErrorLine(requestId, -32000, NOT_CONNECTED_MESSAGE) : undefined;
     }
+    // 同一ポートに複数候補 (クラッシュ後の PID 再利用による残骸 runtime-<oldPid>.json) がある場合は、
+    // Bearer を送らないチャレンジ証明で実際にそのポートで待ち受けている instanceId だけに絞る
+    const portCounts = new Map<number, number>();
+    for (const runtime of alive) portCounts.set(runtime.port, (portCounts.get(runtime.port) ?? 0) + 1);
+    let deduped = alive;
+    if (!pinned && [...portCounts.values()].some((count) => count >= 2)) {
+      const verified: RuntimeInfo[] = [];
+      for (const runtime of alive) {
+        if ((portCounts.get(runtime.port) ?? 0) < 2) {
+          verified.push(runtime);
+          continue;
+        }
+        const cfg = readConfig(deps.configDir, runtime.profileId);
+        if (cfg && (await verifyProof(runtime.port, runtime.instanceId, cfg.token))) {
+          verified.push(runtime);
+        }
+      }
+      deduped = verified;
+    }
+    if (deduped.length === 0) {
+      return isRequest ? rpcErrorLine(requestId, -32000, NOT_CONNECTED_MESSAGE) : undefined;
+    }
     // 明示ポートが無く、まだ固定していないときに、生きているホストが 2 つ以上あれば、待ち受けていない候補 (ECONNREFUSED) を外して数える。
     // 2 つ以上残れば接続先を選ばずに案内する (一部の候補の失敗で、残りへ黙って流さないため)
-    let candidates = alive;
-    if (!pinned && explicitPort === undefined && alive.length >= 2) {
+    let candidates = deduped;
+    if (!pinned && explicitPort === undefined && deduped.length >= 2) {
       candidates = [];
-      for (const runtime of alive) {
+      for (const runtime of deduped) {
         if (!(await isRefused(runtime.port))) candidates.push(runtime);
       }
       if (candidates.length >= 2) {

@@ -150,4 +150,18 @@ describe('複数の待ち受けが応答するとき', () => {
     expect(reply.id).toBe(1);
     expect(reply.result.from).toBe('inst-b');
   });
+
+  it('クラッシュ後の PID 再利用で同一ポートに新旧の runtime ファイルが重なっても、Bearer を送らない証明で実ホストだけを選び中継する (T7-r7 Low 2)', async () => {
+    const port = await hostWithInstance('inst-live');
+    // 同じポートに古い残骸 (PID 再利用で isProcessAlive が true の想定) と実ホストの両方を置く
+    writeRuntimeFile(port, 111111, 'inst-stale');
+    writeRuntimeFile(port, 222222, 'inst-live');
+
+    const out = await runWith(['{"jsonrpc":"2.0","id":1,"method":"tools/list"}']);
+
+    const reply = JSON.parse(out[0]) as { id: number; result?: { from: string }; error?: { message: string } };
+    expect(reply.id).toBe(1);
+    expect(reply.error).toBeUndefined();
+    expect(reply.result?.from).toBe('inst-live');
+  });
 });
