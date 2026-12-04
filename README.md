@@ -52,51 +52,25 @@ PostShelf is not distributed on the Chrome Web Store. Download the zip from [Rel
 
 ## AI agent integration (MCP)
 
-You can connect MCP-compatible AI agents to your local PostShelf library so you can ask about or organize your bookmarks in plain language. This feature is **off by default** and requires Node.js 20+. Connected agents may send data they read to external AI services.
+You can connect MCP-compatible AI agents to your local PostShelf library to search, summarize, and organize your bookmarks. This feature is **off by default** and requires Node.js 20+. Connected agents may send data they read to external AI services.
 
-1. Register the Native Messaging host once in your terminal:
+1. Register the Native Messaging host once in your terminal (or let your local agent run it for you):
    ```bash
    npx postshelf-mcp install
    ```
 2. Open PostShelf **Settings → AI agent integration (MCP)** and turn on **Enable AI agent integration** (Chrome will ask for the optional `nativeMessaging` permission).
-3. Register PostShelf in your AI agent:
+3. **Ask your AI agent in plain prose** to add the MCP connection—just paste one of the casual prompts below into chat (no manual config editing needed):
 
 - **Claude Code**
-  ```bash
-  # Streamable HTTP (copy the URL and token from PostShelf Settings)
-  claude mcp add --transport http postshelf http://127.0.0.1:17322/mcp --header "Authorization: Bearer <TOKEN>"
-  # Or local stdio (no token copy needed)
-  claude mcp add postshelf -- npx -y postshelf-mcp stdio
-  ```
-- **Codex** — add to `~/.codex/config.toml` (with `POSTSHELF_MCP_TOKEN` in your environment) or run `codex mcp add postshelf -- npx -y postshelf-mcp stdio`:
-  ```toml
-  [mcp_servers.postshelf]
-  url = "http://127.0.0.1:17322/mcp"
-  bearer_token_env_var = "POSTSHELF_MCP_TOKEN"
-  ```
-- **Antigravity** — add to `~/.gemini/config/mcp_config.json` (inspect under `... > MCP Servers`):
-  ```json
-  {
-    "mcpServers": {
-      "postshelf": {
-        "command": "npx",
-        "args": ["-y", "postshelf-mcp", "stdio"]
-      }
-    }
-  }
-  ```
-- **Muse** — turn on **Allow connections over Tailscale** in PostShelf Settings (with both your PC and Muse on the same tailnet), then provide the Tailscale URL (`http://100.x.y.z:17322/mcp`) and `Authorization: Bearer <TOKEN>` from Settings to Muse.
+  > *"Set up the PostShelf Chrome extension's MCP server (`postshelf`) in Claude Code using `npx -y postshelf-mcp stdio`. If the host isn't registered yet, run `npx postshelf-mcp install` first, then verify the connection with `list_accounts`."*
+- **Codex**
+  > *"Add the PostShelf MCP server (`postshelf`) to Codex using `npx -y postshelf-mcp stdio` (via `codex mcp add` or `~/.codex/config.toml`). Run `npx postshelf-mcp install` first if needed, and check that it connects."*
+- **Antigravity**
+  > *"Configure the PostShelf MCP server (`postshelf`) in `~/.gemini/config/mcp_config.json` with `command: "npx"` and `args: ["-y", "postshelf-mcp", "stdio"]`. Run `npx postshelf-mcp install` first if needed so it's ready to use."*
+- **Muse** *(enable **Allow connections over Tailscale** in PostShelf Settings first, with both your PC and Muse on the same tailnet)*
+  > *"Connect to my PostShelf MCP server running on my PC over Tailscale. Use Streamable HTTP at `http://100.x.y.z:17322/mcp` with header `Authorization: Bearer <TOKEN>`, and test reading it with `list_accounts` or `list_folders`."*
 
-### Casual prompting examples
-
-No special commands or tool names are needed—just ask in plain prose:
-
-- *"Look through my PostShelf bookmarks from the last month and summarize the best posts about UI design."*
-- *"Scan my Unsorted posts and suggest a clean folder structure for them."*
-- *"Pick out the developer-tool posts from Unsorted, create a 'Dev Tools' folder, and file them there."* (requires **Allow AI agents to organize folders** in Settings)
-- *"Find saved posts with images that are good color-palette references and list them with links."*
-
-For full setup details, Tailscale ACL notes, multi-profile usage, and troubleshooting, see **[docs/MCP.md](docs/MCP.md)** (Japanese).
+Local `stdio` setups (Claude Code, Codex, Antigravity) authenticate automatically on your PC without pasting a token into chat. For manual config snippets (`claude mcp add`, `config.toml`, `mcp_config.json`), Tailscale ACL notes, multi-profile usage, and everyday prompt examples, see **[docs/MCP.md](docs/MCP.md)** (Japanese).
 
 ## Development
 
@@ -206,51 +180,25 @@ Chrome Web Store では配布していません。[Releases](https://github.com/
 
 ## AI エージェント連携 (MCP)
 
-保存したブックマークやフォルダを MCP 対応の AI エージェントへつなぎ、普段の言葉で検索・要約・整理を任せられる任意機能です (**初期値はオフ**、Node.js 20 以上が必要)。接続したエージェントが読み取ったデータを外部の AI サービスへ送ることがあります。
+保存したブックマークやフォルダを MCP 対応の AI エージェントへつなぎ、検索・要約・整理を任せられる任意機能です (**初期値はオフ**、Node.js 20 以上が必要)。接続したエージェントが読み取ったデータを外部の AI サービスへ送ることがあります。
 
-1. ターミナルで初回だけホストを登録します:
+1. ターミナルで初回だけホストを登録します (ローカルのエージェントに頼んで実行してもらうこともできます):
    ```bash
    npx postshelf-mcp install
    ```
 2. PostShelf の管理画面 → **設定** → **AI エージェント連携 (MCP)** で **AI エージェント連携を使う** をオンにします (Chrome が任意の権限 `nativeMessaging` を求めます)。
-3. お使いの AI エージェントに PostShelf を登録します:
+3. **AI エージェントのチャット欄に下のカジュアルな散文をそのまま貼って頼むだけ**で、初回の MCP 連携を追加できます (設定ファイルの手編集は不要です):
 
 - **Claude Code**
-  ```bash
-  # Streamable HTTP (設定画面に表示された URL と認証トークンを使う)
-  claude mcp add --transport http postshelf http://127.0.0.1:17322/mcp --header "Authorization: Bearer <認証トークン>"
-  # 同じ PC で手軽に使う場合 (stdio、トークン転記不要)
-  claude mcp add postshelf -- npx -y postshelf-mcp stdio
-  ```
-- **Codex** — `~/.codex/config.toml` に追加 (トークンは環境変数 `POSTSHELF_MCP_TOKEN`)、または `codex mcp add postshelf -- npx -y postshelf-mcp stdio`:
-  ```toml
-  [mcp_servers.postshelf]
-  url = "http://127.0.0.1:17322/mcp"
-  bearer_token_env_var = "POSTSHELF_MCP_TOKEN"
-  ```
-- **Antigravity** — `~/.gemini/config/mcp_config.json` に追加 (`... > MCP Servers` から接続状態を確認):
-  ```json
-  {
-    "mcpServers": {
-      "postshelf": {
-        "command": "npx",
-        "args": ["-y", "postshelf-mcp", "stdio"]
-      }
-    }
-  }
-  ```
-- **Muse** — PC と Muse の両方を同じ Tailscale ネットワークにつなぎ、PostShelf 設定で **Tailscale 経由の接続を許す** をオンにしたうえで、管理画面の Tailscale URL (`http://100.x.y.z:17322/mcp`) と `Authorization: Bearer <認証トークン>` を Muse 側へ登録します。
+  > 「PostShelf という Chrome 拡張の MCP サーバー (`postshelf`) を使えるようにしたいです。`npx -y postshelf-mcp stdio` を stdio の MCP サーバーとして Claude Code に登録してください。ホストが未登録なら先に `npx postshelf-mcp install` も実行して、終わったら `list_accounts` で接続確認までお願いします。」
+- **Codex**
+  > 「PostShelf の MCP サーバー (`postshelf`) を Codex で使えるように設定してください。`npx -y postshelf-mcp stdio` を MCP サーバーとして登録して (`codex mcp add` か `~/.codex/config.toml`)、ホストがまだなら `npx postshelf-mcp install` も済ませて、接続できるか確認までお願いします。」
+- **Antigravity**
+  > 「PostShelf の MCP サーバー (`postshelf`) を Antigravity で使えるようにしたいです。`~/.gemini/config/mcp_config.json` に `command: "npx"`、`args: ["-y", "postshelf-mcp", "stdio"]` で追加してください。ホストが未登録なら先に `npx postshelf-mcp install` も実行して、使える状態にしておいて。」
+- **Muse** *(先に PC と Muse を同じ Tailscale ネットワークへつなぎ、PostShelf 設定で **Tailscale 経由の接続を許す** をオンにします)*
+  > 「私の PC で動かしている PostShelf の MCP サーバーにつないでください。同じ Tailscale ネットワーク上にあって、URL は `http://100.x.y.z:17322/mcp`、方式は Streamable HTTP、認証ヘッダーは `Authorization: Bearer <認証トークン>` です。つながったら `list_accounts` か `list_folders` でちゃんと読めるか確認してみて。」
 
-### エージェントへの頼み方 (カジュアルな指示の例)
-
-ツール名やオプションを意識する必要はありません。普段どおりの散文で話しかけるだけで使えます:
-
-- 「PostShelf に保存してあるデザイン関連のブックマークから、参考になりそうな投稿を 5 件ピックアップして要約して」
-- 「未分類にたまってるポストをざっと読んで、どんなフォルダに分けると良さそうか提案して」
-- 「未分類の中から開発ツールの話題だけ拾って、『開発ツール』フォルダを作ってまとめて入れといて」(設定「AI エージェントにフォルダ分けを許す」がオンのとき)
-- 「画像がついてる保存済みポストの中から、配色の参考になるものをリンク付きで並べて」
-
-詳しい手順・Tailscale での注意点・複数プロファイルでの使い分けは **[docs/MCP.md](docs/MCP.md)** を参照してください。
+同じ PC 内のエージェント (Claude Code・Codex・Antigravity) は `stdio` で頼むと自動で認証されるため、チャット履歴にトークンを貼らずに設定できます。手動コマンド・設定ファイル例・Tailscale での注意点・つないだあとの頼み方は **[docs/MCP.md](docs/MCP.md)** を参照してください。
 
 ## 開発 (開発版の使い方)
 

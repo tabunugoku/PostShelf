@@ -50,27 +50,50 @@ node postshelf-mcp.mjs install
 4. 接続の状態が「つながっています」に変わり、**接続先の URL** と **認証トークン** が表示されます
    - 認証トークンはホスト側 (`~/.postshelf-mcp/config-<プロファイルID>.json`、POSIX では権限 `0600`) に Chrome プロファイルごとに分けて保存され、拡張機能のデータやエクスポート JSON には含まれません
 
-## 4. メジャーな AI エージェントへの登録例
+## 4. メジャーな AI エージェントとの連携方法
 
-同じ PC 内で使う場合は **Streamable HTTP** (`Authorization: Bearer <認証トークン>`) または **`stdio` モード** (`npx -y postshelf-mcp stdio`) のどちらでも接続できます。別端末や Tailscale 越しに使う場合は Streamable HTTP を使います。
+設定ファイルや長いコマンドを手で書かなくても、**各 AI エージェントのチャット欄に下のカジュアルな文章をそのまま貼って頼むだけ**で、初回の MCP 連携セットアップを任せられます。
+
+> [!TIP]
+> 同じ PC 内のエージェント (Claude Code・Codex・Antigravity) は `stdio` モードで頼むとローカルで自動認証されるため、**チャット履歴に認証トークンを貼らずに**セットアップできます。認証トークンをチャットに貼った場合でも、気になったときに PostShelf の設定画面から **トークンを作り直す** を押せば古いトークンを即座に無効化できます。
 
 ### Claude Code
 
-Streamable HTTP で登録する場合 (管理画面に表示された URL と認証トークンを使います):
+**チャットでそのまま頼む (おすすめ):**
+
+> PostShelf という Chrome 拡張の MCP サーバー (`postshelf`) を使えるようにしたいです。`npx -y postshelf-mcp stdio` を stdio の MCP サーバーとして Claude Code に登録してください。ホストが未登録なら先に `npx postshelf-mcp install` も実行して、終わったら `list_accounts` で接続確認までお願いします。
+
+Streamable HTTP でつなぎたいとき (管理画面の URL と認証トークンを使う):
+
+> PostShelf の MCP サーバーを Claude Code に Streamable HTTP で登録してください。URL は `http://127.0.0.1:17322/mcp`、認証ヘッダーは `Authorization: Bearer <認証トークン>` です。登録できたら `list_folders` で疎通確認してください。
+
+<details>
+<summary>手動コマンドで登録する場合</summary>
 
 ```bash
+# ローカル stdio (トークン転記不要)
+claude mcp add postshelf -- npx -y postshelf-mcp stdio
+
+# Streamable HTTP
 claude mcp add --transport http postshelf http://127.0.0.1:17322/mcp --header "Authorization: Bearer <認証トークン>"
 ```
 
-同じ PC でトークン貼り付けを省きたい場合は、`stdio` モードでも登録できます:
-
-```bash
-claude mcp add postshelf -- npx -y postshelf-mcp stdio
-```
+</details>
 
 ### Codex
 
-`~/.codex/config.toml` に Streamable HTTP サーバーとして追加します (トークンは環境変数 `POSTSHELF_MCP_TOKEN` に設定します):
+**チャットでそのまま頼む (おすすめ):**
+
+> PostShelf の MCP サーバー (`postshelf`) を Codex で使えるように設定してください。`npx -y postshelf-mcp stdio` を MCP サーバーとして登録して (`codex mcp add` か `~/.codex/config.toml`)、ホストがまだなら `npx postshelf-mcp install` も済ませて、接続できるか確認までお願いします。
+
+Streamable HTTP でつなぎたいとき:
+
+> PostShelf の MCP サーバーを `~/.codex/config.toml` に追加してください。名前は `postshelf`、URL は `http://127.0.0.1:17322/mcp`、認証トークンは環境変数 `POSTSHELF_MCP_TOKEN` から読む設定にして、トークンの設定方法も教えてください。
+
+<details>
+<summary>手動で設定する場合</summary>
+
+`~/.codex/config.toml` に追加するか、`codex mcp add` を実行します:
 
 ```toml
 [mcp_servers.postshelf]
@@ -78,15 +101,22 @@ url = "http://127.0.0.1:17322/mcp"
 bearer_token_env_var = "POSTSHELF_MCP_TOKEN"
 ```
 
-同じ PC で手軽に登録したい場合は、`codex mcp add` で `stdio` モードを使うこともできます:
-
 ```bash
 codex mcp add postshelf -- npx -y postshelf-mcp stdio
 ```
 
+</details>
+
 ### Antigravity
 
-グローバル設定 `~/.gemini/config/mcp_config.json` に `stdio` サーバーとして追加します (ローカルのホストと自動で認証するため、トークンの転記は不要です):
+**チャットでそのまま頼む (おすすめ):**
+
+> PostShelf の MCP サーバー (`postshelf`) を Antigravity で使えるようにしたいです。`~/.gemini/config/mcp_config.json` に `command: "npx"`、`args: ["-y", "postshelf-mcp", "stdio"]` で追加してください。ホストが未登録なら先に `npx postshelf-mcp install` も実行して、使える状態にしておいて。
+
+設定後、Antigravity の画面からは **Additional Options (`...`) > MCP Servers** で `postshelf` の接続状態と公開ツールを確認できます。
+
+<details>
+<summary>手動で `~/.gemini/config/mcp_config.json` を編集する場合</summary>
 
 ```json
 {
@@ -99,15 +129,15 @@ codex mcp add postshelf -- npx -y postshelf-mcp stdio
 }
 ```
 
-設定後、Antigravity の画面からは **Additional Options (`...`) > MCP Servers** で `postshelf` の接続状態と公開ツールを確認できます。
+</details>
 
 ### Muse
 
-PC と Muse の両方が同じ Tailscale ネットワーク (tailnet) に参加している構成で、Streamable HTTP 経由で接続します。
+PC と Muse の両方が同じ Tailscale ネットワーク (tailnet) に参加している構成で接続します。先に PostShelf の設定で **Tailscale 経由の接続を許す** をオンにし、管理画面に表示された Tailscale の URL (`http://100.x.y.z:17322/mcp`) と **認証トークン** をコピーしてから、チャットでそのまま頼みます。
 
-1. PostShelf の設定で **Tailscale 経由の接続を許す** をオンにします
-2. 管理画面に表示される Tailscale 側の接続先 URL (`http://100.x.y.z:17322/mcp`) と **認証トークン** を確認します
-3. Muse の MCP 接続設定 (またはチャット上の設定指示) に、その URL とヘッダー `Authorization: Bearer <認証トークン>` を渡して登録します
+**チャットでそのまま頼む:**
+
+> 私の PC で動かしている PostShelf の MCP サーバーにつないでください。同じ Tailscale ネットワーク上にあって、URL は `http://100.x.y.z:17322/mcp`、方式は Streamable HTTP、認証ヘッダーは `Authorization: Bearer <認証トークン>` です。つながったら `list_accounts` か `list_folders` でちゃんと読めるか確認してみて。
 
 > [!NOTE]
 > PostShelf のホストはセキュリティのため、同じ PC (`127.0.0.1`) と Tailscale の IP 範囲 (`100.64.0.0/10`、`fd7a:115c:a1e4::/48`) からの接続だけを受け付けます。インターネットへ一般公開するトンネル等を経由した接続には対応していません。
@@ -127,9 +157,9 @@ HTTP に対応していないクライアントから `npx -y postshelf-mcp stdi
 
 認証トークンは Chrome プロファイルごとに別のファイルへ分かれるため、あるプロファイルのトークンを渡した HTTP / Tailscale エージェントが別のプロファイルのポートへアクセスすることはできません。なお、`stdio` モードは同じ OS ユーザー権限で `~/.postshelf-mcp/` を読むため、同じ OS ユーザー上で動くローカルの `stdio` エージェントには OS ユーザー単位のファイル参照権限が共有されます。
 
-## 5. AI エージェントへの頼み方 (カジュアルな指示の例)
+## 5. つないだあとの頼み方 (普段の使い方の例)
 
-登録が済めば、MCP のツール名やコマンドを覚える必要はありません。**普段の話し言葉でそのまま頼むだけ**で、エージェントが自動で PostShelf の検索・読み取り・フォルダ分けを呼び出します。
+連携が終われば、ツール名やコマンドを覚える必要はありません。**普段の話し言葉でそのまま頼むだけ**で、検索・要約・フォルダ分けまで任せられます。
 
 - **探す・まとめる**
   - 「PostShelf に保存してあるデザイン関連のブックマークから、参考になりそうな投稿を 5 件ピックアップして要約して」
