@@ -85,3 +85,35 @@ it('保存待ち中の連続クリックはキューで順に確定し、先行�
   expect(saved?.folderIds).toContain(f1.id);
   expect(saved?.folderIds).toContain(f2.id);
 });
+
+it('先行保存中に次の操作を積んでから削除しても、削除がキュー終端で実行されポストが復活しない (T7-r4 Medium 1)', async () => {
+  storage.setAccountScope('me');
+  const f1 = await storage.createFolder({ name: '棚A' });
+  const f2 = await storage.createFolder({ name: '棚B' });
+  await storage.setBookmarkFolders('1234567890', [f1.id], {
+    text: '架空', author: 'Sample', handle: '@sample', media: [], url: 'https://x.com/sample/status/1234567890',
+  });
+  const pop = (await openPopover(article(), anchor()))!;
+  const orig = storage.patchBookmarkFolders;
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>((r) => (releaseFirst = r));
+  let patchCalls = 0;
+  vi.spyOn(storage, 'patchBookmarkFolders').mockImplementation(async (...args) => {
+    patchCalls++;
+    if (patchCalls === 1) await firstGate;
+    return orig(...args);
+  });
+  const boxes = [...pop.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+  const cbB = boxes.find((b) => b.closest('label')?.textContent?.includes('棚B'))!;
+  const unsaveBtn = pop.querySelector<HTMLButtonElement>(`button[aria-label="${chrome.i18n.getMessage('removeFromPostShelf')}"]`)!;
+  // 1 回目の保存が進行中に、2 回目の操作を積み、直後に削除を押す
+  cbB.click();
+  cbB.click();
+  unsaveBtn.click();
+  // 削除待機中のさらなるクリックも無視される
+  cbB.click();
+  releaseFirst();
+  await tick(40);
+  expect(patchCalls).toBe(1);
+  expect(await storage.getBookmark('1234567890')).toBeUndefined();
+});

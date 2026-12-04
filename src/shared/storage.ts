@@ -209,7 +209,22 @@ export function runStorageMigration(): Promise<void> {
   storageMigration ??= (async () => {
     const raw = await chrome.storage.local.get<Record<string, any>>([KEY_SCHEMA, KEY_REPAIRED, KEY_FOLDERS, KEY_BOOKMARKS]);
     const version = raw[KEY_SCHEMA] ?? 0;
-    if (version >= SCHEMA_VERSION && !(KEY_BOOKMARKS in raw)) return;
+    const rawFoldersList = (Array.isArray(raw[KEY_FOLDERS]) ? raw[KEY_FOLDERS] : []) as Folder[];
+    const hasEmptyFolder = rawFoldersList.some((f) => f.id === '');
+    if (version >= SCHEMA_VERSION && !(KEY_BOOKMARKS in raw)) {
+      if (!hasEmptyFolder) return;
+      // スキーマ 3 に残った旧空 ID フォルダと所属参照を、起動時に衝突しない非空 ID へ修復する
+      await serial(async () => {
+        const curFolders = await readAllFolders();
+        if (!curFolders.some((f) => f.id === '')) return;
+        const curMap = await readMap();
+        const replaced = replaceEmptyFolderIds(curFolders, Object.values(curMap));
+        if (!replaced.changed) return;
+        const nextMap: BookmarkMap = Object.fromEntries(Object.keys(curMap).map((k, i) => [k, replaced.bookmarks[i]]));
+        await writeBookmarkChanges(curMap, nextMap, { [KEY_FOLDERS]: replaced.folders });
+      });
+      return;
+    }
     let folders: Folder[] = raw[KEY_FOLDERS] ?? [];
     let map: BookmarkMap = raw[KEY_BOOKMARKS] ?? {};
     if (version < 2) {
@@ -371,28 +386,57 @@ export async function repairFolderIds(): Promise<void> {
   });
 }
 
-/** 空文字のフォルダ ID を安定して置き換える ID (同じバックアップを再取り込みしても重複しない) */
+/** 空文字のフォルダ ID を安定して置き換える ID の基本名 (同じバックアップを再取り込みしても重複しない) */
 export const EMPTY_FOLDER_ID_FALLBACK = 'imported_empty_folder';
 
 /**
- * フォルダ配列とブックマークの空文字フォルダ ID ('') を、アカウント単位で安定した非空 ID へ置き換える。
- * インポート時と既存ストレージの修復時の両方で同じ規則を共有する。
+ * フォルダ配列とブックマークの空文字フォルダ ID ('') を、アカウント単位で衝突しない安定した非空 ID へ置き換える。
+ * - 同一セット内にすでに `EMPTY_FOLDER_ID_FALLBACK` がある場合は `_2`, `_3`, ... へ進めて既存フォルダを上書きしない。
+ * - `existingFolders` を渡した場合 (インポート時)、既存に同名で別の衝突が無ければ同じ ID を再利用して再取り込みを冪等にし、
+ *   別名フォルダや入力側の衝突がある場合は空き番号へ進めて既存フォルダと所属を守る。
  */
 function replaceEmptyFolderIds(
   folders: Folder[],
   bookmarks: Bookmark[],
+  existingFolders: readonly Folder[] = [],
 ): { folders: Folder[]; bookmarks: Bookmark[]; changed: boolean } {
-  const emptyAccounts = new Set<string>();
+  const emptyFolderByAccount = new Map<string, Folder>();
   for (const f of folders) {
-    if (f.id === '') emptyAccounts.add(f.accountId ?? UNKNOWN_ACCOUNT_ID);
+    const accountId = f.accountId ?? UNKNOWN_ACCOUNT_ID;
+    if (f.id === '' && !emptyFolderByAccount.has(accountId)) emptyFolderByAccount.set(accountId, f);
   }
-  if (emptyAccounts.size === 0) return { folders, bookmarks, changed: false };
+  if (emptyFolderByAccount.size === 0) return { folders, bookmarks, changed: false };
+
+  const chosenByAccount = new Map<string, string>();
+  for (const [accountId, emptyFolder] of emptyFolderByAccount.entries()) {
+    const sameSetIds = new Set(
+      folders.filter((f) => (f.accountId ?? UNKNOWN_ACCOUNT_ID) === accountId && f.id !== '').map((f) => f.id),
+    );
+    const existingMap = new Map(
+      existingFolders
+        .filter((f) => (f.accountId ?? UNKNOWN_ACCOUNT_ID) === accountId && f.id !== '')
+        .map((f) => [f.id, f]),
+    );
+    let suffix = 1;
+    let candidate = EMPTY_FOLDER_ID_FALLBACK;
+    while (true) {
+      const takenInSame = sameSetIds.has(candidate);
+      const existing = existingMap.get(candidate);
+      // 既存に同じ ID がある場合、同名の前回取り込み分なら冪等に再利用し、別名フォルダなら衝突を避ける
+      const collidesExisting = existing !== undefined && existing.name !== emptyFolder.name;
+      if (!takenInSame && !collidesExisting) break;
+      suffix++;
+      candidate = `${EMPTY_FOLDER_ID_FALLBACK}_${suffix}`;
+    }
+    chosenByAccount.set(accountId, candidate);
+  }
+
   const remap = (accountId: string, id: string): string =>
-    id === '' && emptyAccounts.has(accountId) ? EMPTY_FOLDER_ID_FALLBACK : id;
+    id === '' ? (chosenByAccount.get(accountId) ?? id) : id;
   const nextFolders = folders.map((f) => {
     const accountId = f.accountId ?? UNKNOWN_ACCOUNT_ID;
     const id = remap(accountId, f.id);
-    const parentId = f.parentId === '' && emptyAccounts.has(accountId) ? EMPTY_FOLDER_ID_FALLBACK : f.parentId;
+    const parentId = f.parentId === '' ? (chosenByAccount.get(accountId) ?? f.parentId) : f.parentId;
     if (id === f.id && parentId === f.parentId) return f;
     return { ...f, id, ...(parentId !== undefined ? { parentId } : {}) };
   });
@@ -906,7 +950,10 @@ export function patchBookmarkFoldersOf(
     // 画面が確定した解除 ID だけを差し引く (最新ツリーで子孫を再展開しない: 開いた後に MCP が親配下へ追加した子を消さないため)
     const removed = new Set(change.remove ?? []);
     const base = (prev?.folderIds ?? []).filter((id) => !removed.has(id));
-    const ids = withAncestors([...base, ...(change.add ?? [])], accountFolders);
+    // 追加先は最新ツリーに実在するフォルダ (または未分類) だけに絞る (開いている間に削除されたフォルダへ再所属させない)
+    const liveIds = new Set(accountFolders.map((f) => f.id));
+    const validAdd = (change.add ?? []).filter((id) => id === INBOX_ID || liveIds.has(id));
+    const ids = withAncestors([...base, ...validAdd], accountFolders);
     const nextFolders = ids.includes(INBOX_ID) ? withInboxFolder(all, target) : all;
     const b: Bookmark = {
       accountId: target,
@@ -1137,7 +1184,7 @@ export function cleanQuote(raw: unknown): Bookmark['snapshot']['quote'] {
 }
 
 /** 取り込んだ JSON の snapshot の、省略できる項目 (v24) を検証する。不正なら、その項目だけ捨てる (text で表示する) */
-function cleanSnapshot(s: Bookmark['snapshot']): Bookmark['snapshot'] {
+export function cleanSnapshot(s: Bookmark['snapshot']): Bookmark['snapshot'] {
   type RawSnapshot = Bookmark['snapshot'] & {
     segments?: unknown;
     truncated?: unknown;
@@ -1201,7 +1248,7 @@ export function importData(json: unknown): Promise<number> {
     const existingFolders = await readAllFolders();
     const existingMap = await readMap();
     const existingReplaced = replaceEmptyFolderIds(existingFolders, Object.values(existingMap));
-    const importedReplaced = replaceEmptyFolderIds(rawFolders, rawBookmarks);
+    const importedReplaced = replaceEmptyFolderIds(rawFolders, rawBookmarks, existingReplaced.folders);
     const folders = importedReplaced.folders;
     const bookmarks = importedReplaced.bookmarks;
     const curFolders = new Map(existingReplaced.folders.map((f) => [bookmarkKey(f.accountId ?? UNKNOWN_ACCOUNT_ID, f.id), f]));

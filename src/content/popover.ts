@@ -106,8 +106,10 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   const selected = new Set(existing?.folderIds ?? []);
   let committedFolders: string[] = [...selected]; // ストレージで最後に確定した所属 (失敗時の復元と保留操作の合成に使う)
   let chosen = new Set(selected); // 直前のクリック時点の選択 (次のクリックとの差分を取る)
-  const pendingOps: Array<{ added: string[]; removed: string[] }> = [];
+  type PopoverOp = { kind: 'patch'; added: string[]; removed: string[] } | { kind: 'remove' };
+  const pendingOps: PopoverOp[] = [];
   let draining = false;
+  let removing = false;
   const recentIds = settings.recentFolderIds ?? [];
   let isSaved = !!existing; // 「PostShelf から外す」を出すかどうか
 
@@ -183,8 +185,12 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   const rebuildSelection = () => {
     const next = new Set(committedFolders);
     for (const op of pendingOps) {
-      for (const id of op.removed) next.delete(id);
-      for (const id of op.added) next.add(id);
+      if (op.kind === 'remove') {
+        next.clear();
+      } else {
+        for (const id of op.removed) next.delete(id);
+        for (const id of op.added) next.add(id);
+      }
     }
     selected.clear();
     for (const id of next) selected.add(id);
@@ -192,7 +198,7 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
     picker.sync();
   };
 
-  /** 未確定の操作を FIFO で 1 件ずつ確定する (先行応答で後続クリックを巻き戻さず、失敗時はエラー表示を保って確定状態へ戻す) */
+  /** 未確定の保存・削除を同一 FIFO キューで 1 件ずつ確定する (先行保存後に削除が走り、保留保存で復活させない) */
   const drainSaves = async () => {
     if (draining) return;
     draining = true;
@@ -200,15 +206,45 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
       while (pendingOps.length > 0) {
         if (getCurrentAccount()?.id !== account?.id) {
           pendingOps.length = 0;
+          removing = false;
           closePopovers();
           return;
         }
         const op = pendingOps[0];
+        if (op.kind === 'remove') {
+          try {
+            await removeBookmark(tweetId);
+          } catch {
+            pendingOps.shift();
+            removing = false;
+            rebuildSelection();
+            errorEl.textContent = t('errorStorage');
+            errorEl.style.display = 'block';
+            return;
+          }
+          pendingOps.length = 0;
+          removing = false;
+          committedFolders = [];
+          isSaved = false;
+          selected.clear();
+          chosen = new Set();
+          picker.sync();
+          showUnsave(false);
+          requestPrune();
+          try {
+            if ((await getSettings()).syncNative) setNativeBookmark(article, false);
+          } catch {
+            /* 設定を読めなくても、削除は成功している */
+          }
+          closePopovers();
+          return;
+        }
         let saved;
         try {
           saved = await patchBookmarkFolders(tweetId, { add: op.added, remove: op.removed }, snapshot);
         } catch {
           pendingOps.length = 0;
+          removing = false;
           rebuildSelection();
           errorEl.textContent = t('errorStorage');
           errorEl.style.display = 'block';
@@ -237,11 +273,16 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   };
 
   const save = () => {
+    // 削除がキューに入っている間は後続のチェック入力を受け付けない (削除後にポストを再作成させない)
+    if (removing) {
+      rebuildSelection();
+      return;
+    }
     if (getCurrentAccount()?.id !== account?.id) return closePopovers(); // 開いている間にアカウントが切り替わった
     const added = [...selected].filter((id) => !chosen.has(id));
     const removed = [...chosen].filter((id) => !selected.has(id));
     chosen = new Set(selected);
-    pendingOps.push({ added, removed });
+    pendingOps.push({ kind: 'patch', added, removed });
     void drainSaves();
   };
   // 保存の削除は、明示的な操作だけ (保存済みのときだけ表示。確認は出さない)。アイコンだけのボタンで、下部の 1 行の右端に置く
@@ -250,24 +291,18 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
     unsave.style.display = on ? 'flex' : 'none';
   };
   showUnsave(isSaved);
-  unsave.addEventListener('click', async () => {
+  unsave.addEventListener('click', () => {
+    if (removing) return;
     if (getCurrentAccount()?.id !== account?.id) return closePopovers(); // 開いたあとにアカウントが切り替わった: 新しいアカウントの保存を消さない
-    try {
-      await removeBookmark(tweetId);
+    removing = true;
+    // 未着手の保留保存は破棄し、実行中の先頭操作 (あれば) の直後に remove を積んで確実に削除で終わらせる
+    if (draining && pendingOps.length > 0) {
+      pendingOps.splice(1, pendingOps.length - 1, { kind: 'remove' });
+    } else {
       pendingOps.length = 0;
-      committedFolders = [];
-      isSaved = false;
-      selected.clear();
-      chosen = new Set();
-      picker.sync();
-      showUnsave(false);
-      requestPrune();
-      if ((await getSettings()).syncNative) setNativeBookmark(article, false);
-      closePopovers();
-    } catch {
-      errorEl.textContent = t('errorStorage');
-      errorEl.style.display = 'block';
+      pendingOps.push({ kind: 'remove' });
     }
+    void drainSaves();
   });
 
   const picker = createFolderPicker({

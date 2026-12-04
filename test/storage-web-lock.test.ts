@@ -167,6 +167,50 @@ it('patchBookmarkFolders は親を外すとき最新ツリーで子孫を再展�
   expect(saved.folderIds).toContain('sample_parent');
 });
 
+it('patchBookmarkFolders は削除済みのフォルダ ID を add で渡されても再所属させない (T7-r4 Low 1)', async () => {
+  data.folders = [{ id: 'sample_alive', accountId: 'sample_a', name: '残存棚', icon: 'ti-folder', order: 0 }];
+  const snap = bookmark('t1', 'sample_a', ['sample_alive'], 10).snapshot;
+  seedBookmarks(data, [bookmark('t1', 'sample_a', ['sample_alive'], 10)]);
+  const saved = await storage.patchBookmarkFolders('t1', { add: ['sample_deleted'], remove: [] }, snap);
+  expect(saved.folderIds).toEqual(['sample_alive']);
+});
+
+it('handleStorageOp はサニタイズ済みの snapshot を保存する (不正画像 URL と未知フィールドを落とす) (T7-r4 Low 3)', async () => {
+  const res = await handleStorageOp('setBookmarkFolders', {
+    accountId: 'sample_a',
+    tweetId: '77',
+    folderIds: [],
+    snapshot: {
+      text: '架空',
+      author: 'Sample',
+      handle: '@sample',
+      url: 'https://x.com/sample/status/77',
+      media: ['https://pbs.twimg.com/media/ok.jpg', 'https://evil.example/x.jpg'],
+      extraSecret: 'must-be-dropped',
+    },
+  });
+  expect(res.ok).toBe(true);
+  const stored = await storage.getBookmarkOf('sample_a', '77');
+  expect(stored?.snapshot.media).toEqual(['https://pbs.twimg.com/media/ok.jpg']);
+  expect((stored?.snapshot as any).extraSecret).toBeUndefined();
+});
+
+it('スキーマ 3 に残った旧空 ID フォルダも runStorageMigration で衝突なく修復する (T7-r4 Low 2)', async () => {
+  data.schemaVersion = 3;
+  data.folders = [
+    { id: storage.EMPTY_FOLDER_ID_FALLBACK, accountId: 'sample_a', name: '既存の衝突棚', icon: 'ti-folder', order: 0 },
+    { id: '', accountId: 'sample_a', name: '旧空ID棚', icon: 'ti-folder', order: 1 },
+  ];
+  seedBookmarks(data, [bookmark('88', 'sample_a', [''], 10)]);
+  await storage.runStorageMigration();
+  const folders = await storage.listFoldersOf('sample_a');
+  expect(folders.some((f) => f.id === '')).toBe(false);
+  expect(folders.find((f) => f.name === '既存の衝突棚')?.id).toBe(storage.EMPTY_FOLDER_ID_FALLBACK);
+  const repaired = folders.find((f) => f.name === '旧空ID棚');
+  expect(repaired?.id).toBe(`${storage.EMPTY_FOLDER_ID_FALLBACK}_2`);
+  expect((await storage.getBookmarkOf('sample_a', '88'))?.folderIds).toEqual([`${storage.EMPTY_FOLDER_ID_FALLBACK}_2`]);
+});
+
 it('handleStorageOp は不正な入れ子 snapshot・quote・segments・FillView 必須欠落・コロン付きキー ID を拒否する (T7-r2/r3 Low)', async () => {
   const badKey = await handleStorageOp('removeBookmark', { accountId: 'bad:acc', tweetId: '1' });
   expect(badKey.ok).toBe(false);
@@ -257,14 +301,37 @@ it('importData は空文字のフォルダ ID を安定した非空 ID へ置き
   expect(await storage.importData(backup)).toBe(1);
   const folders = await storage.listFoldersOf('sample_a');
   expect(folders.some((f) => f.id === '')).toBe(false);
+  // 既存の空 ID 棚と別名の取り込み空 ID 棚は互いに上書きせず、再取り込みでも増えない
+  expect(folders.find((f) => f.name === '既存の空ID棚')?.id).toBe(storage.EMPTY_FOLDER_ID_FALLBACK);
   const parent = folders.filter((f) => f.name === '空IDの親');
   expect(parent).toHaveLength(1);
-  expect(parent[0].id).toBe(storage.EMPTY_FOLDER_ID_FALLBACK);
+  expect(parent[0].id).toBe(`${storage.EMPTY_FOLDER_ID_FALLBACK}_2`);
   const child = folders.find((f) => f.id === 'child_1');
-  expect(child?.parentId).toBe(storage.EMPTY_FOLDER_ID_FALLBACK);
+  expect(child?.parentId).toBe(`${storage.EMPTY_FOLDER_ID_FALLBACK}_2`);
   const bm = await storage.getBookmarkOf('sample_a', '50');
-  expect(bm?.folderIds).toContain(storage.EMPTY_FOLDER_ID_FALLBACK);
+  expect(bm?.folderIds).toContain(`${storage.EMPTY_FOLDER_ID_FALLBACK}_2`);
   expect(bm?.folderIds).not.toContain('');
+});
+
+it('同一アカウントに既存の imported_empty_folder と空 ID の取り込みがあっても上書きせず別 ID を割り当てる (T7-r4 Medium 2)', async () => {
+  data.folders = [{ id: storage.EMPTY_FOLDER_ID_FALLBACK, accountId: 'sample_a', name: '既存の別棚', icon: 'ti-folder', order: 0 }];
+  const backup = {
+    app: 'PostShelf',
+    version: 2,
+    exportedAt: 1,
+    accounts: [{ id: 'sample_a', handle: 'sample_a', lastSeenAt: 10 }],
+    folders: [{ id: '', accountId: 'sample_a', name: '取り込み空ID棚', icon: 'ti-folder', order: 1 }],
+    bookmarks: [bookmark('51', 'sample_a', [''], 100)],
+  };
+  await storage.importData(backup);
+  // 同じバックアップを再取り込みしても重複しない
+  await storage.importData(backup);
+  const folders = await storage.listFoldersOf('sample_a');
+  expect(folders.find((f) => f.id === storage.EMPTY_FOLDER_ID_FALLBACK)?.name).toBe('既存の別棚');
+  const imported = folders.filter((f) => f.name === '取り込み空ID棚');
+  expect(imported).toHaveLength(1);
+  expect(imported[0].id).toBe(`${storage.EMPTY_FOLDER_ID_FALLBACK}_2`);
+  expect((await storage.getBookmarkOf('sample_a', '51'))?.folderIds).toEqual([`${storage.EMPTY_FOLDER_ID_FALLBACK}_2`]);
 });
 
 it('navigator.locks が無いときは、そのまま書き込む (jsdom などの環境)', async () => {
