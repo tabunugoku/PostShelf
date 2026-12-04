@@ -240,7 +240,7 @@ describe('v13-C-3: release checks', () => {
     expect(mcpPkg.version).toBe(pkg.version);
     expect(read('mcp/src/host.ts')).toContain(`const SERVER_VERSION = '${pkg.version}';`);
     expect(mcpPkg.private).toBeUndefined();
-    expect(mcpPkg.bin?.['postshelf-mcp']).toBe('./dist/postshelf-mcp.mjs');
+    expect(mcpPkg.bin?.['postshelf-mcp']).toBe('dist/postshelf-mcp.mjs');
     expect(mcpPkg.publishConfig?.access).toBe('public');
   });
 });
