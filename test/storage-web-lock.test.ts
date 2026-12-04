@@ -732,6 +732,89 @@ it('旧スキーマで folderIdsRepaired: true と空 ID フォルダが同居�
   }
 });
 
+it('assignAccount 再試行前に世代表が圧縮されても巻き戻さず、移動元で全文更新があれば移動先へ引き継ぐ (T7-r9 Medium 1,2)', async () => {
+  data.accounts = {
+    sample_a: { id: 'sample_a', handle: 'sample_a', lastSeenAt: 2 },
+    sample_b: { id: 'sample_b', handle: 'sample_b', lastSeenAt: 1 },
+  };
+  data.folders = [
+    { id: 'fa', accountId: 'sample_a', name: 'Aの棚', icon: 'ti-folder', order: 0 },
+    { id: 'fb', accountId: 'sample_b', name: 'Bの棚', icon: 'ti-folder', order: 0 },
+  ];
+  const trunc = {
+    ...bookmark('t_full', 'sample_b', ['fb'], 20),
+    snapshot: { ...bookmark('t_full', 'sample_b', ['fb'], 20).snapshot, text: '短い本文', truncated: true },
+  };
+  seedBookmarks(data, [bookmark('t_del', 'sample_b', ['fb'], 10), trunc]);
+  const realRemove = chrome.storage.local.remove;
+  let failedOnce = false;
+  vi.spyOn(chrome.storage.local, 'remove').mockImplementation(async (keys) => {
+    if (!failedOnce) {
+      failedOnce = true;
+      throw new Error('remove failed after set');
+    }
+    return realRemove(keys);
+  });
+  await expect(storage.assignAccount('sample_b', 'sample_a')).rejects.toThrow('remove failed after set');
+  // 移動先で t_del を削除し、さらに世代表が圧縮された状態 (epoch 進行 + genMap 空) を作る
+  await storage.removeBookmarkOf('sample_a', 't_del');
+  await chrome.storage.local.set({ bookmarkGenEpoch: 9, bookmarkGenMap: {} });
+  // 移動元の残存 t_full に全文取得が反映される
+  expect(await storage.refreshFullText('sample_b', 't_full', { text: '全文取得された長い架空本文' })).toBe(true);
+  // 再試行: t_del は復活せず、t_full の全文は移動先へ引き継がれる
+  await storage.assignAccount('sample_b', 'sample_a');
+  expect(await storage.getBookmarkOf('sample_a', 't_del')).toBeUndefined();
+  const movedFull = await storage.getBookmarkOf('sample_a', 't_full');
+  expect(movedFull?.snapshot.text).toBe('全文取得された長い架空本文');
+  expect(movedFull?.snapshot.truncated).toBe(false);
+});
+
+it('restoreBookmarks の Undo 復元でも世代が進み、同じ savedAt の古い画面の編集は conflict になる (T7-r9 Medium 5)', async () => {
+  const f1 = await storage.createFolder({ name: '棚1' });
+  const f2 = await storage.createFolder({ name: '棚2' });
+  const snap = bookmark('820', 'sample_a', [f1.id], 5000).snapshot;
+  await storage.setBookmarkFolders('820', [f1.id], snap);
+  const undo = await storage.addToFolders(['820'], [f2.id]);
+  const beforeUndoGen = (await storage.getBookmarkState('820'))!.gen;
+  await storage.restoreBookmarks(undo);
+  const afterUndoGen = (await storage.getBookmarkState('820'))!.gen;
+  expect(afterUndoGen).not.toBe(beforeUndoGen);
+  expect((await storage.patchBookmarkFolders('820', { add: [f2.id], remove: [] }, snap, beforeUndoGen)).status).toBe('conflict');
+});
+
+it('旧スキーマの旧 bookmarks なし空 ID と、旧 bookmarks あり親子空 ID の両方を修復し祖先も補う (T7-r9 Medium 6)', async () => {
+  // (a) schemaVersion: 2、旧 bookmarks キーなし、空 ID フォルダあり
+  data = installChromeMock();
+  data.schemaVersion = 2;
+  data.accounts = { sample_a: { id: 'sample_a', handle: 'sample_a', lastSeenAt: 1 } };
+  data.folders = [{ id: '', accountId: 'sample_a', name: '旧空ID', icon: 'ti-folder', order: 0 }];
+  storage.setLocalMigrationRunner(() => storage.runStorageMigration());
+  try {
+    const foldersA = await storage.listFolders();
+    expect(foldersA.some((f) => f.id === '')).toBe(false);
+    expect(foldersA.some((f) => f.id === storage.EMPTY_FOLDER_ID_FALLBACK)).toBe(true);
+  } finally {
+    storage.setLocalMigrationRunner(null);
+  }
+  // (b) schemaVersion: 2、旧 bookmarks キーあり、空 ID 親 + 子フォルダの祖先補完
+  data = installChromeMock();
+  data.schemaVersion = 2;
+  data.accounts = { sample_a: { id: 'sample_a', handle: 'sample_a', lastSeenAt: 1 } };
+  data.folders = [
+    { id: '', accountId: 'sample_a', name: '空ID親', icon: 'ti-folder', order: 0 },
+    { id: 'child_m6', accountId: 'sample_a', name: '子M6', icon: 'ti-folder', order: 1, parentId: '' },
+  ];
+  data.bookmarks = { 'sample_a:98': bookmark('98', 'sample_a', ['child_m6'], 10) };
+  storage.setLocalMigrationRunner(() => storage.runStorageMigration());
+  try {
+    const bm = await storage.getBookmarkOf('sample_a', '98');
+    expect(bm?.folderIds).toContain('child_m6');
+    expect(bm?.folderIds).toContain(storage.EMPTY_FOLDER_ID_FALLBACK);
+  } finally {
+    storage.setLocalMigrationRunner(null);
+  }
+});
+
 it('assignAccount で set 成功・remove 失敗後に再試行しても、保存済みの ID 対応で旧フォルダ ID の誤結合を防ぐ (T7-r7 Medium 5)', async () => {
   data.accounts = {
     sample_a: { id: 'sample_a', handle: 'sample_a', lastSeenAt: 2 },
