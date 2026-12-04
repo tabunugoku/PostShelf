@@ -196,6 +196,7 @@ async function dispatchStorageOp(op: StorageOpName, p: Record<string, unknown>):
         || !isRecord(p.change)
         || (p.change.add !== undefined && !isStrArray(p.change.add))
         || (p.change.remove !== undefined && !isStrArray(p.change.remove))
+        || (p.expectedSavedAt !== undefined && (typeof p.expectedSavedAt !== 'number' || !Number.isFinite(p.expectedSavedAt)))
         || !snapshot
       ) {
         throw new Error('invalid patchBookmarkFolders');
@@ -208,6 +209,7 @@ async function dispatchStorageOp(op: StorageOpName, p: Record<string, unknown>):
           ...(p.change.remove ? { remove: p.change.remove as string[] } : {}),
         },
         snapshot,
+        p.expectedSavedAt as number | undefined,
       );
     }
     case 'removeBookmark': {

@@ -149,7 +149,7 @@ it('patchBookmarkFolders は、ポップオーバーを開いたあとに MCP �
   await storage.changeFoldersOf('sample_a', ['t1'], { add: ['sample_f2'], remove: ['sample_f1'] });
   // ユーザーはポップオーバーで f3 だけをクリックして追加する (差分は add:['sample_f3'])
   const saved = await storage.patchBookmarkFolders('t1', { add: ['sample_f3'], remove: [] }, snap);
-  expect([...saved.folderIds].sort()).toEqual(['sample_f2', 'sample_f3']);
+  expect([...saved!.folderIds].sort()).toEqual(['sample_f2', 'sample_f3']);
 });
 
 it('patchBookmarkFolders は親を外すとき最新ツリーで子孫を再展開せず、後から MCP が追加した子と祖先を保つ (T7-r3 Medium 2)', async () => {
@@ -163,8 +163,8 @@ it('patchBookmarkFolders は親を外すとき最新ツリーで子孫を再展�
   await storage.changeFoldersOf('sample_a', ['t1'], { add: ['sample_child_new'] });
   // 画面上は親だけを外した差分 (remove: ['sample_parent']) を送る
   const saved = await storage.patchBookmarkFolders('t1', { add: [], remove: ['sample_parent'] }, snap);
-  expect(saved.folderIds).toContain('sample_child_new');
-  expect(saved.folderIds).toContain('sample_parent');
+  expect(saved!.folderIds).toContain('sample_child_new');
+  expect(saved!.folderIds).toContain('sample_parent');
 });
 
 it('patchBookmarkFolders は削除済みのフォルダ ID を add で渡されても再所属させない (T7-r4 Low 1)', async () => {
@@ -172,7 +172,7 @@ it('patchBookmarkFolders は削除済みのフォルダ ID を add で渡され�
   const snap = bookmark('t1', 'sample_a', ['sample_alive'], 10).snapshot;
   seedBookmarks(data, [bookmark('t1', 'sample_a', ['sample_alive'], 10)]);
   const saved = await storage.patchBookmarkFolders('t1', { add: ['sample_deleted'], remove: [] }, snap);
-  expect(saved.folderIds).toEqual(['sample_alive']);
+  expect(saved!.folderIds).toEqual(['sample_alive']);
 });
 
 it('handleStorageOp はサニタイズ済みの snapshot を保存する (不正画像 URL と未知フィールドを落とす) (T7-r4 Low 3)', async () => {
@@ -301,15 +301,65 @@ it('importData は空文字のフォルダ ID を安定した非空 ID へ置き
   expect(await storage.importData(backup)).toBe(1);
   const folders = await storage.listFoldersOf('sample_a');
   expect(folders.some((f) => f.id === '')).toBe(false);
-  // 既存の空 ID 棚が imported_empty_folder を取り、同アカウントへの再取り込みは由来対応表から同じ ID を再利用する
-  expect(folders.find((f) => f.id === storage.EMPTY_FOLDER_ID_FALLBACK)?.name).toBe('空IDの親');
+  // 既存の空 ID 棚 (別名) と取り込み空 ID 棚は出典が異なるため、別々の ID で共存する (T7-r6 Medium 1)
+  expect(folders.find((f) => f.name === '既存の空ID棚')?.id).toBe(storage.EMPTY_FOLDER_ID_FALLBACK);
   const parent = folders.filter((f) => f.name === '空IDの親');
   expect(parent).toHaveLength(1);
+  expect(parent[0].id).toBe(`${storage.EMPTY_FOLDER_ID_FALLBACK}_2`);
   const child = folders.find((f) => f.id === 'child_1');
-  expect(child?.parentId).toBe(storage.EMPTY_FOLDER_ID_FALLBACK);
+  expect(child?.parentId).toBe(`${storage.EMPTY_FOLDER_ID_FALLBACK}_2`);
   const bm = await storage.getBookmarkOf('sample_a', '50');
-  expect(bm?.folderIds).toContain(storage.EMPTY_FOLDER_ID_FALLBACK);
+  expect(bm?.folderIds).toContain(`${storage.EMPTY_FOLDER_ID_FALLBACK}_2`);
   expect(bm?.folderIds).not.toContain('');
+});
+
+it('assignAccount で移動元と移動先の修復済みフォルダ ID が重複しても、新 ID を振り直して親参照と所属を混在させない (T7-r6 Medium 2)', async () => {
+  data.accounts.sample_b = { id: 'sample_b', handle: 'sample_b', lastSeenAt: 2 };
+  data.folders = [
+    { id: storage.EMPTY_FOLDER_ID_FALLBACK, accountId: 'sample_a', name: 'Aの棚', icon: 'ti-folder', order: 0 },
+    { id: storage.EMPTY_FOLDER_ID_FALLBACK, accountId: 'sample_b', name: 'Bの棚', icon: 'ti-folder', order: 0 },
+    { id: 'child_b', accountId: 'sample_b', name: 'Bの子', icon: 'ti-folder', order: 1, parentId: storage.EMPTY_FOLDER_ID_FALLBACK },
+  ];
+  seedBookmarks(data, [
+    bookmark('10', 'sample_a', [storage.EMPTY_FOLDER_ID_FALLBACK], 10),
+    bookmark('20', 'sample_b', ['child_b', storage.EMPTY_FOLDER_ID_FALLBACK], 20),
+  ]);
+  await storage.assignAccount('sample_b', 'sample_a');
+  const folders = await storage.listFoldersOf('sample_a');
+  const folderA = folders.find((f) => f.name === 'Aの棚');
+  const folderB = folders.find((f) => f.name === 'Bの棚');
+  const childB = folders.find((f) => f.id === 'child_b');
+  expect(folderA?.id).toBe(storage.EMPTY_FOLDER_ID_FALLBACK);
+  expect(folderB?.id).toBeTruthy();
+  expect(folderB?.id).not.toBe(folderA?.id);
+  expect(childB?.parentId).toBe(folderB?.id);
+  expect((await storage.getBookmarkOf('sample_a', '10'))?.folderIds).toEqual([folderA!.id]);
+  const bm20 = await storage.getBookmarkOf('sample_a', '20');
+  expect(bm20?.folderIds).toContain(folderB!.id);
+  expect(bm20?.folderIds).not.toContain(folderA!.id);
+});
+
+it('起動時の空 ID 修復で親 ID が直ったとき、子フォルダ所属ポストにも親の祖先を補う (T7-r6 Medium 7)', async () => {
+  data.schemaVersion = 3;
+  data.folders = [
+    { id: '', accountId: 'sample_a', name: '空ID親', icon: 'ti-folder', order: 0 },
+    { id: 'child_x', accountId: 'sample_a', name: '子X', icon: 'ti-folder', order: 1, parentId: '' },
+  ];
+  seedBookmarks(data, [bookmark('70', 'sample_a', ['child_x'], 10)]);
+  await storage.runStorageMigration();
+  const bm = await storage.getBookmarkOf('sample_a', '70');
+  expect(bm?.folderIds).toContain('child_x');
+  expect(bm?.folderIds).toContain(storage.EMPTY_FOLDER_ID_FALLBACK);
+});
+
+it('expectedSavedAt 付き patchBookmarkFolders は別タブで削除されたポストを復活させず null を返す (T7-r6 Medium 3)', async () => {
+  data.folders = [{ id: 'sample_f1', accountId: 'sample_a', name: '棚1', icon: 'ti-folder', order: 0 }];
+  const snap = bookmark('t9', 'sample_a', ['sample_f1'], 12345).snapshot;
+  seedBookmarks(data, [bookmark('t9', 'sample_a', ['sample_f1'], 12345)]);
+  await storage.removeBookmark('t9');
+  const res = await storage.patchBookmarkFolders('t9', { add: ['sample_f1'], remove: [] }, snap, 12345);
+  expect(res).toBeNull();
+  expect(await storage.getBookmarkOf('sample_a', 't9')).toBeUndefined();
 });
 
 it('同一アカウントに同名の既存フォルダが候補 ID にあっても上書きせず別 ID を割り当て、再取り込みでは由来対応表から再利用する (T7-r5 Medium 4)', async () => {
