@@ -152,7 +152,22 @@ it('patchBookmarkFolders は、ポップオーバーを開いたあとに MCP �
   expect([...saved.folderIds].sort()).toEqual(['sample_f2', 'sample_f3']);
 });
 
-it('handleStorageOp は不正な入れ子 snapshot やコロン付きキー ID を拒否する (T7-r2 Low 6)', async () => {
+it('patchBookmarkFolders は親を外すとき最新ツリーで子孫を再展開せず、後から MCP が追加した子と祖先を保つ (T7-r3 Medium 2)', async () => {
+  data.folders = [
+    { id: 'sample_parent', accountId: 'sample_a', name: '親棚', icon: 'ti-folder', order: 0 },
+    { id: 'sample_child_new', accountId: 'sample_a', name: '新しい子', icon: 'ti-folder', order: 0, parentId: 'sample_parent' },
+  ];
+  const snap = bookmark('t1', 'sample_a', ['sample_parent'], 10).snapshot;
+  seedBookmarks(data, [bookmark('t1', 'sample_a', ['sample_parent'], 10)]);
+  // ポップオーバーを開いたあとに MCP が新しい子フォルダへ追加する
+  await storage.changeFoldersOf('sample_a', ['t1'], { add: ['sample_child_new'] });
+  // 画面上は親だけを外した差分 (remove: ['sample_parent']) を送る
+  const saved = await storage.patchBookmarkFolders('t1', { add: [], remove: ['sample_parent'] }, snap);
+  expect(saved.folderIds).toContain('sample_child_new');
+  expect(saved.folderIds).toContain('sample_parent');
+});
+
+it('handleStorageOp は不正な入れ子 snapshot・quote・segments・FillView 必須欠落・コロン付きキー ID を拒否する (T7-r2/r3 Low)', async () => {
   const badKey = await handleStorageOp('removeBookmark', { accountId: 'bad:acc', tweetId: '1' });
   expect(badKey.ok).toBe(false);
   const badUrl = await handleStorageOp('setBookmarkFolders', {
@@ -162,6 +177,47 @@ it('handleStorageOp は不正な入れ子 snapshot やコロン付きキー ID �
     snapshot: { text: 'a', author: 'b', handle: '@c', media: [], url: 'javascript:alert(1)' },
   });
   expect(badUrl.ok).toBe(false);
+  const badQuote = await handleStorageOp('setBookmarkFolders', {
+    accountId: 'sample_a',
+    tweetId: '1',
+    folderIds: [],
+    snapshot: {
+      text: 'a', author: 'b', handle: '@c', media: [], url: 'https://x.com/sample/status/1',
+      quote: { author: 'q', handle: '@q', text: 't', media: [], url: 'javascript:alert(1)' },
+    },
+  });
+  expect(badQuote.ok).toBe(false);
+  const badSegments = await handleStorageOp('refreshFullText', {
+    accountId: 'sample_a',
+    tweetId: '1',
+    full: { text: 'a', segments: [{ t: 'link', text: 'x', url: 'javascript:alert(1)' }] },
+  });
+  expect(badSegments.ok).toBe(false);
+  const badFill = await handleStorageOp('fillMissing', {
+    accountId: 'sample_a',
+    items: [{ tweetId: '1', snapshot: { avatar: 'https://pbs.twimg.com/a.jpg' } }],
+  });
+  expect(badFill.ok).toBe(false);
+});
+
+it('setLocalMigrationRunner が拒否したときは 30 秒待たず即座に失敗を返し、次の操作で再試行できる (T7-r3 Low 2)', async () => {
+  await chrome.storage.local.set({ schemaVersion: 2, folders: [], bookmarks: {} });
+  let attempts = 0;
+  storage.setLocalMigrationRunner(async () => {
+    attempts++;
+    if (attempts === 1) throw new Error('transient migration failure');
+    await chrome.storage.local.set({ schemaVersion: 3 });
+    await chrome.storage.local.remove('bookmarks');
+  });
+  try {
+    await expect(storage.exportData()).rejects.toThrow('transient migration failure');
+    expect(attempts).toBe(1);
+    const out = await storage.exportData();
+    expect(attempts).toBe(2);
+    expect(out.version).toBe(2);
+  } finally {
+    storage.setLocalMigrationRunner(null);
+  }
 });
 
 it('setLocalMigrationRunner が登録されていれば、ensureMigrated の再試行は sendMessage を使わず直接呼ぶ (T7-r2 Medium 3)', async () => {
@@ -169,9 +225,10 @@ it('setLocalMigrationRunner が登録されていれば、ensureMigrated の再�
   (chrome.runtime as any).sendMessage = sendSpy;
   await chrome.storage.local.set({ schemaVersion: 2, folders: [], bookmarks: {} });
   let localCalled = 0;
-  storage.setLocalMigrationRunner(() => {
+  storage.setLocalMigrationRunner(async () => {
     localCalled++;
-    void chrome.storage.local.set({ schemaVersion: 3 }).then(() => chrome.storage.local.remove('bookmarks'));
+    await chrome.storage.local.set({ schemaVersion: 3 });
+    await chrome.storage.local.remove('bookmarks');
   });
   try {
     await storage.exportData();
@@ -182,8 +239,9 @@ it('setLocalMigrationRunner が登録されていれば、ensureMigrated の再�
   }
 });
 
-it('importData は空文字のフォルダ ID に非空 ID を割り当て、parentId とポストの folderIds も更新する (T7-r2 Low 9)', async () => {
-  const count = await storage.importData({
+it('importData は空文字のフォルダ ID を安定した非空 ID へ置き換え、再取り込みでも重複せず既存空 ID も修復する (T7-r2/r3 Low)', async () => {
+  data.folders = [{ id: '', accountId: 'sample_a', name: '既存の空ID棚', icon: 'ti-folder', order: 0 }];
+  const backup = {
     app: 'PostShelf',
     version: 2,
     exportedAt: 1,
@@ -193,16 +251,19 @@ it('importData は空文字のフォルダ ID に非空 ID を割り当て、par
       { id: 'child_1', accountId: 'sample_a', name: '子フォルダ', icon: 'ti-folder', order: 0, parentId: '' },
     ],
     bookmarks: [bookmark('50', 'sample_a', [''], 100)],
-  });
-  expect(count).toBe(1);
+  };
+  expect(await storage.importData(backup)).toBe(1);
+  // 同じバックアップをもう一度取り込んでもフォルダが増えない
+  expect(await storage.importData(backup)).toBe(1);
   const folders = await storage.listFoldersOf('sample_a');
-  const parent = folders.find((f) => f.name === '空IDの親');
+  expect(folders.some((f) => f.id === '')).toBe(false);
+  const parent = folders.filter((f) => f.name === '空IDの親');
+  expect(parent).toHaveLength(1);
+  expect(parent[0].id).toBe(storage.EMPTY_FOLDER_ID_FALLBACK);
   const child = folders.find((f) => f.id === 'child_1');
-  expect(parent?.id).toBeTruthy();
-  expect(parent?.id).not.toBe('');
-  expect(child?.parentId).toBe(parent?.id);
+  expect(child?.parentId).toBe(storage.EMPTY_FOLDER_ID_FALLBACK);
   const bm = await storage.getBookmarkOf('sample_a', '50');
-  expect(bm?.folderIds).toContain(parent?.id);
+  expect(bm?.folderIds).toContain(storage.EMPTY_FOLDER_ID_FALLBACK);
   expect(bm?.folderIds).not.toContain('');
 });
 

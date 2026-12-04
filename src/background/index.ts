@@ -18,8 +18,8 @@ const fullText = new FullTextQueue();
 const migrateStorage = () => {
   void runStorageMigration().catch((error) => console.error(error));
 };
-// service worker 自身の ensureMigrated から再試行するときは、sendMessage ではなく直接 runStorageMigration を呼ぶ
-setLocalMigrationRunner(migrateStorage);
+// service worker 自身の ensureMigrated から再試行するときは、Promise を直接返して失敗も即座に伝える
+setLocalMigrationRunner(() => runStorageMigration());
 migrateStorage();
 // 前回の閉じ忘れのタブを閉じる。終わる前に新しい取得が始まると、古い running の記録の更新が新しい状態を上書きするので、
 // 取得・停止の依頼はこの完了を待ってから処理する (失敗しても受け付けは止めない)

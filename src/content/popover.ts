@@ -104,7 +104,10 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   const [allFolders, existing, settings] = await Promise.all([listFolders(), getBookmark(tweetId), getSettings()]);
   const folders = allFolders.filter((f) => !isBuiltinFolder(f.id));
   const selected = new Set(existing?.folderIds ?? []);
-  let chosen = new Set(selected); // 直前の保存時の選択。新しく入れたフォルダを「最近使った」へ入れるために比べる
+  let committedFolders: string[] = [...selected]; // ストレージで最後に確定した所属 (失敗時の復元と保留操作の合成に使う)
+  let chosen = new Set(selected); // 直前のクリック時点の選択 (次のクリックとの差分を取る)
+  const pendingOps: Array<{ added: string[]; removed: string[] }> = [];
+  let draining = false;
   const recentIds = settings.recentFolderIds ?? [];
   let isSaved = !!existing; // 「PostShelf から外す」を出すかどうか
 
@@ -176,45 +179,70 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
     font-size:13px;
     overflow-wrap:anywhere
   `;
-  const save = async () => {
+  /** 確定済みの所属に未確定のクリック差分を順に重ね、画面のチェック表示を組み立てる */
+  const rebuildSelection = () => {
+    const next = new Set(committedFolders);
+    for (const op of pendingOps) {
+      for (const id of op.removed) next.delete(id);
+      for (const id of op.added) next.add(id);
+    }
+    selected.clear();
+    for (const id of next) selected.add(id);
+    chosen = new Set(selected);
+    picker.sync();
+  };
+
+  /** 未確定の操作を FIFO で 1 件ずつ確定する (先行応答で後続クリックを巻き戻さず、失敗時はエラー表示を保って確定状態へ戻す) */
+  const drainSaves = async () => {
+    if (draining) return;
+    draining = true;
     try {
-      await saveNow();
-      errorEl.style.display = 'none';
-    } catch {
-      errorEl.textContent = t('errorStorage');
-      errorEl.style.display = 'block';
+      while (pendingOps.length > 0) {
+        if (getCurrentAccount()?.id !== account?.id) {
+          pendingOps.length = 0;
+          closePopovers();
+          return;
+        }
+        const op = pendingOps[0];
+        let saved;
+        try {
+          saved = await patchBookmarkFolders(tweetId, { add: op.added, remove: op.removed }, snapshot);
+        } catch {
+          pendingOps.length = 0;
+          rebuildSelection();
+          errorEl.textContent = t('errorStorage');
+          errorEl.style.display = 'block';
+          return;
+        }
+        pendingOps.shift();
+        committedFolders = [...saved.folderIds];
+        isSaved = true;
+        showUnsave(true);
+        rebuildSelection();
+        errorEl.style.display = 'none';
+        if (account) requestCache(tweetId, account.id); // キャッシュがオンなら、background が画像を取得して保存する
+        if (account && snapshot.truncated) requestFullText(tweetId, account.id); // たたまれた状態で保存したとき: 設定がオンなら、background が全文を取る (v24)
+        // 連動モード (設定オンのときだけ): PostShelf の保存有無に X のブックマークを合わせる
+        try {
+          if ((await getSettings()).syncNative) setNativeBookmark(article, true);
+        } catch {
+          /* 設定を読めなくても、保存は成功している。X 側の同期だけ飛ばす */
+        }
+        // 「最近使った」は最後に。失敗しても、保存の流れは止めない (保存はもう成功している)
+        if (op.added.length) void updateRecentFolders(op.added).catch(() => {});
+      }
+    } finally {
+      draining = false;
     }
   };
-  const saveNow = async () => {
+
+  const save = () => {
     if (getCurrentAccount()?.id !== account?.id) return closePopovers(); // 開いている間にアカウントが切り替わった
     const added = [...selected].filter((id) => !chosen.has(id));
     const removed = [...chosen].filter((id) => !selected.has(id));
-    const prevChosen = chosen;
     chosen = new Set(selected);
-    let saved;
-    try {
-      // 開いたあとに MCP や別タブが行った追加・解除を上書きしないよう、今回のクリック差分だけを最新データへ排他下で適用する
-      saved = await patchBookmarkFolders(tweetId, { add: added, remove: removed }, snapshot);
-    } catch (error) {
-      chosen = prevChosen;
-      throw error;
-    }
-    isSaved = true;
-    showUnsave(true);
-    selected.clear();
-    for (const id of saved.folderIds) selected.add(id);
-    chosen = new Set(saved.folderIds);
-    picker.sync();
-    if (account) requestCache(tweetId, account.id); // キャッシュがオンなら、background が画像を取得して保存する
-    if (account && snapshot.truncated) requestFullText(tweetId, account.id); // たたまれた状態で保存したとき: 設定がオンなら、background が全文を取る (v24)
-    // 連動モード (設定オンのときだけ): PostShelf の保存有無に X のブックマークを合わせる
-    try {
-      if ((await getSettings()).syncNative) setNativeBookmark(article, true);
-    } catch {
-      /* 設定を読めなくても、保存は成功している。X 側の同期だけ飛ばす */
-    }
-    // 「最近使った」は最後に。失敗しても、保存の流れは止めない (保存はもう成功している)
-    if (added.length) void updateRecentFolders(added).catch(() => {});
+    pendingOps.push({ added, removed });
+    void drainSaves();
   };
   // 保存の削除は、明示的な操作だけ (保存済みのときだけ表示。確認は出さない)。アイコンだけのボタンで、下部の 1 行の右端に置く
   const unsave = iconButton(th, t('removeFromPostShelf'), 'ti-trash', 'danger');
@@ -226,6 +254,8 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
     if (getCurrentAccount()?.id !== account?.id) return closePopovers(); // 開いたあとにアカウントが切り替わった: 新しいアカウントの保存を消さない
     try {
       await removeBookmark(tweetId);
+      pendingOps.length = 0;
+      committedFolders = [];
       isSaved = false;
       selected.clear();
       chosen = new Set();

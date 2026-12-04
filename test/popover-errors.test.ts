@@ -56,3 +56,32 @@ it('フォルダの作成が普通の Error で失敗しても、フォームに
   expect(form.textContent).toContain(errorText());
   expect(unhandled).not.toHaveBeenCalled();
 });
+
+it('保存待ち中の連続クリックはキューで順に確定し、先行応答で後続チェックを巻き戻さない (T7-r3 Medium 3)', async () => {
+  storage.setAccountScope('me');
+  const f1 = await storage.createFolder({ name: '棚A' });
+  const f2 = await storage.createFolder({ name: '棚B' });
+  const pop = (await openPopover(article(), anchor()))!;
+  const orig = storage.patchBookmarkFolders;
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>((r) => (releaseFirst = r));
+  let calls = 0;
+  vi.spyOn(storage, 'patchBookmarkFolders').mockImplementation(async (...args) => {
+    calls++;
+    if (calls === 1) await firstGate;
+    return orig(...args);
+  });
+  const boxes = [...pop.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+  const cbA = boxes.find((b) => b.closest('label')?.textContent?.includes('棚A'))!;
+  const cbB = boxes.find((b) => b.closest('label')?.textContent?.includes('棚B'))!;
+  cbA.click();
+  cbB.click();
+  // 先行の保存が終わった時点でも、未確定の 2 回目クリック (棚B) は表示上巻き戻らない
+  releaseFirst();
+  await tick(40);
+  expect(cbA.checked).toBe(true);
+  expect(cbB.checked).toBe(true);
+  const saved = await storage.getBookmark('1234567890');
+  expect(saved?.folderIds).toContain(f1.id);
+  expect(saved?.folderIds).toContain(f2.id);
+});

@@ -7,6 +7,7 @@ import type { Bookmark } from '../shared/models';
 import { isValidMcpId } from '../shared/mcpprotocol';
 import {
   addCollected,
+  cleanQuote,
   createFolderOf,
   fillMissing,
   noteAccount,
@@ -20,7 +21,7 @@ import {
   type StorageOpName,
   type StorageOpReply,
 } from '../shared/storage';
-import type { Segment } from '../shared/segments';
+import { sanitizeSegments, type Segment } from '../shared/segments';
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -43,7 +44,15 @@ export function isTrustedStorageSender(sender: chrome.runtime.MessageSender, sel
   }
 }
 
-/** Bookmark['snapshot'] の必須項目と型を検証する */
+/** segments の全要素が既存サニタイザを通る有効な部品かを検証する */
+function isValidSegments(v: unknown): boolean {
+  if (!Array.isArray(v)) return false;
+  if (v.length === 0) return true;
+  const cleaned = sanitizeSegments(v);
+  return cleaned !== undefined && cleaned.length === v.length;
+}
+
+/** Bookmark['snapshot'] の必須項目と入れ子 (segments / quote) を検証する */
 function isValidSnapshot(v: unknown): v is Bookmark['snapshot'] {
   if (!isRecord(v)) return false;
   return (
@@ -59,24 +68,24 @@ function isValidSnapshot(v: unknown): v is Bookmark['snapshot'] {
     && (v.hasLink === undefined || typeof v.hasLink === 'boolean')
     && (v.truncated === undefined || typeof v.truncated === 'boolean')
     && (v.translated === undefined || v.translated === true)
-    && (v.segments === undefined || Array.isArray(v.segments))
-    && (v.quote === undefined || isRecord(v.quote))
+    && (v.segments === undefined || isValidSegments(v.segments))
+    && (v.quote === undefined || cleanQuote(v.quote) !== undefined)
   );
 }
 
-/** fillMissing の 1 要素の snapshot (FillView) の型を検証する */
+/** fillMissing の 1 要素の snapshot (FillView) の必須項目 (author / handle / media) と入れ子を検証する */
 function isValidFillView(v: unknown): boolean {
   if (!isRecord(v)) return false;
   return (
-    isOptStr(v.author)
-    && isOptStr(v.handle)
+    isStr(v.author)
+    && isStr(v.handle)
+    && isStrArray(v.media)
     && isOptStr(v.avatar)
-    && (v.media === undefined || isStrArray(v.media))
     && (v.hasVideo === undefined || typeof v.hasVideo === 'boolean')
     && (v.hasLink === undefined || typeof v.hasLink === 'boolean')
     && isOptStr(v.videoPoster)
     && isOptStr(v.createdAt)
-    && (v.quote === undefined || isRecord(v.quote))
+    && (v.quote === undefined || cleanQuote(v.quote) !== undefined)
   );
 }
 
@@ -200,7 +209,7 @@ async function dispatchStorageOp(op: StorageOpName, p: Record<string, unknown>):
         || !isValidMcpId(p.tweetId)
         || !isRecord(p.full)
         || !isStr(p.full.text)
-        || (p.full.segments !== undefined && !Array.isArray(p.full.segments))
+        || (p.full.segments !== undefined && !isValidSegments(p.full.segments))
         || (p.full.translated !== undefined && p.full.translated !== true)
       ) {
         throw new Error('invalid refreshFullText');
