@@ -809,8 +809,14 @@ export class McpBridge {
         this.lastRotateError = undefined;
         this.finishRotation();
       } else if (msg.state !== 'listening') {
+        // 作り直し失敗は稼働中の接続状態や URL を消さず、rotateError のみ更新して既存トークンを戻す
         this.lastRotateError = msg.message || 'rotate_token failed';
+        if (this.pendingConfigId === null && session.ready && rotation.previousToken !== undefined) {
+          this.status = { ...this.status, token: rotation.previousToken };
+        }
         this.finishRotation();
+        this.publish();
+        return;
       }
       // 構成切替の待ち中 (pendingConfigId あり) なら、接続中表示と URL は新構成の応答まで上書きしない
       if (this.pendingConfigId !== null) {

@@ -1,6 +1,6 @@
 // 版: v86
 // host.ts: 設定 (トークン) を用意できないときは待ち受けを始めず、error を返すこと。
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -29,7 +29,16 @@ describe('設定を用意できないとき', () => {
       const status = await waitFor(() => ext.latestStatus('error'));
       expect(started).toBe(false);
       expect(status.urls).toEqual([]);
+      expect(status.token).toBeUndefined();
       expect(status.message).toContain('プロファイル ID');
+      // 未構成時に rotate_token が来ても共通 config.json を作らず拒否する (T7-r4 Low 4)
+      ext.send({ type: 'rotate_token', id: 'rot-before-cfg' });
+      const rotErr = await waitFor(() =>
+        ext.received.find((m) => m.type === 'host_status' && m.requestId === 'rot-before-cfg'),
+      );
+      expect(rotErr.type === 'host_status' && rotErr.state).toBe('error');
+      expect(rotErr.type === 'host_status' ? rotErr.token : 'x').toBeUndefined();
+      expect(existsSync(join(configDir, 'config.json'))).toBe(false);
     } finally {
       ext.end();
       await done;

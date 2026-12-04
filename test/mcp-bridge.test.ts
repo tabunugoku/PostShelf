@@ -1729,7 +1729,10 @@ describe('T7 最終レビューの回帰テスト', () => {
     ports[0].emit({ type: 'host_status', requestId: rotId, state: 'error', port: 17322, urls: [], message: 'disk error' });
     await flush();
     expect(deps.clearTimer).toHaveBeenCalledWith(rotTimerId);
-    expect(bridge.getStatus().state).toBe('error');
+    // 稼働中の接続状態と既存トークンは保ち、rotateError に失敗理由を載せる (T7-r4 Low 5)
+    expect(bridge.getStatus().state).toBe('connected');
+    expect(bridge.getStatus().token).toBe('sample-token-0001');
+    expect(bridge.getStatus().rotateError).toBe('disk error');
   });
 
   it('config にはプロファイル固有の UUID profileId を載せ、exportData には含めない (T7-r2 Medium 4)', async () => {

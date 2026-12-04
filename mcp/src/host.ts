@@ -74,8 +74,9 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
   let activeProfileId: string | undefined;
 
   // トークンは毎回ディスクから読む。別のプロセスや別の経路で作り直されても、古い値で通さないため。
-  // 読めなければ undefined を返す (HTTP 側は必ず拒否する)
+  // プロファイル未確定 (config 前) や読取失敗時は undefined を返し、共通 config.json へフォールバックしない
   const currentToken = (): string | undefined => {
+    if (activeProfileId === undefined) return undefined;
     try {
       return loadOrCreateConfig(deps.configDir, undefined, activeProfileId).token;
     } catch {
@@ -339,6 +340,10 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
       return;
     }
     if (message.type === 'rotate_token') {
+      if (activeProfileId === undefined) {
+        sendStatus('error', 0, '先に config でプロファイルを指定してください', message.id);
+        return;
+      }
       try {
         rotateToken(deps.configDir, activeProfileId);
       } catch (error) {
