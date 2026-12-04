@@ -213,8 +213,14 @@ async function dispatchStorageOp(op: StorageOpName, p: Record<string, unknown>):
       );
     }
     case 'removeBookmark': {
-      if (!isValidMcpId(p.accountId) || !isValidMcpId(p.tweetId)) throw new Error('invalid removeBookmark');
-      await removeBookmarkOf(p.accountId, p.tweetId);
+      if (
+        !isValidMcpId(p.accountId)
+        || !isValidMcpId(p.tweetId)
+        || (p.expectedSavedAt !== undefined && (typeof p.expectedSavedAt !== 'number' || !Number.isFinite(p.expectedSavedAt)))
+      ) {
+        throw new Error('invalid removeBookmark');
+      }
+      await removeBookmarkOf(p.accountId, p.tweetId, p.expectedSavedAt as number | undefined);
       return undefined;
     }
     case 'addCollected': {

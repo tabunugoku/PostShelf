@@ -524,3 +524,138 @@ it('フォルダを外すと、その子孫もすべて外れる (子孫の展�
   // 全部外れたら、受け皿の「未分類」に入る
   expect((await storage.getBookmarkOf('sample_a', 't1'))?.folderIds).toEqual([INBOX_ID]);
 });
+
+it('スキーマ 3 に空 ID フォルダが残るコールドスタートでも、読み書きの初回呼び出しがデッドロックせず修復を完了する (T7-r7 High 1)', async () => {
+  extensionPage();
+  const lockChains = new Map<string, Promise<unknown>>();
+  Object.defineProperty(navigator, 'locks', {
+    value: {
+      request: async (name: string, callback: () => Promise<unknown>) => {
+        const prev = lockChains.get(name) ?? Promise.resolve();
+        const run = prev.then(() => callback(), () => callback());
+        lockChains.set(name, run.catch(() => undefined));
+        return run;
+      },
+    },
+    configurable: true,
+  });
+  // 新しい storage モックを入れ、schemaVersion: 3 のまま空 ID フォルダが残る旧データ状態を再現する
+  data = installChromeMock();
+  data.schemaVersion = storage.SCHEMA_VERSION;
+  data.accounts = { sample_a: { id: 'sample_a', handle: 'sample_a', lastSeenAt: 1 } };
+  data.folders = [{ id: '', accountId: 'sample_a', name: '旧空ID棚', icon: 'ti-folder', order: 0 }];
+  seedBookmarks(data, [bookmark('90', 'sample_a', [''], 10)]);
+  storage.setLocalMigrationRunner(() => storage.runStorageMigration());
+  try {
+    // ロックを取る書き込み API を最初に呼んでも、ロック取得前に移行が完了するためデッドロックしない
+    const created = await storage.createFolderOf('sample_a', { name: '新規棚' });
+    expect(created.name).toBe('新規棚');
+    const folders = await storage.listFolders();
+    expect(folders.some((f) => f.id === '')).toBe(false);
+    expect(folders.some((f) => f.id === storage.EMPTY_FOLDER_ID_FALLBACK && f.name === '旧空ID棚')).toBe(true);
+    expect((await storage.getBookmarkOf('sample_a', '90'))?.folderIds).toEqual([storage.EMPTY_FOLDER_ID_FALLBACK]);
+  } finally {
+    storage.setLocalMigrationRunner(null);
+  }
+});
+
+it('同名・同色・同アイコンの別バックアップの空 ID は上書きせず別 ID を割り当て、明示 ID 取り込みや削除で所有権が外れる (T7-r7 Medium 1)', async () => {
+  const backupA = {
+    app: 'PostShelf',
+    version: 2,
+    exportedAt: 1000,
+    folders: [{ id: '', accountId: 'sample_a', name: '共通名', icon: 'ti-folder', color: '#3b82f6', order: 0 }],
+    bookmarks: [bookmark('101', 'sample_a', [''], 100)],
+  };
+  const backupB = {
+    app: 'PostShelf',
+    version: 2,
+    exportedAt: 2000,
+    folders: [{ id: '', accountId: 'sample_a', name: '共通名', icon: 'ti-folder', color: '#3b82f6', order: 0 }],
+    bookmarks: [bookmark('102', 'sample_a', [''], 200)],
+  };
+  const backupAnon = {
+    app: 'PostShelf',
+    version: 2,
+    folders: [{ id: '', accountId: 'sample_a', name: '共通名', icon: 'ti-folder', color: '#3b82f6', order: 0 }],
+    bookmarks: [bookmark('103', 'sample_a', [''], 300)],
+  };
+  await storage.importData(backupA);
+  await storage.importData(backupB);
+  await storage.importData(backupAnon);
+  // 3 つの別バックアップに別々の ID が割り当てられる
+  expect((await storage.getBookmarkOf('sample_a', '101'))?.folderIds).toEqual([storage.EMPTY_FOLDER_ID_FALLBACK]);
+  expect((await storage.getBookmarkOf('sample_a', '102'))?.folderIds).toEqual([`${storage.EMPTY_FOLDER_ID_FALLBACK}_2`]);
+  expect((await storage.getBookmarkOf('sample_a', '103'))?.folderIds).toEqual([`${storage.EMPTY_FOLDER_ID_FALLBACK}_3`]);
+  // backupA を再取り込みすると同じ ID を再利用する
+  await storage.importData(backupA);
+  expect((await storage.getBookmarkOf('sample_a', '101'))?.folderIds).toEqual([storage.EMPTY_FOLDER_ID_FALLBACK]);
+  // 明示的な非空 ID フォルダを取り込むと、その ID の所有権が移り、以降の backupA 再取り込みで上書きしない
+  await storage.importData({
+    app: 'PostShelf',
+    version: 2,
+    exportedAt: 3000,
+    folders: [{ id: storage.EMPTY_FOLDER_ID_FALLBACK, accountId: 'sample_a', name: '明示フォルダ', icon: 'ti-star', order: 0 }],
+    bookmarks: [],
+  });
+  await storage.importData(backupA);
+  const folders = await storage.listFolders();
+  expect(folders.find((f) => f.id === storage.EMPTY_FOLDER_ID_FALLBACK)?.name).toBe('明示フォルダ');
+  expect((await storage.getBookmarkOf('sample_a', '101'))?.folderIds).toEqual([`${storage.EMPTY_FOLDER_ID_FALLBACK}_4`]);
+});
+
+it('removeBookmark は expectedSavedAt が一致する世代だけを削除し、別タブの再保存世代を消さない (T7-r7 Medium 4)', async () => {
+  seedBookmarks(data, [bookmark('700', 'sample_a', [INBOX_ID], 2000)]);
+  // 古い世代 (1000) を指定した削除は無視される
+  await storage.removeBookmark('700', 1000);
+  expect((await storage.getBookmarkOf('sample_a', '700'))?.savedAt).toBe(2000);
+  // 一致する世代 (2000) を指定すれば削除される
+  await storage.removeBookmark('700', 2000);
+  expect(await storage.getBookmarkOf('sample_a', '700')).toBeUndefined();
+  // storageOps 経由でも expectedSavedAt の検証と引き継ぎが行われる
+  seedBookmarks(data, [bookmark('701', 'sample_a', [INBOX_ID], 3000)]);
+  expect(await handleStorageOp('removeBookmark', { accountId: 'sample_a', tweetId: '701', expectedSavedAt: 'bad' }))
+    .toMatchObject({ ok: false });
+  expect(await handleStorageOp('removeBookmark', { accountId: 'sample_a', tweetId: '701', expectedSavedAt: 2000 }))
+    .toEqual({ ok: true, value: undefined });
+  expect((await storage.getBookmarkOf('sample_a', '701'))?.savedAt).toBe(3000);
+  expect(await handleStorageOp('removeBookmark', { accountId: 'sample_a', tweetId: '701', expectedSavedAt: 3000 }))
+    .toEqual({ ok: true, value: undefined });
+  expect(await storage.getBookmarkOf('sample_a', '701')).toBeUndefined();
+});
+
+it('assignAccount で set 成功・remove 失敗後に再試行しても、保存済みの ID 対応で旧フォルダ ID の誤結合を防ぐ (T7-r7 Medium 5)', async () => {
+  data.accounts = {
+    sample_a: { id: 'sample_a', handle: 'sample_a', lastSeenAt: 2 },
+    sample_b: { id: 'sample_b', handle: 'sample_b', lastSeenAt: 1 },
+  };
+  data.folders = [
+    { id: storage.EMPTY_FOLDER_ID_FALLBACK, accountId: 'sample_a', name: 'Aの棚', icon: 'ti-folder', order: 0 },
+    { id: storage.EMPTY_FOLDER_ID_FALLBACK, accountId: 'sample_b', name: 'Bの棚', icon: 'ti-folder', order: 0 },
+  ];
+  seedBookmarks(data, [
+    bookmark('t_a', 'sample_a', [storage.EMPTY_FOLDER_ID_FALLBACK], 10),
+    bookmark('t_b', 'sample_b', [storage.EMPTY_FOLDER_ID_FALLBACK], 20),
+  ]);
+  const realRemove = chrome.storage.local.remove;
+  let failedOnce = false;
+  vi.spyOn(chrome.storage.local, 'remove').mockImplementation(async (keys) => {
+    if (!failedOnce) {
+      failedOnce = true;
+      throw new Error('remove failed after set');
+    }
+    return realRemove(keys);
+  });
+  await expect(storage.assignAccount('sample_b', 'sample_a')).rejects.toThrow('remove failed after set');
+  // 失敗後は移動先の再割り当てフォルダがすでに存在し、移動元ブックマークだけが残っている
+  const destFoldersAfterFail = (data.folders as { id: string; accountId: string; name: string }[]).filter((f) => f.accountId === 'sample_a');
+  const remappedB = destFoldersAfterFail.find((f) => f.name === 'Bの棚')!;
+  expect(remappedB).toBeDefined();
+  expect(remappedB.id).not.toBe(storage.EMPTY_FOLDER_ID_FALLBACK);
+  // 再試行すると、残っていた sample_b のブックマークも A の棚ではなく B の棚 (remappedB.id) へ正しく紐づく
+  await storage.assignAccount('sample_b', 'sample_a');
+  expect((await storage.getBookmarkOf('sample_a', 't_b'))?.folderIds).toEqual([remappedB.id]);
+  expect((await storage.getBookmarkOf('sample_a', 't_a'))?.folderIds).toEqual([storage.EMPTY_FOLDER_ID_FALLBACK]);
+  // 完了後は一時記録 assignAccountRemap が削除されている
+  expect(data.assignAccountRemap).toBeUndefined();
+});
