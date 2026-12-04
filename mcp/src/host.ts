@@ -73,12 +73,12 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
   /** このホスト (Chrome プロファイル) が使う設定ファイルの識別子。config.profileId で受け取る (省略時は既定の config.json) */
   let activeProfileId: string | undefined;
 
-  // トークンは毎回ディスクから読む。別のプロセスや別の経路で作り直されても、古い値で通さないため。
-  // プロファイル未確定 (config 前) や読取失敗時は undefined を返し、共通 config.json へフォールバックしない
+  // トークンは毎回ディスクから読み取り専用で読む (一時的な読取失敗で新しいトークンを作り直さない)。
+  // プロファイル未確定 (config 前) や読取失敗時は undefined を返して認証失敗 (fail closed) にする
   const currentToken = (): string | undefined => {
     if (activeProfileId === undefined) return undefined;
     try {
-      return loadOrCreateConfig(deps.configDir, undefined, activeProfileId).token;
+      return readConfig(deps.configDir, activeProfileId)?.token;
     } catch {
       return undefined;
     }
@@ -307,7 +307,9 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
       // 監視を先に始めてから、トークンを 1 回だけ読む。読んだ値を監視の基準と通知の両方に使い、起動中の変更の取りこぼしと通知のずれを防ぐ。
       // 読めなければ下の catch で待ち受けを閉じ、error を返す
       startConfigWatch();
-      const verifiedToken = loadOrCreateConfig(deps.configDir, undefined, activeProfileId).token;
+      const verifiedConfig = readConfig(deps.configDir, activeProfileId);
+      if (!verifiedConfig) throw new Error('設定ファイルを読み込めませんでした');
+      const verifiedToken = verifiedConfig.token;
       lastSeenToken = verifiedToken;
       sendStatus('listening', port, undefined, requestId, verifiedToken);
       startTailscaleRecheck(port);

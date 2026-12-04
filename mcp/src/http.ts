@@ -571,6 +571,8 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Runni
       // ループバックからの接続で、本文の無い GET のときだけ返す。この有効な応答は Keep-Alive を保つ
       // (stdio 中継が、同じソケットで続けて POST /mcp を送るため)。それ以外の拒否は接続を閉じる
       if (token !== undefined && mayReceiveProof(req.socket.remoteAddress) && hasNoBody(req)) {
+        // 新トークンで証明を返した Keep-Alive 接続にそのトークンを紐づけ、直後の別要求のトークン変化検知で誤切断されないようにする
+        socketTokens.set(req.socket, token);
         const proof = challengeProof(token, challenge, options.port, options.instanceId);
         sendText(res, 401, DENIAL_TEXT[401], { 'www-authenticate': 'Bearer', [PROOF_HEADER]: proof });
         return;

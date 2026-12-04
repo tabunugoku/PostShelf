@@ -75,4 +75,42 @@ describe('設定を用意できないとき', () => {
       rmSync(configDir, { recursive: true, force: true });
     }
   });
+
+  it('起動後に設定ファイルが一時的に読めなくなっても新しいトークンを勝手に作り直さない (Opus H1)', async () => {
+    const configDir = mkdtempSync(join(tmpdir(), 'postshelf-mcp-norecreate-'));
+    const ext = new FakeExtension();
+    let capturedGetToken: (() => string | undefined) | undefined;
+    const done = runNativeHost({
+      configDir,
+      input: ext.hostInput,
+      output: ext.hostOutput,
+      log: () => undefined,
+      startHttp: async (opts) => {
+        capturedGetToken = opts.getToken;
+        return {
+          urls: [`http://127.0.0.1:${opts.port}/mcp`],
+          addresses: ['127.0.0.1'],
+          listening: [],
+          close: async () => undefined,
+          invalidateConnections: () => undefined,
+          updateTailscale: async () => ({ changed: false, failed: [], boundTailscaleIps: [], urls: [] }),
+        };
+      },
+    });
+    try {
+      ext.send({ type: 'config', profileId: TEST_PROFILE, protocolVersion: 1, port: await freePort(), tailscale: false });
+      const listening = await waitFor(() => ext.latestStatus('listening'));
+      expect(listening.token).toBeTruthy();
+      expect(capturedGetToken?.()).toBe(listening.token);
+      // 設定ファイルを消して読めない状態を模擬しても、getToken() は再作成せず undefined (fail closed) を返す
+      const cfgPath = join(configDir, `config-${TEST_PROFILE}.json`);
+      rmSync(cfgPath);
+      expect(capturedGetToken?.()).toBeUndefined();
+      expect(existsSync(cfgPath)).toBe(false);
+    } finally {
+      ext.end();
+      await done;
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
 });
