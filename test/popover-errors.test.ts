@@ -188,3 +188,39 @@ it('開いたあとに子フォルダの親が A から B へ移ったあと子�
   expect(saved?.folderIds).toContain(parentB.id);
   expect(saved?.folderIds).not.toContain(parentA.id);
 });
+
+it('別タブで削除されたあとに古いポップオーバーから変更してもポストが復活しない (T7-r6 Medium 3)', async () => {
+  storage.setAccountScope('me');
+  const f1 = await storage.createFolder({ name: '棚1' });
+  const f2 = await storage.createFolder({ name: '棚2' });
+  await storage.setBookmarkFolders('1234567890', [f1.id], {
+    text: '架空', author: 'Sample', handle: '@sample', media: [], url: 'https://x.com/sample/status/1234567890',
+  });
+  const pop = (await openPopover(article(), anchor()))!;
+  // 別タブで削除される
+  await storage.removeBookmark('1234567890');
+  const boxes = [...pop.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+  const cb2 = boxes.find((b) => b.closest('label')?.textContent?.includes('棚2'))!;
+  cb2.click();
+  await tick(40);
+  expect(await storage.getBookmark('1234567890')).toBeUndefined();
+});
+
+it('子フォルダを親 A から親 B へ移したあと古いポップオーバーで未分類を選ぶと、最新の親 B も残らない (T7-r6 Medium 6)', async () => {
+  storage.setAccountScope('me');
+  const parentA = await storage.createFolder({ name: '親A' });
+  const parentB = await storage.createFolder({ name: '親B' });
+  const childC = await storage.createFolder({ name: '子C', parentId: parentA.id });
+  await storage.setBookmarkFolders('1234567890', [childC.id], {
+    text: '架空', author: 'Sample', handle: '@sample', media: [], url: 'https://x.com/sample/status/1234567890',
+  });
+  const pop = (await openPopover(article(), anchor()))!;
+  // ポップオーバーを開いたあとに子C の親を A → B へ移す
+  await storage.updateFolder(childC.id, { parentId: parentB.id });
+  const boxes = [...pop.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+  // 先頭行は常に「未分類」
+  boxes[0].click();
+  await tick(40);
+  const saved = await storage.getBookmark('1234567890');
+  expect(saved?.folderIds).toEqual(['inbox']);
+});

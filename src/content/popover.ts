@@ -13,35 +13,47 @@ import { requestCache, requestFullText, requestPrune } from '../shared/cacheRequ
 
 const POP_CLASS = 'postshelf-popover';
 
+interface PopoverView {
+  owner: symbol;
+  isConnected: () => boolean;
+  onPatchDone: (saved: import('../shared/models').Bookmark | null) => void;
+  onRemoveDone: () => void;
+  onError: () => void;
+}
+
 type PostQueueOp =
   | {
     kind: 'patch';
+    owner: symbol;
     added: string[];
     removed: string[];
-    run: () => Promise<import('../shared/models').Bookmark>;
-    onSuccess: (saved: import('../shared/models').Bookmark) => Promise<void>;
-    onError: () => void;
+    run: (expectedSavedAt: number | undefined) => Promise<import('../shared/models').Bookmark | null>;
+    afterSuccess: (saved: import('../shared/models').Bookmark) => Promise<void>;
   }
   | {
     kind: 'remove';
+    owner: symbol;
     run: () => Promise<void>;
-    onSuccess: () => Promise<void>;
-    onError: () => void;
+    afterSuccess: () => Promise<void>;
   };
 
 interface PostQueue {
   ops: PostQueueOp[];
   draining: boolean;
   removing: boolean;
+  hasCommitted: boolean;
+  committedFolders: string[];
+  committedSavedAt: number | undefined;
+  view?: PopoverView;
 }
 
-/** アカウントとポスト単位でポップオーバーをまたいで共有する保存・削除キュー (ポップオーバー A→B 切替時の復活を防ぐ) */
+/** アカウントとポスト単位でポップオーバーをまたいで共有する保存・削除キュー (ポップオーバー A→B 切替時の復活・滞留を防ぐ) */
 const postQueues = new Map<string, PostQueue>();
 
 function getPostQueue(key: string): PostQueue {
   let q = postQueues.get(key);
   if (!q) {
-    q = { ops: [], draining: false, removing: false };
+    q = { ops: [], draining: false, removing: false, hasCommitted: false, committedFolders: [], committedSavedAt: undefined };
     postQueues.set(key, q);
   }
   return q;
@@ -59,34 +71,51 @@ async function drainPostQueue(key: string, queue: PostQueue): Promise<void> {
         } catch {
           queue.ops.shift();
           queue.removing = false;
-          op.onError();
-          return;
-        }
-        queue.ops.length = 0;
-        queue.removing = false;
-        await op.onSuccess();
-        return;
-      }
-      let saved: import('../shared/models').Bookmark;
-      try {
-        saved = await op.run();
-      } catch {
-        queue.ops.shift();
-        // 先行保存が失敗しても、後ろに積まれた削除操作は消さずに続行する
-        const queuedRemove = queue.ops.find((item) => item.kind === 'remove');
-        queue.ops.length = 0;
-        if (queuedRemove) {
-          queue.ops.push(queuedRemove);
+          if (queue.view?.isConnected()) queue.view.onError();
           continue;
         }
-        op.onError();
-        return;
+        queue.ops.shift();
+        queue.hasCommitted = true;
+        queue.committedFolders = [];
+        queue.committedSavedAt = undefined;
+        await op.afterSuccess();
+        if (queue.view?.isConnected()) queue.view.onRemoveDone();
+        // 削除の副作用完了後に removing を解除し、開き直した画面からの後続操作があれば同じループで排出を続ける
+        queue.removing = queue.ops.some((item) => item.kind === 'remove');
+        continue;
+      }
+      let saved: import('../shared/models').Bookmark | null;
+      try {
+        saved = await op.run(queue.committedSavedAt);
+      } catch {
+        queue.ops.shift();
+        // 同じポップオーバー由来の未着手 patch だけを取り除き、remove や別ポップオーバーの操作は残す
+        const remaining = queue.ops.filter((item) => item.kind === 'remove' || item.owner !== op.owner);
+        queue.ops.length = 0;
+        queue.ops.push(...remaining);
+        if (queue.view?.isConnected()) queue.view.onError();
+        continue;
       }
       queue.ops.shift();
-      await op.onSuccess(saved);
+      queue.hasCommitted = true;
+      if (saved === null) {
+        // 別タブで削除されたポストは復活させず、未保存状態へ揃えて同一オーナーの残り patch を取り消す
+        queue.committedFolders = [];
+        queue.committedSavedAt = undefined;
+        const remaining = queue.ops.filter((item) => item.kind === 'remove' || item.owner !== op.owner);
+        queue.ops.length = 0;
+        queue.ops.push(...remaining);
+        if (queue.view?.isConnected()) queue.view.onPatchDone(null);
+        continue;
+      }
+      queue.committedFolders = [...saved.folderIds];
+      queue.committedSavedAt = saved.savedAt;
+      if (queue.view?.isConnected()) queue.view.onPatchDone(saved);
+      await op.afterSuccess(saved);
     }
   } finally {
     queue.draining = false;
+    queue.removing = false;
     if (queue.ops.length === 0) postQueues.delete(key);
   }
 }
@@ -181,12 +210,23 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   const account = getCurrentAccount(); // 保存先は、判定できた現在のアカウントだけ
   const [allFolders, existing, settings] = await Promise.all([listFolders(), getBookmark(tweetId), getSettings()]);
   const folders = allFolders.filter((f) => !isBuiltinFolder(f.id));
-  const selected = new Set(existing?.folderIds ?? []);
-  let committedFolders: string[] = [...selected]; // ストレージで最後に確定した所属 (失敗時の復元と保留操作の合成に使う)
-  let chosen = new Set(selected); // 直前のクリック時点の選択 (delta が無い場合のフォールバック用)
+  const owner = Symbol('popover');
   const queueKey = `${account?.id ?? ''}:${tweetId}`;
+  const existingQueue = postQueues.get(queueKey);
+  let committedFolders: string[] = existingQueue?.hasCommitted ? [...existingQueue.committedFolders] : [...(existing?.folderIds ?? [])];
+  const selected = new Set(committedFolders);
+  if (existingQueue) {
+    for (const op of existingQueue.ops) {
+      if (op.kind === 'remove') selected.clear();
+      else {
+        for (const id of op.removed) selected.delete(id);
+        for (const id of op.added) selected.add(id);
+      }
+    }
+  }
+  let chosen = new Set(selected); // 直前のクリック時点の選択 (delta が無い場合のフォールバック用)
   const recentIds = settings.recentFolderIds ?? [];
-  let isSaved = !!existing; // 「PostShelf から外す」を出すかどうか
+  let isSaved = existingQueue?.hasCommitted ? existingQueue.committedSavedAt !== undefined : !!existing; // 「PostShelf から外す」を出すかどうか
 
   const pop = document.createElement('div');
   pop.className = POP_CLASS;
@@ -260,7 +300,8 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   const rebuildSelection = () => {
     if (!pop.isConnected) return;
     const queue = postQueues.get(queueKey);
-    const next = new Set(committedFolders);
+    const base = queue?.hasCommitted ? queue.committedFolders : committedFolders;
+    const next = new Set(base);
     for (const op of queue?.ops ?? []) {
       if (op.kind === 'remove') {
         next.clear();
@@ -275,9 +316,56 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
     picker.sync();
   };
 
+  const view: PopoverView = {
+    owner,
+    isConnected: () => pop.isConnected,
+    onPatchDone: (saved) => {
+      if (saved === null) {
+        committedFolders = [];
+        isSaved = false;
+        showUnsave(false);
+        rebuildSelection();
+        return;
+      }
+      committedFolders = [...saved.folderIds];
+      isSaved = true;
+      showUnsave(true);
+      rebuildSelection();
+      errorEl.style.display = 'none';
+    },
+    onRemoveDone: () => {
+      committedFolders = [];
+      isSaved = false;
+      selected.clear();
+      chosen = new Set();
+      picker.sync();
+      showUnsave(false);
+      closePopovers();
+    },
+    onError: () => {
+      if (getCurrentAccount()?.id !== account?.id) {
+        closePopovers();
+        return;
+      }
+      rebuildSelection();
+      errorEl.textContent = t('errorStorage');
+      errorEl.style.display = 'block';
+    },
+  };
+  if (existingQueue) existingQueue.view = view;
+
+  const initQueueState = (queue: PostQueue) => {
+    queue.view = view;
+    if (!queue.hasCommitted && !queue.draining && queue.ops.length === 0) {
+      queue.committedFolders = [...committedFolders];
+      queue.committedSavedAt = existing?.savedAt;
+    }
+  };
+
   const save = (delta?: { added: string[]; removed: string[] }) => {
     const queue = getPostQueue(queueKey);
-    // 削除がキューに入っている間は後続のチェック入力を受け付けない (削除後にポストを再作成させない)
+    initQueueState(queue);
+    // 削除が進行中・待機中の間は後続のチェック入力を受け付けない (削除後にポストを再作成させない)
     if (queue.removing) {
       rebuildSelection();
       return;
@@ -288,20 +376,14 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
     chosen = new Set(selected);
     queue.ops.push({
       kind: 'patch',
+      owner,
       added,
       removed,
-      run: async () => {
+      run: async (expectedSavedAt) => {
         if (getCurrentAccount()?.id !== account?.id) throw new Error('account switched');
-        return patchBookmarkFolders(tweetId, { add: added, remove: removed }, snapshot);
+        return patchBookmarkFolders(tweetId, { add: added, remove: removed }, snapshot, expectedSavedAt);
       },
-      onSuccess: async (saved) => {
-        committedFolders = [...saved.folderIds];
-        isSaved = true;
-        if (pop.isConnected) {
-          showUnsave(true);
-          rebuildSelection();
-          errorEl.style.display = 'none';
-        }
+      afterSuccess: async () => {
         if (account) requestCache(tweetId, account.id); // キャッシュがオンなら、background が画像を取得して保存する
         if (account && snapshot.truncated) requestFullText(tweetId, account.id); // たたまれた状態で保存したとき: 設定がオンなら、background が全文を取る (v24)
         // 連動モード (設定オンのときだけ): PostShelf の保存有無に X のブックマークを合わせる
@@ -312,16 +394,6 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
         }
         // 「最近使った」は最後に。失敗しても、保存の流れは止めない (保存はもう成功している)
         if (added.length) void updateRecentFolders(added).catch(() => {});
-      },
-      onError: () => {
-        if (!pop.isConnected) return;
-        if (getCurrentAccount()?.id !== account?.id) {
-          closePopovers();
-          return;
-        }
-        rebuildSelection();
-        errorEl.textContent = t('errorStorage');
-        errorEl.style.display = 'block';
       },
     });
     void drainPostQueue(queueKey, queue);
@@ -334,41 +406,24 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   showUnsave(isSaved);
   unsave.addEventListener('click', () => {
     const queue = getPostQueue(queueKey);
+    initQueueState(queue);
     if (queue.removing) return;
     if (getCurrentAccount()?.id !== account?.id) return closePopovers(); // 開いたあとにアカウントが切り替わった: 新しいアカウントの保存を消さない
     queue.removing = true;
     const removeOp: PostQueueOp = {
       kind: 'remove',
+      owner,
       run: async () => {
         if (getCurrentAccount()?.id !== account?.id) throw new Error('account switched');
         await removeBookmark(tweetId);
       },
-      onSuccess: async () => {
-        committedFolders = [];
-        isSaved = false;
-        if (pop.isConnected) {
-          selected.clear();
-          chosen = new Set();
-          picker.sync();
-          showUnsave(false);
-        }
+      afterSuccess: async () => {
         requestPrune();
         try {
           if ((await getSettings()).syncNative) setNativeBookmark(article, false);
         } catch {
           /* 設定を読めなくても、削除は成功している */
         }
-        if (pop.isConnected) closePopovers();
-      },
-      onError: () => {
-        if (!pop.isConnected) return;
-        if (getCurrentAccount()?.id !== account?.id) {
-          closePopovers();
-          return;
-        }
-        rebuildSelection();
-        errorEl.textContent = t('errorStorage');
-        errorEl.style.display = 'block';
       },
     };
     // 未着手の保留保存はすべて無効化し、実行中の先頭操作 (あれば) の直後に remove を積んで確実に削除で終わらせる
