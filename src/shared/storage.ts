@@ -61,7 +61,42 @@ const KEY_REPAIRED = 'folderIdsRepaired';
 const KEY_EMPTY_FOLDER_MAP = 'emptyFolderIdMap';
 /** assignAccount の set 後・remove 失敗時の再試行で、移動済みフォルダ ID の対応を引き継ぐ一時記録 */
 const KEY_ASSIGN_REMAP = 'assignAccountRemap';
+/** 削除・取り込み上書きごとにキー単位で増やす世代番号 (同じ savedAt の再保存・復元を別世代と区別する) */
+const KEY_GEN_MAP = 'bookmarkGenMap';
+/** 全データ削除や世代表の圧縮時に増やす全体世代番号 */
+const KEY_GEN_EPOCH = 'bookmarkGenEpoch';
+const GEN_MAP_MAX_KEYS = 5_000;
 export const SCHEMA_VERSION = 3;
+
+const formatBookmarkGen = (epoch: number, keyGen: number, savedAt: number): string =>
+  `${epoch}:${keyGen}:${savedAt}`;
+
+async function readGenState(): Promise<{ epoch: number; genMap: Record<string, number> }> {
+  const res = (await chrome.storage.local.get([KEY_GEN_EPOCH, KEY_GEN_MAP])) as Record<string, unknown>;
+  const epoch = typeof res[KEY_GEN_EPOCH] === 'number' && Number.isFinite(res[KEY_GEN_EPOCH]) ? res[KEY_GEN_EPOCH] : 0;
+  const raw = res[KEY_GEN_MAP];
+  const genMap = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...(raw as Record<string, number>) } : {};
+  return { epoch, genMap };
+}
+
+/** 削除または取り込み上書きされたキーの世代番号を進め、書き込むべき追加項目を返す (上限超え時は epoch を進めて表を圧縮) */
+function bumpGenState(
+  epoch: number,
+  genMap: Record<string, number>,
+  keys: readonly string[],
+): { epoch: number; genMap: Record<string, number>; extra: Record<string, unknown> } {
+  if (keys.length === 0) return { epoch, genMap, extra: {} };
+  const next = { ...genMap };
+  for (const key of keys) {
+    const cur = typeof next[key] === 'number' && Number.isFinite(next[key]) ? next[key] : 0;
+    next[key] = cur + 1;
+  }
+  if (Object.keys(next).length > GEN_MAP_MAX_KEYS) {
+    const nextEpoch = epoch + 1;
+    return { epoch: nextEpoch, genMap: {}, extra: { [KEY_GEN_EPOCH]: nextEpoch, [KEY_GEN_MAP]: {} } };
+  }
+  return { epoch, genMap: next, extra: { [KEY_GEN_MAP]: next } };
+}
 
 export class StorageError extends Error {}
 
@@ -272,7 +307,7 @@ export function runStorageMigration(): Promise<void> {
       // (キーが tweetId、accountId なし) のまま残る。回収の前に同じ規則で整える (スキーマ 2 の形なら変わらない)
       map = migrateToV2({ bookmarks: map }).bookmarks;
     }
-    if (version < SCHEMA_VERSION && !raw[KEY_REPAIRED]) {
+    if (version < SCHEMA_VERSION && (!raw[KEY_REPAIRED] || hasEmptyFolder)) {
       const repaired = repairedFolderData(map, folders, provenance);
       folders = repaired.folders;
       map = repaired.map;
@@ -298,10 +333,8 @@ export function runStorageMigration(): Promise<void> {
     if (!Object.keys(additions).every((key) => jsonEq(written[key], additions[key]))) {
       throw new StorageError('migration readback failed');
     }
-    // 旧 bookmarks キーを消す前に空 ID 修復を済ませ、移行完了の瞬間には空 ID が残らないようにする
-    if (hasEmptyFolder && version >= SCHEMA_VERSION) {
-      await repairStoredEmptyFolderIds();
-    }
+    // 旧 bookmarks キーを消す前に空 ID 修復を済ませ、どの旧スキーマ経路からでも移行完了の瞬間に空 ID が残らないようにする
+    await repairStoredEmptyFolderIds();
     if (KEY_BOOKMARKS in raw) await chrome.storage.local.remove(KEY_BOOKMARKS);
   })().finally(() => { storageMigration = undefined; });
   return storageMigration;
@@ -439,30 +472,49 @@ export async function repairFolderIds(): Promise<void> {
 /** 空文字のフォルダ ID を安定して置き換える ID の基本名 (同じバックアップを再取り込みしても重複しない) */
 export const EMPTY_FOLDER_ID_FALLBACK = 'imported_empty_folder';
 
-/** 文字列から衝突しにくい決定的な 64bit 指紋 (16 桁 hex) を作る (同一バックアップ再取り込みの識別用) */
+/** オブジェクトのキーを辞書順に揃えた決定的な JSON 文字列を作る (バックアップ出典指紋用) */
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((item) => (item === undefined ? 'null' : canonicalJson(item))).join(',')}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
+}
+
+/** 文字列から衝突しにくい決定的な 128bit 指紋 (32 桁 hex) を作る (同一バックアップ再取り込みの識別用) */
 function fingerprintText(input: string): string {
   let h1 = 0x811c9dc5;
   let h2 = 0x9e3779b9;
+  let h3 = 0x243f6a88;
+  let h4 = 0xb7e15162;
   for (let i = 0; i < input.length; i++) {
     const ch = input.charCodeAt(i);
     h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
     h2 = Math.imul(h2 ^ ((ch + i) & 0xffff), 0x85ebca6b) >>> 0;
+    h3 = Math.imul((h3 ^ ch) + (h1 & 0xff), 0xc2b2ae35) >>> 0;
+    h4 = Math.imul(h4 ^ ((ch * 31 + i) & 0xffff), 0x27d4eb2f) >>> 0;
   }
-  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+  return [h1, h2, h3, h4].map((n) => n.toString(16).padStart(8, '0')).join('');
 }
 
-/** 取り込み JSON の内容と exportedAt から、同一バックアップの再取り込みだけ一致する出典印を作る */
+/** 取り込み JSON の正規化データ全体 (snapshot を含む) と exportedAt から、同一バックアップの再取り込みだけ一致する出典印を作る */
 function buildImportSourceTag(exportedAt: unknown, folders: readonly Folder[], bookmarks: readonly Bookmark[]): string {
-  const folderSig = folders
-    .map((f) => `${f.accountId ?? UNKNOWN_ACCOUNT_ID}\u001f${f.id}\u001f${f.name}\u001f${f.parentId ?? ''}\u001f${f.icon}\u001f${f.color ?? ''}\u001f${f.order}`)
-    .sort()
-    .join('\u001e');
-  const bmSig = bookmarks
-    .map((b) => `${b.accountId}\u001f${b.tweetId}\u001f${b.savedAt}\u001f${[...b.folderIds].sort().join(',')}`)
-    .sort()
-    .join('\u001e');
-  const exp = typeof exportedAt === 'number' && Number.isFinite(exportedAt) ? String(exportedAt) : 'none';
-  return `import:${exp}:${fingerprintText(`${folderSig}\u001d${bmSig}`)}`;
+  const sortedFolders = [...folders].sort((a, b) =>
+    `${a.accountId ?? UNKNOWN_ACCOUNT_ID}\u0000${a.id}\u0000${a.name}\u0000${a.order}`.localeCompare(
+      `${b.accountId ?? UNKNOWN_ACCOUNT_ID}\u0000${b.id}\u0000${b.name}\u0000${b.order}`,
+    ),
+  );
+  const sortedBookmarks = [...bookmarks]
+    .map((b) => ({ ...b, folderIds: [...b.folderIds].sort() }))
+    .sort((a, b) =>
+      `${a.accountId}\u0000${a.tweetId}\u0000${a.savedAt}`.localeCompare(
+        `${b.accountId}\u0000${b.tweetId}\u0000${b.savedAt}`,
+      ),
+    );
+  const exp = typeof exportedAt === 'number' && Number.isFinite(exportedAt) ? exportedAt : null;
+  const payload = canonicalJson({ exportedAt: exp, folders: sortedFolders, bookmarks: sortedBookmarks });
+  return `import:${exp ?? 'none'}:${fingerprintText(payload)}`;
 }
 
 /** 空 ID フォルダの出典キー (アカウント + バックアップの出典印 + フォルダ属性。別バックアップの同名空 ID と区別する) */
@@ -642,8 +694,9 @@ async function writeBookmarkChanges(
   before: BookmarkMap,
   after: BookmarkMap,
   extra: Record<string, unknown> = {},
+  extraRemove: string[] = [],
 ): Promise<void> {
-  const removed = Object.keys(before).filter((key) => !(key in after)).map((key) => 'bm:' + key);
+  const removed = [...Object.keys(before).filter((key) => !(key in after)).map((key) => 'bm:' + key), ...extraRemove];
   const items = { ...changedBookmarks(before, after), ...extra };
   if (Object.keys(items).length || removed.length) await chrome.storage.local.set(items);
   if (removed.length) await chrome.storage.local.remove(removed);
@@ -951,6 +1004,23 @@ export async function getBookmark(tweetId: string): Promise<Bookmark | undefined
   return readOne(scope, tweetId);
 }
 
+/** 現在のアカウントのブックマークと保存世代を 1 回の読み出しで取得する (ポップオーバー用) */
+export async function getBookmarkState(tweetId: string): Promise<{ bookmark: Bookmark; gen: string } | undefined> {
+  await ensureMigrated();
+  const key = bookmarkKey(scope, tweetId);
+  const bmKey = storageKey(scope, tweetId);
+  const res = (await chrome.storage.local.get([bmKey, KEY_GEN_EPOCH, KEY_GEN_MAP])) as Record<string, unknown>;
+  const b = res[bmKey] as Bookmark | undefined;
+  if (!b) return undefined;
+  const epoch = typeof res[KEY_GEN_EPOCH] === 'number' && Number.isFinite(res[KEY_GEN_EPOCH]) ? res[KEY_GEN_EPOCH] : 0;
+  const rawMap = res[KEY_GEN_MAP];
+  const rawKeyGen = rawMap && typeof rawMap === 'object' && !Array.isArray(rawMap)
+    ? (rawMap as Record<string, unknown>)[key]
+    : undefined;
+  const keyGen = typeof rawKeyGen === 'number' && Number.isFinite(rawKeyGen) ? rawKeyGen : 0;
+  return { bookmark: b, gen: formatBookmarkGen(epoch, keyGen, b.savedAt) };
+}
+
 /** アカウントを引数で指定して読む。裏方 (service worker) が、画面のアカウントの範囲 (scope) を入れ替えずに読むための関数 */
 export async function getBookmarkOf(accountId: string, tweetId: string): Promise<Bookmark | undefined> {
   const b = await readOne(accountId, tweetId);
@@ -1019,7 +1089,13 @@ export function setBookmarkFoldersOf(
     const ids = withAncestors(folderIds, all.filter(isMine)); // 「未分類」は他のフォルダと同時には持たない
     const nextFolders = ids.includes(INBOX_ID) ? withInboxFolder(all, target) : all;
     const prev = map[bookmarkKey(target, tweetId)];
-    const b: Bookmark = { accountId: target, tweetId, folderIds: ids, savedAt: prev?.savedAt ?? Date.now(), snapshot: keepFullText(prev?.snapshot, snapshot) };
+    const b: Bookmark = {
+      accountId: target,
+      tweetId,
+      folderIds: ids,
+      savedAt: prev?.savedAt ?? Date.now(),
+      snapshot: keepFullText(prev?.snapshot, snapshot),
+    };
     await chrome.storage.local.set({
       [storageKey(target, tweetId)]: b,
       ...(nextFolders !== all ? { [KEY_FOLDERS]: nextFolders } : {}),
@@ -1028,28 +1104,40 @@ export function setBookmarkFoldersOf(
   });
 }
 
+/** patchBookmarkFolders の結果: 更新成功 / 別タブ削除 (未保存) / 別世代との競合 (最新の保存状態つき) */
+export type PatchBookmarkResult =
+  | { status: 'ok'; bookmark: Bookmark; gen: string }
+  | { status: 'missing' }
+  | { status: 'conflict'; current: Bookmark; gen: string };
+
+/** removeBookmark の結果: 削除実行 / すでに未保存 / 別世代との競合 (最新の保存状態つき) */
+export type RemoveBookmarkResult =
+  | { status: 'removed' }
+  | { status: 'missing' }
+  | { status: 'conflict'; current: Bookmark; gen: string };
+
 /**
  * ポストの所属フォルダに差分 (add / remove) を最新データへ排他下で適用する (x.com のポップオーバー用)。
  * - ポップオーバーを開いたあとに MCP や別タブが追加・解除したフォルダを上書きしない。
- * - `expectedSavedAt` が渡されたとき、保存済みポストが別タブで削除・再作成されていれば復活させず null を返す。
+ * - `expectedGen` が渡されたとき、別タブで削除済みなら `missing`、別世代として再保存・復元済みなら `conflict` を返す。
  */
 export function patchBookmarkFolders(
   tweetId: string,
   change: { add?: string[]; remove?: string[] },
   snapshot: Bookmark['snapshot'],
-  expectedSavedAt?: number,
-): Promise<Bookmark | null> {
+  expectedGen?: string,
+): Promise<PatchBookmarkResult> {
   const target = scope;
   if (shouldRelayToBackground()) {
-    return relayStorageOp<Bookmark | null>('patchBookmarkFolders', {
+    return relayStorageOp<PatchBookmarkResult>('patchBookmarkFolders', {
       accountId: target,
       tweetId,
       change,
       snapshot,
-      ...(expectedSavedAt !== undefined ? { expectedSavedAt } : {}),
+      ...(expectedGen !== undefined ? { expectedGen } : {}),
     });
   }
-  return patchBookmarkFoldersOf(target, tweetId, change, snapshot, expectedSavedAt);
+  return patchBookmarkFoldersOf(target, tweetId, change, snapshot, expectedGen);
 }
 
 /** 指定したアカウントでポストの所属フォルダへ差分を適用する (background の代理実行用。scope は使わない) */
@@ -1058,16 +1146,23 @@ export function patchBookmarkFoldersOf(
   tweetId: string,
   change: { add?: string[]; remove?: string[] },
   snapshot: Bookmark['snapshot'],
-  expectedSavedAt?: number,
-): Promise<Bookmark | null> {
+  expectedGen?: string,
+): Promise<PatchBookmarkResult> {
   const isMine = mineOf(target);
   return serial(async () => {
-    const { folders: all, map } = await readFoldersAndMap([bookmarkKey(target, tweetId)]);
+    const key = bookmarkKey(target, tweetId);
+    const [{ folders: all, map }, { epoch, genMap }] = await Promise.all([
+      readFoldersAndMap([key]),
+      readGenState(),
+    ]);
     const accountFolders = all.filter(isMine);
-    const prev = map[bookmarkKey(target, tweetId)];
-    // 保存済みとして開いたポップオーバーからの遅延変更が、別タブで削除されたポストを復活させない
-    if (expectedSavedAt !== undefined && (!prev || prev.savedAt !== expectedSavedAt)) {
-      return null;
+    const prev = map[key];
+    const keyGen = typeof genMap[key] === 'number' && Number.isFinite(genMap[key]) ? genMap[key] : 0;
+    // 保存済みとして開いたポップオーバーからの遅延変更で、削除済みポストを復活させず、別世代も上書きしない
+    if (expectedGen !== undefined) {
+      if (!prev) return { status: 'missing' };
+      const curGen = formatBookmarkGen(epoch, keyGen, prev.savedAt);
+      if (curGen !== expectedGen) return { status: 'conflict', current: prev, gen: curGen };
     }
     // 画面が確定した解除 ID だけを差し引く (最新ツリーで子孫を再展開しない: 開いた後に MCP が親配下へ追加した子を消さないため)。
     // 未分類 (INBOX_ID) の明示追加時は、最新ツリーの葉の所属から解除対象を除き、付け替え後の親だけが残るのを防ぐ
@@ -1093,7 +1188,7 @@ export function patchBookmarkFoldersOf(
       [storageKey(target, tweetId)]: b,
       ...(nextFolders !== all ? { [KEY_FOLDERS]: nextFolders } : {}),
     });
-    return b;
+    return { status: 'ok', bookmark: b, gen: formatBookmarkGen(epoch, keyGen, b.savedAt) };
   });
 }
 
@@ -1223,28 +1318,40 @@ function assertKeyPart(id: string, name: string): void {
 const sameIdSet = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((id) => b.includes(id));
 
-/** PostShelf から外す (明示的な操作。X 側のブックマークには触らない)。expectedSavedAt 指定時は同一世代だけ削除する */
-export function removeBookmark(tweetId: string, expectedSavedAt?: number): Promise<void> {
+/** PostShelf から外す (明示的な操作。X 側のブックマークには触らない) */
+export async function removeBookmark(tweetId: string): Promise<void> {
+  await removeBookmarkChecked(tweetId);
+}
+
+/** 世代一致を確認しながら PostShelf から外し、結果を区別して返す (ポップオーバー用) */
+export function removeBookmarkChecked(tweetId: string, expectedGen?: string): Promise<RemoveBookmarkResult> {
   const target = scope;
   if (shouldRelayToBackground()) {
-    return relayStorageOp<void>('removeBookmark', {
+    return relayStorageOp<RemoveBookmarkResult>('removeBookmark', {
       accountId: target,
       tweetId,
-      ...(expectedSavedAt !== undefined ? { expectedSavedAt } : {}),
+      ...(expectedGen !== undefined ? { expectedGen } : {}),
     });
   }
-  return removeBookmarkOf(target, tweetId, expectedSavedAt);
+  return removeBookmarkOf(target, tweetId, expectedGen);
 }
 
 /** 指定したアカウントからポストを外す (background の代理実行用。scope は使わない) */
-export function removeBookmarkOf(target: string, tweetId: string, expectedSavedAt?: number): Promise<void> {
+export function removeBookmarkOf(target: string, tweetId: string, expectedGen?: string): Promise<RemoveBookmarkResult> {
   return serial(async () => {
-    const prev = await readOne(target, tweetId);
-    if (!prev) return;
-    // 別タブで削除・再保存された新しい世代のポストを、古い画面からの削除で消さない
-    if (expectedSavedAt !== undefined && prev.savedAt !== expectedSavedAt) return;
-    await chrome.storage.local.set({});
+    const key = bookmarkKey(target, tweetId);
+    const [prev, { epoch, genMap }] = await Promise.all([readOne(target, tweetId), readGenState()]);
+    if (!prev) return { status: 'missing' };
+    const keyGen = typeof genMap[key] === 'number' && Number.isFinite(genMap[key]) ? genMap[key] : 0;
+    const curGen = formatBookmarkGen(epoch, keyGen, prev.savedAt);
+    // 別タブで削除・再保存・復元された新しい世代のポストを、古い画面からの削除で消さない
+    if (expectedGen !== undefined && curGen !== expectedGen) {
+      return { status: 'conflict', current: prev, gen: curGen };
+    }
+    const bumped = bumpGenState(epoch, genMap, [key]);
+    await chrome.storage.local.set(bumped.extra);
     await chrome.storage.local.remove(storageKey(target, tweetId));
+    return { status: 'removed' };
   });
 }
 
@@ -1423,12 +1530,21 @@ export function importData(json: unknown): Promise<number> {
       const mineF = accountFolders.get(b.accountId) ?? [];
       curFolders.set(bookmarkKey(b.accountId, INBOX_ID), { id: INBOX_ID, name: '', icon: 'ti-star', order: mineF.reduce((m, f) => Math.max(m, f.order), -1) + 1, accountId: b.accountId });
     }
-    const accounts = await read<Record<string, Account>>(KEY_ACCOUNTS, {});
+    const [accounts, genState] = await Promise.all([
+      read<Record<string, Account>>(KEY_ACCOUNTS, {}),
+      readGenState(),
+    ]);
     const before = { ...existingMap };
     const map: BookmarkMap = existingReplaced.changed
       ? Object.fromEntries(Object.keys(existingMap).map((k, i) => [k, existingReplaced.bookmarks[i]]))
       : existingMap;
-    for (const b of bookmarks) map[bookmarkKey(b.accountId, b.tweetId)] = b;
+    const overwrittenKeys: string[] = [];
+    for (const b of bookmarks) {
+      const k = bookmarkKey(b.accountId, b.tweetId);
+      if (k in existingMap) overwrittenKeys.push(k);
+      map[k] = b;
+    }
+    const bumped = bumpGenState(genState.epoch, genState.genMap, overwrittenKeys);
     for (const [k, b] of Object.entries(map)) {
       map[k] = { ...b, folderIds: withAncestors(b.folderIds, accountFolders.get(b.accountId) ?? []) };
     }
@@ -1447,6 +1563,7 @@ export function importData(json: unknown): Promise<number> {
       [KEY_FOLDERS]: [...curFolders.values()],
       [KEY_ACCOUNTS]: accounts,
       ...(provenanceChanged ? { [KEY_EMPTY_FOLDER_MAP]: importedReplaced.provenance } : {}),
+      ...bumped.extra,
     });
     return bookmarks.length;
   });
@@ -1672,7 +1789,16 @@ function mutateBookmarks(
     if (Object.keys(undo).length === 0) return undo;
     const hasInbox = Object.keys(undo).some((key) => map[key]?.folderIds.includes(INBOX_ID));
     const nextFolders = hasInbox ? withInboxFolder(treeFolders, target) : treeFolders;
-    await writeBookmarkChanges(before, map, nextFolders === treeFolders ? {} : { [KEY_FOLDERS]: nextFolders });
+    const deletedKeys = Object.keys(undo).filter((key) => !(key in map));
+    const genExtra = deletedKeys.length
+      ? (() => {
+        return readGenState().then(({ epoch, genMap }) => bumpGenState(epoch, genMap, deletedKeys).extra);
+      })()
+      : Promise.resolve<Record<string, unknown>>({});
+    await writeBookmarkChanges(before, map, {
+      ...(nextFolders === treeFolders ? {} : { [KEY_FOLDERS]: nextFolders }),
+      ...(await genExtra),
+    });
     return undo;
   });
 }
@@ -1720,11 +1846,18 @@ export function restoreBookmarks(undo: BookmarkUndo): Promise<void> {
     const accountFolders = foldersByAccount(folders);
     const map = await readMany(Object.keys(undo));
     const before = { ...map };
+    const deletedKeys: string[] = [];
     for (const [k, prev] of Object.entries(undo)) {
       if (prev) map[k] = { ...prev, folderIds: withAncestors(prev.folderIds, accountFolders.get(prev.accountId) ?? []) };
-      else delete map[k];
+      else {
+        if (k in before) deletedKeys.push(k);
+        delete map[k];
+      }
     }
-    await writeBookmarkChanges(before, map);
+    const genExtra = deletedKeys.length
+      ? (await readGenState().then(({ epoch, genMap }) => bumpGenState(epoch, genMap, deletedKeys).extra))
+      : {};
+    await writeBookmarkChanges(before, map, genExtra);
   });
 }
 
@@ -1883,15 +2016,26 @@ async function accountSummaries(map: BookmarkMap, loadedFolders?: Folder[]): Pro
  * 同じ tweetId が移動先にすでにあればフォルダを統合する (savedAt は古いほう、本文は移動先を残す)。
  * 「未分類」フォルダは移動先にあればそちらへ統合する。1 回の書き込み。
  */
+/** assignAccount の再開時に、すでに移動先へ反映済みの移動元レコードかを判定する署名 */
+const assignSourceSig = (epoch: number, keyGen: number, b: Bookmark): string =>
+  `${formatBookmarkGen(epoch, keyGen, b.savedAt)}:${[...b.folderIds].sort().join(',')}`;
+
+type SavedAssignRemap = {
+  to: string;
+  map: Record<string, string>;
+  written?: Record<string, string>;
+};
+
 export function assignAccount(from: string, to: string): Promise<{ moved: number; merged: number }> {
   return serial(async () => {
     if (!to || from === to) throw new StorageError(t('errNotFound'));
-    const [folders, map, accounts, provenance, savedRemaps] = await Promise.all([
+    const [folders, map, accounts, provenance, savedRemaps, genState] = await Promise.all([
       readAllFolders(),
       readMap(),
       read<Record<string, Account>>(KEY_ACCOUNTS, {}),
       read<Record<string, string>>(KEY_EMPTY_FOLDER_MAP, {}),
-      read<Record<string, { to: string; map: Record<string, string> }>>(KEY_ASSIGN_REMAP, {}),
+      read<Record<string, SavedAssignRemap>>(KEY_ASSIGN_REMAP, {}),
+      readGenState(),
     ]);
     const before = { ...map };
     const dest = folders.filter((f) => f.accountId === to);
@@ -1899,12 +2043,13 @@ export function assignAccount(from: string, to: string): Promise<{ moved: number
     const hasInbox = destIds.has(INBOX_ID);
     let order = dest.reduce((m, f) => Math.max(m, f.order), -1);
     const sourceFolders = folders.filter((x) => x.accountId === from).sort((a, b) => a.order - b.order);
-    // 前回の assignAccount で set 成功・remove 失敗した再試行なら、移動先に存在する割当先 ID の対応を引き継ぐ
+    const prevRemap = savedRemaps[from]?.to === to ? savedRemaps[from] : undefined;
+    // 前回の assignAccount で set 成功・remove 失敗した再試行なら、移動先に存在する割当先 ID と書き込み済み移動元キーを引き継ぐ
     const idRemap = new Map<string, string>(
-      savedRemaps[from]?.to === to
-        ? Object.entries(savedRemaps[from].map).filter(([, mapped]) => destIds.has(mapped))
-        : [],
+      prevRemap ? Object.entries(prevRemap.map).filter(([, mapped]) => destIds.has(mapped)) : [],
     );
+    const prevWritten: Record<string, string> = prevRemap?.written ? { ...prevRemap.written } : {};
+    const written: Record<string, string> = { ...prevWritten };
     for (const f of sourceFolders) {
       if (f.id === INBOX_ID && hasInbox) continue;
       if (f.id !== INBOX_ID && destIds.has(f.id)) {
@@ -1925,9 +2070,15 @@ export function assignAccount(from: string, to: string): Promise<{ moved: number
     }
     let moved = 0;
     let merged = 0;
+    let destTouched = false;
+    const movedSourceKeys: string[] = [];
     for (const [k, b] of Object.entries(map)) {
       if (b.accountId !== from) continue;
       delete map[k];
+      const curKeyGen = typeof genState.genMap[k] === 'number' && Number.isFinite(genState.genMap[k]) ? genState.genMap[k] : 0;
+      const curSig = assignSourceSig(genState.epoch, curKeyGen, b);
+      // 前回の set で移動先へすでに反映済みの同じ世代の移動元レコードなら、移動先の後続変更を巻き戻さず削除だけ行う
+      if (prevWritten[k] === curSig) continue;
       const remappedFolderIds = b.folderIds.map(remapId);
       const nk = bookmarkKey(to, b.tweetId);
       const ex = map[nk];
@@ -1938,9 +2089,21 @@ export function assignAccount(from: string, to: string): Promise<{ moved: number
         map[nk] = { ...b, accountId: to, folderIds: remappedFolderIds };
         moved++;
       }
+      movedSourceKeys.push(k);
+      destTouched = true;
     }
-    for (const [k, b] of Object.entries(map)) {
-      if (b.accountId === to) map[k] = { ...b, folderIds: withAncestors(b.folderIds, [...dest, ...movedFolders]) };
+    // 移動した from キーの世代を進め、進めた後の世代で written 署名を記録する (remove 失敗時の再試行で一致させつつ、完了後の復元も区別する)
+    const bumped = bumpGenState(genState.epoch, genState.genMap, movedSourceKeys);
+    for (const k of movedSourceKeys) {
+      const b = before[k];
+      if (!b) continue;
+      const nextKeyGen = typeof bumped.genMap[k] === 'number' && Number.isFinite(bumped.genMap[k]) ? bumped.genMap[k] : 0;
+      written[k] = assignSourceSig(bumped.epoch, nextKeyGen, b);
+    }
+    if (destTouched || movedFolders.length > 0) {
+      for (const [k, b] of Object.entries(map)) {
+        if (b.accountId === to) map[k] = { ...b, folderIds: withAncestors(b.folderIds, [...dest, ...movedFolders]) };
+      }
     }
     delete accounts[from];
     let provChanged = false;
@@ -1952,18 +2115,26 @@ export function assignAccount(from: string, to: string): Promise<{ moved: number
     }
     const nextRemaps = { ...savedRemaps };
     const hadRemap = from in nextRemaps;
-    if (idRemap.size > 0) nextRemaps[from] = { to, map: Object.fromEntries(idRemap) };
-    await writeBookmarkChanges(before, map, {
-      [KEY_FOLDERS]: [...folders.filter((f) => f.accountId !== from), ...movedFolders],
-      [KEY_ACCOUNTS]: accounts,
-      ...(provChanged ? { [KEY_EMPTY_FOLDER_MAP]: provenance } : {}),
-      ...(idRemap.size > 0 ? { [KEY_ASSIGN_REMAP]: nextRemaps } : {}),
-    });
-    // set と remove の両方が完了したら再開用の ID 対応を消す
-    if (idRemap.size > 0 || hadRemap) {
-      delete nextRemaps[from];
-      if (Object.keys(nextRemaps).length === 0) await chrome.storage.local.remove(KEY_ASSIGN_REMAP);
-      else await chrome.storage.local.set({ [KEY_ASSIGN_REMAP]: nextRemaps });
+    const shouldSaveRemap = idRemap.size > 0 || Object.keys(written).length > 0;
+    if (shouldSaveRemap) nextRemaps[from] = { to, map: Object.fromEntries(idRemap), written };
+    const remainingRemaps = { ...nextRemaps };
+    delete remainingRemaps[from];
+    // 他アカウントの保留記録が無ければ remove と同じ 1 回の呼び出しで一時記録を消す (remove 失敗時は set 側の記録がそのまま残る)
+    const removeRemapAtomically = (shouldSaveRemap || hadRemap) && Object.keys(remainingRemaps).length === 0;
+    await writeBookmarkChanges(
+      before,
+      map,
+      {
+        [KEY_FOLDERS]: [...folders.filter((f) => f.accountId !== from), ...movedFolders],
+        [KEY_ACCOUNTS]: accounts,
+        ...(provChanged ? { [KEY_EMPTY_FOLDER_MAP]: provenance } : {}),
+        ...(shouldSaveRemap ? { [KEY_ASSIGN_REMAP]: nextRemaps } : {}),
+        ...bumped.extra,
+      },
+      removeRemapAtomically ? [KEY_ASSIGN_REMAP] : [],
+    );
+    if ((shouldSaveRemap || hadRemap) && !removeRemapAtomically) {
+      await chrome.storage.local.set({ [KEY_ASSIGN_REMAP]: remainingRemaps });
     }
     return { moved, merged };
   });
@@ -1972,15 +2143,23 @@ export function assignAccount(from: string, to: string): Promise<{ moved: number
 /** 1 つのアカウントのフォルダ・ポスト・アカウント情報を削除する (取り消し不可。X 側には触らない) */
 export function deleteAccountData(accountId: string): Promise<void> {
   return serial(async () => {
-    const [folders, map, accounts, provenance, savedRemaps] = await Promise.all([
+    const [folders, map, accounts, provenance, savedRemaps, genState] = await Promise.all([
       readAllFolders(),
       readMap(),
       read<Record<string, Account>>(KEY_ACCOUNTS, {}),
       read<Record<string, string>>(KEY_EMPTY_FOLDER_MAP, {}),
-      read<Record<string, { to: string; map: Record<string, string> }>>(KEY_ASSIGN_REMAP, {}),
+      read<Record<string, SavedAssignRemap>>(KEY_ASSIGN_REMAP, {}),
+      readGenState(),
     ]);
     const before = { ...map };
-    for (const [k, b] of Object.entries(map)) if (b.accountId === accountId) delete map[k];
+    const deletedKeys: string[] = [];
+    for (const [k, b] of Object.entries(map)) {
+      if (b.accountId === accountId) {
+        deletedKeys.push(k);
+        delete map[k];
+      }
+    }
+    const bumped = bumpGenState(genState.epoch, genState.genMap, deletedKeys);
     delete accounts[accountId];
     let hasProv = false;
     for (const key of Object.keys(provenance)) {
@@ -1997,15 +2176,19 @@ export function deleteAccountData(accountId: string): Promise<void> {
         remapChanged = true;
       }
     }
-    await writeBookmarkChanges(before, map, {
-      [KEY_FOLDERS]: folders.filter((f) => f.accountId !== accountId),
-      [KEY_ACCOUNTS]: accounts,
-      ...(hasProv ? { [KEY_EMPTY_FOLDER_MAP]: provenance } : {}),
-      ...(remapChanged ? { [KEY_ASSIGN_REMAP]: nextRemaps } : {}),
-    });
-    if (remapChanged && Object.keys(nextRemaps).length === 0) {
-      await chrome.storage.local.remove(KEY_ASSIGN_REMAP);
-    }
+    const removeRemapKey = remapChanged && Object.keys(nextRemaps).length === 0;
+    await writeBookmarkChanges(
+      before,
+      map,
+      {
+        [KEY_FOLDERS]: folders.filter((f) => f.accountId !== accountId),
+        [KEY_ACCOUNTS]: accounts,
+        ...(hasProv ? { [KEY_EMPTY_FOLDER_MAP]: provenance } : {}),
+        ...(remapChanged && !removeRemapKey ? { [KEY_ASSIGN_REMAP]: nextRemaps } : {}),
+        ...bumped.extra,
+      },
+      removeRemapKey ? [KEY_ASSIGN_REMAP] : [],
+    );
   });
 }
 
@@ -2024,10 +2207,16 @@ export async function countAllData(): Promise<DataCounts> {
 /** フォルダ・保存したポスト・アカウント情報 (lastSeenAccount を含む) をすべて削除する。設定は残す。取り消し不可 */
 export function deleteAllData(): Promise<void> {
   return serial(async () => {
-    const keys = await keysOf();
-    await chrome.storage.local.set({ [KEY_FOLDERS]: [], [KEY_ACCOUNTS]: {}, [KEY_SCHEMA]: SCHEMA_VERSION, [KEY_REPAIRED]: true });
+    const [keys, { epoch }] = await Promise.all([keysOf(), readGenState()]);
+    await chrome.storage.local.set({
+      [KEY_FOLDERS]: [],
+      [KEY_ACCOUNTS]: {},
+      [KEY_SCHEMA]: SCHEMA_VERSION,
+      [KEY_REPAIRED]: true,
+      [KEY_GEN_EPOCH]: epoch + 1,
+    });
     // 旧キー bookmarks も消す (残すと、次の起動で裏方が回収して、消したポストが戻る)
-    await chrome.storage.local.remove([...keys, KEY_LAST_ACCOUNT, KEY_BOOKMARKS, KEY_EMPTY_FOLDER_MAP, KEY_ASSIGN_REMAP]);
+    await chrome.storage.local.remove([...keys, KEY_LAST_ACCOUNT, KEY_BOOKMARKS, KEY_EMPTY_FOLDER_MAP, KEY_ASSIGN_REMAP, KEY_GEN_MAP]);
   });
 }
 

@@ -190,13 +190,14 @@ async function dispatchStorageOp(op: StorageOpName, p: Record<string, unknown>):
     }
     case 'patchBookmarkFolders': {
       const snapshot = parseValidSnapshot(p.snapshot);
+      const validGen = p.expectedGen === undefined || (typeof p.expectedGen === 'string' && p.expectedGen.length > 0 && p.expectedGen.length <= 128);
       if (
         !isValidMcpId(p.accountId)
         || !isValidMcpId(p.tweetId)
         || !isRecord(p.change)
         || (p.change.add !== undefined && !isStrArray(p.change.add))
         || (p.change.remove !== undefined && !isStrArray(p.change.remove))
-        || (p.expectedSavedAt !== undefined && (typeof p.expectedSavedAt !== 'number' || !Number.isFinite(p.expectedSavedAt)))
+        || !validGen
         || !snapshot
       ) {
         throw new Error('invalid patchBookmarkFolders');
@@ -209,19 +210,15 @@ async function dispatchStorageOp(op: StorageOpName, p: Record<string, unknown>):
           ...(p.change.remove ? { remove: p.change.remove as string[] } : {}),
         },
         snapshot,
-        p.expectedSavedAt as number | undefined,
+        p.expectedGen as string | undefined,
       );
     }
     case 'removeBookmark': {
-      if (
-        !isValidMcpId(p.accountId)
-        || !isValidMcpId(p.tweetId)
-        || (p.expectedSavedAt !== undefined && (typeof p.expectedSavedAt !== 'number' || !Number.isFinite(p.expectedSavedAt)))
-      ) {
+      const validGen = p.expectedGen === undefined || (typeof p.expectedGen === 'string' && p.expectedGen.length > 0 && p.expectedGen.length <= 128);
+      if (!isValidMcpId(p.accountId) || !isValidMcpId(p.tweetId) || !validGen) {
         throw new Error('invalid removeBookmark');
       }
-      await removeBookmarkOf(p.accountId, p.tweetId, p.expectedSavedAt as number | undefined);
-      return undefined;
+      return removeBookmarkOf(p.accountId, p.tweetId, p.expectedGen as string | undefined);
     }
     case 'addCollected': {
       if (!isValidMcpId(p.accountId) || !Array.isArray(p.items)) throw new Error('invalid addCollected');
