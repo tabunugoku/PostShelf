@@ -376,9 +376,8 @@ export async function runStdioRelay(deps: StdioDeps): Promise<void> {
 
   /** 1 行の要求を中継する。stdout に書く行を返す (書かないときは undefined) */
   const relayLine = async (line: string, requestId: unknown, isRequest: boolean): Promise<string | undefined> => {
-    const config = readConfig(deps.configDir);
-    const alive = config ? candidatesInOrder() : [];
-    if (!config || alive.length === 0) {
+    const alive = candidatesInOrder();
+    if (alive.length === 0) {
       return isRequest ? rpcErrorLine(requestId, -32000, NOT_CONNECTED_MESSAGE) : undefined;
     }
     // 明示ポートが無く、まだ固定していないときに、生きているホストが 2 つ以上あれば、待ち受けていない候補 (ECONNREFUSED) を外して数える。
@@ -396,8 +395,12 @@ export async function runStdioRelay(deps: StdioDeps): Promise<void> {
         return isRequest ? rpcErrorLine(requestId, -32000, NOT_CONNECTED_MESSAGE) : undefined;
       }
     }
-    // ここで候補は 1 つだけ。証明が通らなければ、別のホストへは送らずに未接続の案内を返す
+    // ここで候補は 1 つだけ。このホスト (Chrome プロファイル) に対応するトークンを読む
     const [runtime] = candidates;
+    const config = readConfig(deps.configDir, runtime.profileId);
+    if (!config) {
+      return isRequest ? rpcErrorLine(requestId, -32000, NOT_CONNECTED_MESSAGE) : undefined;
+    }
     try {
       const response = await post({
         port: runtime.port,

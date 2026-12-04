@@ -5,6 +5,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { PassThrough } from 'node:stream';
+import { runStdioRelay } from '../src/stdio.js';
 import { runNativeHost } from '../src/host.js';
 import { checkRequest, formatHostHeader, isSpecificBindAddress, startHttpServer, tokenMatches } from '../src/http.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -451,5 +453,73 @@ describe('513 文字以上の保存済み ID', () => {
     expect((await callTool(harness, 'remove_from_folders', { accountId: 'acc-me', tweetIds: ['1001'], folderIds: [importedFolderId] })).isError).toBe(false);
     expect((await callTool(harness, 'get_post', { accountId: 'bad:acc', tweetId: '1001' })).isError).toBe(true);
     expect((await callTool(harness, 'get_post', { accountId: 'acc-me', tweetId: 'bad:tweet' })).isError).toBe(true);
+  });
+
+  it('異なる profileId のホストは別の Bearer トークンを持ち、他方のトークンでは 401 になる (T7-r2 Medium 4)', async () => {
+    const configDir = mkdtempSync(join(tmpdir(), 'postshelf-mcp-profiles-'));
+    const portA = await freePort();
+    const portB = await freePort();
+    const profileA = '11111111-1111-4111-8111-111111111111';
+    const profileB = '22222222-2222-4222-8222-222222222222';
+    const extA = new FakeExtension();
+    const extB = new FakeExtension();
+    const doneA = runNativeHost({ configDir, input: extA.hostInput, output: extA.hostOutput, log: () => undefined });
+    const doneB = runNativeHost({ configDir, input: extB.hostInput, output: extB.hostOutput, log: () => undefined });
+    try {
+      extA.send({ type: 'config', requestId: 'a1', profileId: profileA, protocolVersion: 1, port: portA, tailscale: false });
+      extB.send({ type: 'config', requestId: 'b1', profileId: profileB, protocolVersion: 1, port: portB, tailscale: false });
+      const statusA = await waitFor(() => extA.latestStatus('listening'));
+      const statusB = await waitFor(() => extB.latestStatus('listening'));
+      expect(statusA.token).toBeTruthy();
+      expect(statusB.token).toBeTruthy();
+      expect(statusA.token).not.toBe(statusB.token);
+
+      // Profile A のトークンで Profile B へアクセスすると 401
+      const cross = await fetch(`http://127.0.0.1:${portB}/mcp`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${statusA.token}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      });
+      expect(cross.status).toBe(401);
+
+      // Profile B 自身のトークンは 200 で通る
+      const own = await fetch(`http://127.0.0.1:${portB}/mcp`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${statusB.token}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      });
+      expect(own.status).toBe(200);
+
+      // stdio --port <portB> は runtime の profileId から Profile B のトークンを引いて中継できる
+      const stdioIn = new PassThrough();
+      const stdioOut = new PassThrough();
+      const chunks: string[] = [];
+      stdioOut.on('data', (c) => chunks.push(c.toString('utf8')));
+      const relayDone = runStdioRelay({
+        configDir,
+        input: stdioIn,
+        output: stdioOut,
+        log: () => undefined,
+        port: portB,
+      });
+      stdioIn.end(JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/list' }) + '\n');
+      await relayDone;
+      const line = JSON.parse(chunks.join('').trim());
+      expect(line.id).toBe(7);
+      expect(line.result?.tools).toBeDefined();
+    } finally {
+      extA.end();
+      extB.end();
+      await Promise.all([doneA, doneB]);
+      rmSync(configDir, { recursive: true, force: true });
+    }
   });
 });

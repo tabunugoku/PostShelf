@@ -584,6 +584,11 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Runni
       deny(req, res, stale, authHeaders(stale));
       return;
     }
+    // 証明以外の単独 GET /mcp (空の SSE ストリーム) は使わない。同時処理枠の占有を防ぐため、枠を取る前に 405 で返す
+    if (req.method === 'GET') {
+      sendText(res, 405, 'Method Not Allowed', { allow: 'POST', connection: 'close' });
+      return;
+    }
     // 同時処理の上限。超えたら本文を読まずに 503 で返す (処理が積み上がらないように)
     if (!takeSlot(req, res)) {
       refuseBusy(req, res);

@@ -73,6 +73,19 @@ describe('不正な request-target', () => {
     });
     expect(response.status).toBe(400);
   });
+
+  it('認証済みの単独 GET /mcp は SSE 枠を取らずに 405 Method Not Allowed を返す (T7-r2 Low 8)', async () => {
+    const port = await freePort();
+    running.push(await serverFor(port));
+    const response = await rawRequest({
+      port,
+      path: '/mcp',
+      method: 'GET',
+      headers: { authorization: `Bearer ${TOKEN}`, accept: 'text/event-stream' },
+    });
+    expect(response.status).toBe(405);
+    expect(response.headers.allow).toBe('POST');
+  });
 });
 
 describe('Expect: 100-continue の前の入口検査', () => {

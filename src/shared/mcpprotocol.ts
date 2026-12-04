@@ -225,6 +225,13 @@ export function isValidMcpFolderId(id: unknown): id is string {
   return typeof id === 'string' && id !== '';
 }
 
+const MCP_PROFILE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Chrome プロファイル識別子 (UUID 形式のみ。ホスト側の設定ファイル名 config-<profileId>.json に安全に使える形に限る) */
+export function isValidMcpProfileId(id: unknown): id is string {
+  return typeof id === 'string' && MCP_PROFILE_ID_PATTERN.test(id);
+}
+
 export type McpRpcErrorCode =
   | 'WRITE_DISABLED'
   | 'INVALID_PARAMS'
@@ -277,6 +284,8 @@ export interface McpConfigMessage {
   type: 'config';
   /** この設定反映に対応する host_status を照合するための要求 ID */
   requestId?: string;
+  /** Chrome プロファイルごとに Bearer トークンを分離する識別子 (UUID。省略時は既定の config.json) */
+  profileId?: string;
   protocolVersion: number;
   port: number;
   tailscale: boolean;

@@ -3,6 +3,7 @@ import { watch, type FSWatcher } from 'node:fs';
 import type { Readable } from 'node:stream';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
+  isValidMcpProfileId,
   MCP_MAX_PORT,
   MCP_MIN_PORT,
   MCP_PROTOCOL_VERSION,
@@ -11,6 +12,7 @@ import {
   type McpHostStatusMessage,
 } from '../../src/shared/mcpprotocol.js';
 import {
+  configFileName,
   loadOrCreateConfig,
   readConfig,
   removeRuntime,
@@ -68,11 +70,14 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
   const resolveTailscale = deps.resolveTailscale ?? (() => resolveTailscaleInfo());
   const saveRuntime = deps.writeRuntime ?? writeRuntime;
 
+  /** このホスト (Chrome プロファイル) が使う設定ファイルの識別子。config.profileId で受け取る (省略時は既定の config.json) */
+  let activeProfileId: string | undefined;
+
   // トークンは毎回ディスクから読む。別のプロセスや別の経路で作り直されても、古い値で通さないため。
   // 読めなければ undefined を返す (HTTP 側は必ず拒否する)
   const currentToken = (): string | undefined => {
     try {
-      return loadOrCreateConfig(deps.configDir).token;
+      return loadOrCreateConfig(deps.configDir, undefined, activeProfileId).token;
     } catch {
       return undefined;
     }
@@ -168,9 +173,11 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
    */
   function startConfigWatch(): void {
     try {
+      const watchedProfile = activeProfileId;
+      const expectedFile = configFileName(watchedProfile);
       configWatcher = watch(deps.configDir, (_event, filename) => {
-        if (filename !== null && filename !== undefined && String(filename) !== 'config.json') return;
-        const latest = readConfig(deps.configDir)?.token;
+        if (filename !== null && filename !== undefined && String(filename) !== expectedFile) return;
+        const latest = readConfig(deps.configDir, watchedProfile)?.token;
         if (latest !== lastSeenToken) {
           lastSeenToken = latest;
           running?.invalidateConnections();
@@ -259,11 +266,12 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
     }
   }
 
-  async function startWith(port: number, tailscale: boolean, requestId?: string): Promise<void> {
+  async function startWith(port: number, tailscale: boolean, requestId?: string, profileId?: string): Promise<void> {
     await stopServer();
+    activeProfileId = profileId;
     // トークンが無いまま待ち受けない。設定を読めて (無ければ作れて) から bind する
     try {
-      loadOrCreateConfig(deps.configDir);
+      loadOrCreateConfig(deps.configDir, undefined, activeProfileId);
     } catch (error) {
       sendStatus('error', port, `設定 (トークン) を用意できませんでした: ${(error as Error).message}`, requestId);
       logSafe(`設定の用意に失敗: ${(error as Error).message}`);
@@ -287,11 +295,17 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
       // 起動時に bind できなかった Tailscale の IP は、次の見直しで再試行する (startHttp は個別の失敗を返さないため)
       tailscaleRetryPending = tailscale;
       runningTailscale = tailscale;
-      saveRuntime(deps.configDir, { port, pid: process.pid, startedAt: new Date().toISOString(), instanceId });
+      saveRuntime(deps.configDir, {
+        port,
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+        instanceId,
+        ...(activeProfileId !== undefined ? { profileId: activeProfileId } : {}),
+      });
       // 監視を先に始めてから、トークンを 1 回だけ読む。読んだ値を監視の基準と通知の両方に使い、起動中の変更の取りこぼしと通知のずれを防ぐ。
       // 読めなければ下の catch で待ち受けを閉じ、error を返す
       startConfigWatch();
-      const verifiedToken = loadOrCreateConfig(deps.configDir).token;
+      const verifiedToken = loadOrCreateConfig(deps.configDir, undefined, activeProfileId).token;
       lastSeenToken = verifiedToken;
       sendStatus('listening', port, undefined, requestId, verifiedToken);
       startTailscaleRecheck(port);
@@ -316,12 +330,16 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
         sendStatus('error', port, `ポート番号が範囲外です: ${port}`, message.requestId);
         return;
       }
-      await startWith(port, message.tailscale === true, message.requestId);
+      if (message.profileId !== undefined && !isValidMcpProfileId(message.profileId)) {
+        sendStatus('error', port, 'プロファイル ID の形式が正しくありません', message.requestId);
+        return;
+      }
+      await startWith(port, message.tailscale === true, message.requestId, message.profileId);
       return;
     }
     if (message.type === 'rotate_token') {
       try {
-        rotateToken(deps.configDir);
+        rotateToken(deps.configDir, activeProfileId);
       } catch (error) {
         sendStatus(
           'error',

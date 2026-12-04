@@ -242,8 +242,8 @@ export function McpSection(props: { reloadKey?: number }) {
       // 作り直しの結果は、読み出しの世代 (epoch) では捨てない。通知で読み直しが始まっても、拒否の理由を必ず出す
       const reply = await sendControl('mcpRotateToken');
       if (reply?.ok === false) {
-        // 作り直せなかった。応答の中の古いトークンは採らず、承認済みの翻訳キーで理由だけを出す
-        setRotateError(t('mcpStatusError', localizeErrorDetail(reply.status?.errorMessage, reply.status)));
+        // 作り直せなかった。応答の中の古いトークンは採らず、詳細だけを保存して描画時に mcpStatusError で 1 回だけ包む
+        setRotateError(localizeErrorDetail(reply.status?.errorMessage, reply.status));
         if (reply.status) setStatus({ ...reply.status, token: undefined });
       } else if (reply?.status) {
         setStatus(reply.status);

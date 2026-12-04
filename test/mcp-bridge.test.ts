@@ -164,6 +164,7 @@ describe('接続', () => {
     expect(ports[0].posted[0]).toEqual({
       type: 'config',
       requestId: expect.any(String),
+      profileId: expect.any(String),
       protocolVersion: 1,
       port: 17400,
       tailscale: true,
@@ -242,8 +243,8 @@ describe('接続', () => {
     await flush();
     const configs = ports[0].posted.filter((m) => m.type === 'config');
     expect(configs).toEqual([
-      { type: 'config', requestId: expect.any(String), protocolVersion: 1, port: 17322, tailscale: false },
-      { type: 'config', requestId: expect.any(String), protocolVersion: 1, port: 17322, tailscale: true },
+      { type: 'config', requestId: expect.any(String), profileId: expect.any(String), protocolVersion: 1, port: 17322, tailscale: false },
+      { type: 'config', requestId: expect.any(String), profileId: expect.any(String), protocolVersion: 1, port: 17322, tailscale: true },
     ]);
   });
 
@@ -1644,5 +1645,93 @@ describe('T7 最終レビューの回帰テスト', () => {
     expect(createRes?.result?.folder?.parentId).toBe('imported:reading');
     expect(addRes?.ok).toBe(true);
     expect(addRes?.result?.updated).toBe(1);
+  });
+
+  it('構成切替中に直前の rotate_token 応答が届いても待ちを解除し、次の config 応答で新トークンが戻る (T7-r2 Medium 2)', async () => {
+    await updateSettings({ mcpBridge: true, mcpPort: 17322 });
+    const { deps, ports, timers, state } = setup();
+    const bridge = new McpBridge(deps);
+    await bridge.start();
+    const cfg1 = ports[0].posted.find((m) => m.type === 'config')?.requestId;
+    ports[0].emit({
+      type: 'host_status',
+      requestId: cfg1,
+      state: 'listening',
+      port: 17322,
+      urls: ['http://127.0.0.1:17322/mcp'],
+      token: 'sample-token-0001',
+    });
+    await flush();
+
+    // 作り直しを開始し、応答が返る前にポート変更 (構成切替) が発生する
+    expect(await bridge.rotateToken()).toBe(true);
+    const rotId = ports[0].posted.find((m) => m.type === 'rotate_token')?.id;
+    const rotTimerCount = timers.length;
+    const nextSettings = await updateSettings({ mcpPort: 17323 });
+    state.settingsCb?.(nextSettings);
+    await flush();
+    expect(bridge.getStatus().state).toBe('connecting');
+
+    // 先に rotate_token の応答が届く: 待ちを解除するが、構成切替中なので connecting のまま
+    ports[0].emit({
+      type: 'host_status',
+      requestId: rotId,
+      state: 'listening',
+      port: 17322,
+      urls: ['http://127.0.0.1:17322/mcp'],
+      token: 'sample-token-0002',
+    });
+    await flush();
+    expect(bridge.getStatus().state).toBe('connecting');
+    expect(bridge.getStatus().urls).toEqual([]);
+    expect(deps.clearTimer).toHaveBeenCalledWith(rotTimerCount);
+
+    // 続いて新構成の config 応答が届く: connected になり新トークンが戻る
+    const configs = ports[0].posted.filter((m) => m.type === 'config');
+    const cfg2 = configs[configs.length - 1]?.requestId;
+    ports[0].emit({
+      type: 'host_status',
+      requestId: cfg2,
+      state: 'listening',
+      port: 17323,
+      urls: ['http://127.0.0.1:17323/mcp'],
+      token: 'sample-token-0002',
+    });
+    await flush();
+    expect(bridge.getStatus()).toMatchObject({
+      state: 'connected',
+      port: 17323,
+      token: 'sample-token-0002',
+      urls: ['http://127.0.0.1:17323/mcp'],
+    });
+  });
+
+  it('rotate_token がエラー応答を返したときも作り直しの待ちタイマーを解除する (T7-r2 Medium 2)', async () => {
+    await updateSettings({ mcpBridge: true });
+    const { deps, ports, timers } = setup();
+    const bridge = new McpBridge(deps);
+    await bridge.start();
+    const cfg1 = ports[0].posted.find((m) => m.type === 'config')?.requestId;
+    ports[0].emit({ type: 'host_status', requestId: cfg1, state: 'listening', port: 17322, urls: [], token: 'sample-token-0001' });
+    await flush();
+    expect(await bridge.rotateToken()).toBe(true);
+    const rotId = ports[0].posted.find((m) => m.type === 'rotate_token')?.id;
+    const rotTimerId = timers.length;
+    ports[0].emit({ type: 'host_status', requestId: rotId, state: 'error', port: 17322, urls: [], message: 'disk error' });
+    await flush();
+    expect(deps.clearTimer).toHaveBeenCalledWith(rotTimerId);
+    expect(bridge.getStatus().state).toBe('error');
+  });
+
+  it('config にはプロファイル固有の UUID profileId を載せ、exportData には含めない (T7-r2 Medium 4)', async () => {
+    await updateSettings({ mcpBridge: true });
+    const { deps, ports } = setup();
+    const bridge = new McpBridge(deps);
+    await bridge.start();
+    const cfg = ports[0].posted.find((m) => m.type === 'config');
+    expect(cfg?.profileId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    expect(data.mcpProfileId).toBe(cfg?.profileId);
+    const exported = JSON.stringify(await storage.exportData());
+    expect(exported).not.toContain(cfg.profileId);
   });
 });

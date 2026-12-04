@@ -465,6 +465,8 @@ describe('作り直しが拒否されたとき (第 8 回レビュー)', () => {
     expect($('.mcp-token')).toBeNull();
     expect(document.body.textContent).toContain(label('mcpStatusConnecting'));
     expect(document.body.textContent).not.toContain('the current settings are not applied yet');
+    // 接頭辞「接続エラー:」が二重にならない (T7-r2 Low 7)
+    expect(document.body.textContent).not.toContain('接続エラー: 接続エラー:');
   });
 });
 

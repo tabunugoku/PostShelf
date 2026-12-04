@@ -20,7 +20,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { MCP_MAX_PORT, MCP_MIN_PORT } from '../../src/shared/mcpprotocol.js';
+import { isValidMcpProfileId, MCP_MAX_PORT, MCP_MIN_PORT } from '../../src/shared/mcpprotocol.js';
 
 /** 設定ファイル (トークン) を置くディレクトリの既定値 (`~/.postshelf-mcp`) */
 export function defaultConfigDir(home: string = homedir()): string {
@@ -45,6 +45,8 @@ export interface RuntimeInfo {
   pid: number;
   startedAt: string;
   instanceId: string;
+  /** このホストが使う設定ファイルの識別子 (Chrome プロファイル単位でトークンを分離する。省略時は既定の config.json) */
+  profileId?: string;
 }
 
 const CONFIG_FILE = 'config.json';
@@ -81,9 +83,23 @@ export function isValidToken(value: unknown): value is string {
   return typeof value === 'string' && TOKEN_PATTERN.test(value);
 }
 
+/** 設定ファイルのファイル名 (profileId があればプロファイル単位で分ける。不正な形式は拒否する) */
+export function configFileName(profileId?: string): string {
+  if (profileId === undefined) return CONFIG_FILE;
+  if (!isValidMcpProfileId(profileId)) throw new Error('プロファイル ID の形式が正しくありません');
+  return `config-${profileId}.json`;
+}
+
+/** 設定ファイルのロックファイル名 */
+function configLockFileName(profileId?: string): string {
+  if (profileId === undefined) return CONFIG_LOCK_FILE;
+  if (!isValidMcpProfileId(profileId)) throw new Error('プロファイル ID の形式が正しくありません');
+  return `config-${profileId}.lock`;
+}
+
 /** 設定ファイルのパス */
-export function configFilePath(dir: string): string {
-  return join(dir, CONFIG_FILE);
+export function configFilePath(dir: string, profileId?: string): string {
+  return join(dir, configFileName(profileId));
 }
 
 /** プロセスごとの実行時情報ファイルのパス (複数の Chrome プロファイルが互いを上書きしないように分ける) */
@@ -211,15 +227,21 @@ function writeFileAtomic(dir: string, file: string, content: unknown): void {
 }
 
 /** 設定 (トークン) を読む。無い・シンボリックリンク・壊れている・トークンが不正なら undefined */
-export function readConfig(dir: string): HostConfig | undefined {
-  const parsed = readJsonFile(configFilePath(dir)) as Partial<HostConfig> | undefined;
+export function readConfig(dir: string, profileId?: string): HostConfig | undefined {
+  let file: string;
+  try {
+    file = configFilePath(dir, profileId);
+  } catch {
+    return undefined;
+  }
+  const parsed = readJsonFile(file) as Partial<HostConfig> | undefined;
   if (!parsed || !isValidToken(parsed.token)) return undefined;
   return { token: parsed.token, createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : '' };
 }
 
 /** 設定 (トークン) を書く (既存のファイルは原子的に置き換える)。作成と同じロックの中で書く */
-export function writeConfig(dir: string, config: HostConfig): void {
-  withConfigLock(dir, () => writeFileAtomic(dir, configFilePath(dir), config));
+export function writeConfig(dir: string, config: HostConfig, profileId?: string): void {
+  withConfigLock(dir, () => writeFileAtomic(dir, configFilePath(dir, profileId), config), CONFIG_LOCK_WAIT_MS, profileId);
 }
 
 /** 同期的に待つ (ロックの取得を待つ間だけ使う。イベントループは使わない) */
@@ -265,7 +287,7 @@ function isProcessAlive(pid: number): boolean {
  * 別のロックを退避してしまったときは元に戻す (戻せなければ、退避したファイルは残す)。
  */
 function reclaimStaleConfigLock(lock: string): void {
-  const reapLock = join(dirname(lock), CONFIG_REAP_LOCK_FILE);
+  const reapLock = `${lock}.reap`;
   // 回収は、排他ファイル (config.lock.reap) を取れた 1 プロセスだけが行う。複数の待機者が同時に回収して、新しいロックを誤って退避しないため
   if (!acquireReapLock(reapLock)) return;
   try {
@@ -420,8 +442,8 @@ function publishConfigLock(lock: string, content: LockInfo): boolean {
   return true;
 }
 
-function acquireConfigLock(dir: string, waitMs: number): () => void {
-  const lock = join(dir, CONFIG_LOCK_FILE);
+function acquireConfigLock(dir: string, waitMs: number, profileId?: string): () => void {
+  const lock = join(dir, configLockFileName(profileId));
   const ownerId = randomUUID();
   const content: LockInfo = { pid: process.pid, ownerId, createdAt: new Date().toISOString() };
   const deadline = Date.now() + waitMs;
@@ -437,12 +459,17 @@ function acquireConfigLock(dir: string, waitMs: number): () => void {
 }
 
 /**
- * config.json を書くすべての経路の入口。設定ディレクトリを確かめ、ロックを取ってから action を実行し、必ず解放する。
- * 読み直し・作成・作り直しは、この中で行うこと (ロックの外で書くと、別のプロセスの書き込みと競合するため)。
+ * config.json (または config-<profileId>.json) を書くすべての経路の入口。
+ * 設定ディレクトリを確かめ、ロックを取ってから action を実行し、必ず解放する。
  */
-export function withConfigLock<T>(dir: string, action: () => T, waitMs: number = CONFIG_LOCK_WAIT_MS): T {
+export function withConfigLock<T>(
+  dir: string,
+  action: () => T,
+  waitMs: number = CONFIG_LOCK_WAIT_MS,
+  profileId?: string,
+): T {
   ensureConfigDir(dir);
-  const release = acquireConfigLock(dir, waitMs);
+  const release = acquireConfigLock(dir, waitMs, profileId);
   try {
     return action();
   } finally {
@@ -455,32 +482,33 @@ export function withConfigLock<T>(dir: string, action: () => T, waitMs: number =
  * 無ければ一時ファイルを fsync してから renameSync で置く。有効な設定は上書きしない。
  * 作れなければ例外にし、呼び出し側でトークン無しの待ち受けを防ぐ。
  */
-export function loadOrCreateConfig(dir: string, lockWaitMs: number = CONFIG_LOCK_WAIT_MS): HostConfig {
-  const existing = readConfig(dir);
+export function loadOrCreateConfig(dir: string, lockWaitMs: number = CONFIG_LOCK_WAIT_MS, profileId?: string): HostConfig {
+  const existing = readConfig(dir, profileId);
   if (existing) return existing;
   return withConfigLock(
     dir,
     () => {
-      const again = readConfig(dir);
+      const again = readConfig(dir, profileId);
       if (again) return again;
       const created: HostConfig = { token: generateToken(), createdAt: new Date().toISOString() };
-      writeFileAtomic(dir, configFilePath(dir), created);
+      writeFileAtomic(dir, configFilePath(dir, profileId), created);
       return created;
     },
     lockWaitMs,
+    profileId,
   );
 }
 
 /** トークンを作り直して保存する。旧トークンはこの時点で使えなくなる。runtime-<pid>.json には触らない */
-export function rotateToken(dir: string): HostConfig {
+export function rotateToken(dir: string, profileId?: string): HostConfig {
   const next: HostConfig = { token: generateToken(), createdAt: new Date().toISOString() };
-  writeConfig(dir, next);
+  writeConfig(dir, next, profileId);
   return next;
 }
 
 function isRuntimeInfo(value: unknown, pid: number): value is RuntimeInfo {
   if (typeof value !== 'object' || value === null) return false;
-  const { port, pid: storedPid, startedAt, instanceId } = value as Partial<RuntimeInfo>;
+  const { port, pid: storedPid, startedAt, instanceId, profileId } = value as Partial<RuntimeInfo>;
   return (
     typeof port === 'number' &&
     Number.isInteger(port) &&
@@ -489,7 +517,8 @@ function isRuntimeInfo(value: unknown, pid: number): value is RuntimeInfo {
     storedPid === pid &&
     (startedAt === undefined || typeof startedAt === 'string') &&
     typeof instanceId === 'string' &&
-    instanceId.length > 0
+    instanceId.length > 0 &&
+    (profileId === undefined || isValidMcpProfileId(profileId))
   );
 }
 
@@ -497,7 +526,13 @@ function isRuntimeInfo(value: unknown, pid: number): value is RuntimeInfo {
 export function readRuntime(dir: string, pid: number): RuntimeInfo | undefined {
   const parsed = readJsonFile(runtimeFilePath(dir, pid));
   if (!isRuntimeInfo(parsed, pid)) return undefined;
-  return { port: parsed.port, pid, startedAt: parsed.startedAt ?? '', instanceId: parsed.instanceId };
+  return {
+    port: parsed.port,
+    pid,
+    startedAt: parsed.startedAt ?? '',
+    instanceId: parsed.instanceId,
+    ...(parsed.profileId !== undefined ? { profileId: parsed.profileId } : {}),
+  };
 }
 
 /** 設定ディレクトリ内の全ての実行時情報を読む (読み込み途中で消えたファイルは無視する) */
