@@ -545,3 +545,12 @@ h1{font-size:16px;font-weight:500;margin:0 0 var(--sp-1)}
 .folder-btn i,.acct-btn i{font-size:var(--icon)}
 .search>i,.sort-btn>i,.seg i,.menu-item>i,.option>i,.chip i{font-size:var(--icon-sm)}
 .bar-count,.viewer-count{font-variant-numeric:tabular-nums}
+
+/* AI エージェント連携 (MCP, v86) の設定行・セットアップ案内・URL/トークン表示 */
+.mcp-status{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-2);margin:var(--sp-2) 0}
+.mcp-guide{display:flex;flex-direction:column;gap:var(--sp-2);margin:0 0 var(--sp-3);padding:var(--sp-3);background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-control)}
+.mcp-guide .setting-desc{margin:0}
+.mcp-code-row,.mcp-urls li,.mcp-token{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-2)}
+.mcp-guide code,.mcp-urls code,.mcp-token code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;padding:3px var(--sp-2);background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-control);user-select:all;overflow-wrap:anywhere}
+.mcp-urls ul{list-style:none;margin:var(--sp-1) 0 0;padding:0;display:flex;flex-direction:column;gap:var(--sp-2)}
+.mcp-token .setting-desc{flex-basis:100%;margin:0}

@@ -27,6 +27,16 @@ function localizeErrorDetail(detail: string | undefined, s?: McpBridgeStatus | n
   return t('mcpStatusDisconnected');
 }
 
+/** npm 公開パッケージによる 1 コマンドのホスト登録コマンド */
+const MCP_INSTALL_COMMAND = 'npx postshelf-mcp install';
+
+/** ホスト未登録・接続失敗・非互換ホストなど、初回登録または再登録の案内を出すべき状態か */
+function needsHostSetup(s: McpBridgeStatus | null): boolean {
+  if (!s) return false;
+  if (s.state === 'host_not_installed') return true;
+  return s.state === 'error' && (s.errorMessage === 'connectNative failed' || s.errorMessage === 'incompatible host');
+}
+
 /** 接続の状態を、1 行の文言にする (ポート番号・エラーの詳細は、文言の引数で入れる) */
 function statusText(s: McpBridgeStatus | null): string {
   switch (s?.state) {
@@ -284,18 +294,26 @@ export function McpSection(props: { reloadKey?: number }) {
       {enabled && (
         <>
           <p class="mcp-status" role="status" aria-live="polite">
-            <span class="muted">{t('mcpStatusLabel')}: </span>
+            <span class="muted">{t('mcpStatusLabel')}:</span>
             <strong>{statusText(status)}</strong>
             <button type="button" onClick={() => void reconnect()}>{t('mcpReconnect')}</button>
           </p>
           {shownRotateError && <p class="error" role="alert">{t('mcpStatusError', shownRotateError)}</p>}
-          {status?.state === 'host_not_installed' && (
-            <p class="muted setting-desc">
-              {t('mcpGuideHint')}{' '}
-              <a href={MCP_GUIDE_URL} target="_blank" rel="noopener noreferrer" aria-label={t('mcpGuideLinkAria')}>
-                {t('mcpGuideLink')}
-              </a>
-            </p>
+          {needsHostSetup(status) && (
+            <div class="mcp-guide">
+              <p class="muted setting-desc">
+                {t('mcpGuideHint')}{' '}
+                <a href={MCP_GUIDE_URL} target="_blank" rel="noopener noreferrer" aria-label={t('mcpGuideLinkAria')}>
+                  {t('mcpGuideLink')}
+                </a>
+              </p>
+              <div class="mcp-code-row">
+                <code>{MCP_INSTALL_COMMAND}</code>
+                <button type="button" onClick={() => void copyText('install', MCP_INSTALL_COMMAND)}>
+                  {copied === 'install' ? t('mcpCopied') : t('mcpCopy')}
+                </button>
+              </div>
+            </div>
           )}
 
           <label class="setting">

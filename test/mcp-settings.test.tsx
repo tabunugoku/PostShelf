@@ -124,7 +124,7 @@ describe('AI エージェント連携の設定 (v86)', () => {
     expect(port.value).toBe('17322');
   });
 
-  it('ホストが未登録のときは、案内のリンクを新しいタブで開く形で出す', async () => {
+  it('ホストが未登録のときは、案内のリンクと登録コマンド (コピーボタン付き) を出す', async () => {
     await updateSettings({ mcpBridge: true });
     // ホストの未登録は、接続を試したあとの切断で分かる。接続の依頼の応答も、同じ状態を返す
     const notInstalled = { ok: true, status: { state: 'host_not_installed', port: 17322, urls: [] } };
@@ -136,6 +136,23 @@ describe('AI エージェント連携の設定 (v86)', () => {
     expect(link?.getAttribute('target')).toBe('_blank');
     expect(link?.getAttribute('rel')).toBe('noopener noreferrer');
     expect(link?.getAttribute('aria-label')).toBe(label('mcpGuideLinkAria'));
+    expect($('.mcp-guide code')?.textContent).toBe('npx postshelf-mcp install');
+    const copyBtn = $('.mcp-guide .mcp-code-row button') as HTMLButtonElement | null;
+    expect(copyBtn?.textContent).toBe(label('mcpCopy'));
+    copyBtn?.click();
+    await flush();
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('npx postshelf-mcp install');
+    expect(copyBtn?.textContent).toBe(label('mcpCopied'));
+  });
+
+  it('connectNative failed や incompatible host のエラー時もセットアップ案内と登録コマンドを出す', async () => {
+    await updateSettings({ mcpBridge: true });
+    const failed = { ok: true, status: { state: 'error', port: 17322, urls: [], errorMessage: 'connectNative failed' } };
+    replies.mcpStatus = failed;
+    replies.mcpConnect = failed;
+    await mount();
+    expect($('.mcp-guide a[href]')?.getAttribute('href')).toBe(MCP_GUIDE_URL);
+    expect($('.mcp-guide code')?.textContent).toBe('npx postshelf-mcp install');
   });
 
   it('トークンは既定で隠し、表示と隠すを切り替える', async () => {
