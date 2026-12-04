@@ -420,15 +420,17 @@ function inspectNativeAst(sf, label, { allowed, resolveArg }) {
   const visit = (node) => {
     if (isTypeOnlyNode(node)) return;
 
-    // 0. `chrome` / `globalThis.chrome` / `chrome.runtime` 等の値エスケープ (別名・オブジェクト格納・引数渡し・論理式での値返却等) を禁止
-    if (ts.isIdentifier(node) && node.text === 'chrome') {
+    // 0. `chrome` / `globalThis.chrome` / `chrome.runtime` / グローバルルートの値エスケープを禁止
+    if (ts.isIdentifier(node) && (node.text === 'chrome' || GLOBAL_ROOTS.has(node.text))) {
       const p = node.parent;
       const isNonValueName = (ts.isPropertyAccessExpression(p) && p.name === node)
         || (ts.isPropertyAssignment(p) && p.name === node)
         || (ts.isMethodDeclaration(p) && p.name === node)
-        || (ts.isBindingElement(p) && p.propertyName === node);
+        || (ts.isBindingElement(p) && p.propertyName === node)
+        || (ts.isParameter(p) && p.name === node)
+        || (ts.isVariableDeclaration(p) && p.name === node);
       if (!isNonValueName && !isSafeApiPosition(node)) {
-        errors.push(`${label}: chrome を直接のプロパティ参照以外 (別名・オブジェクト格納・引数渡し等) で参照しています`);
+        errors.push(`${label}: ${node.text} を直接のプロパティ参照以外 (別名・オブジェクト格納・引数渡し等) で参照しています`);
       }
     } else if (
       ts.isPropertyAccessExpression(node)
