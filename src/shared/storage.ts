@@ -110,6 +110,7 @@ export type StorageOpName =
   | 'createFolder'
   | 'updateFolder'
   | 'setBookmarkFolders'
+  | 'patchBookmarkFolders'
   | 'removeBookmark'
   | 'addCollected'
   | 'fillMissing'
@@ -277,9 +278,19 @@ function watchMigration(): void {
   unwatchMigration = () => events.removeListener(listener);
 }
 
+let localMigrationRunner: (() => void) | null = null;
+/** background service worker 自身が移行を再試行できるよう、起動時に登録する (worker から自分への sendMessage は届かないため) */
+export function setLocalMigrationRunner(fn: (() => void) | null): void {
+  localMigrationRunner = fn;
+}
+
 function requestStorageMigration(): void {
   if (recoveryRequested) return;
   recoveryRequested = true;
+  if (localMigrationRunner) {
+    localMigrationRunner();
+    return;
+  }
   void chrome.runtime.sendMessage({ type: 'migrateStorage' }).catch((error) => console.error(error));
 }
 
@@ -823,6 +834,53 @@ export function setBookmarkFoldersOf(
 }
 
 /**
+ * ポストの所属フォルダに差分 (add / remove) を最新データへ排他下で適用する (x.com のポップオーバー用)。
+ * ポップオーバーを開いたあとに MCP や別タブが追加・解除したフォルダを上書きしない。未保存なら新規保存する。
+ */
+export function patchBookmarkFolders(
+  tweetId: string,
+  change: { add?: string[]; remove?: string[] },
+  snapshot: Bookmark['snapshot'],
+): Promise<Bookmark> {
+  const target = scope;
+  if (shouldRelayToBackground()) {
+    return relayStorageOp<Bookmark>('patchBookmarkFolders', { accountId: target, tweetId, change, snapshot });
+  }
+  return patchBookmarkFoldersOf(target, tweetId, change, snapshot);
+}
+
+/** 指定したアカウントでポストの所属フォルダへ差分を適用する (background の代理実行用。scope は使わない) */
+export function patchBookmarkFoldersOf(
+  target: string,
+  tweetId: string,
+  change: { add?: string[]; remove?: string[] },
+  snapshot: Bookmark['snapshot'],
+): Promise<Bookmark> {
+  const isMine = mineOf(target);
+  return serial(async () => {
+    const { folders: all, map } = await readFoldersAndMap([bookmarkKey(target, tweetId)]);
+    const accountFolders = all.filter(isMine);
+    const prev = map[bookmarkKey(target, tweetId)];
+    const removed = collectWithDescendants(accountFolders, change.remove ?? []);
+    const base = (prev?.folderIds ?? []).filter((id) => !removed.has(id));
+    const ids = withAncestors([...base, ...(change.add ?? [])], accountFolders);
+    const nextFolders = ids.includes(INBOX_ID) ? withInboxFolder(all, target) : all;
+    const b: Bookmark = {
+      accountId: target,
+      tweetId,
+      folderIds: ids,
+      savedAt: prev?.savedAt ?? Date.now(),
+      snapshot: keepFullText(prev?.snapshot, snapshot),
+    };
+    await chrome.storage.local.set({
+      [storageKey(target, tweetId)]: b,
+      ...(nextFolders !== all ? { [KEY_FOLDERS]: nextFolders } : {}),
+    });
+    return b;
+  });
+}
+
+/**
  * たたまれた状態の snapshot で保存し直すとき、すでに全文を取れている (truncated が偽で、本文が長い) 保存分の本文を、
  * たたまれた短い本文で上書きしない (v24)。引用は新しい snapshot に無ければ保存分を残す。翻訳の印は採用した本文に合わせる。
  */
@@ -1091,11 +1149,29 @@ export function importData(json: unknown): Promise<number> {
     }
     const legacy = d.version === undefined || d.version < 2;
     const acc = (v: unknown) => (!legacy && isStr(v) && v ? (v === UNKNOWN_ACCOUNT_ID ? v : accountIdOf(v)) : UNKNOWN_ACCOUNT_ID);
-    const folders = d.folders.filter(validFolder).map((f) => cleanFolderLook({ ...f, accountId: acc(f.accountId) }));
+    // 空文字のフォルダ ID を持つ既存 JSON を取り込むときは、アカウントごとに非空の ID を割り当て、parentId と所属参照も張り替える
+    const emptyFolderIdByAccount = new Map<string, string>();
+    const rawFolders = d.folders.filter(validFolder).map((f) => cleanFolderLook({ ...f, accountId: acc(f.accountId) }));
+    for (const f of rawFolders) {
+      if (f.id === '' && !emptyFolderIdByAccount.has(f.accountId)) {
+        emptyFolderIdByAccount.set(f.accountId, newId());
+      }
+    }
+    const remapFolderId = (accountId: string, id: string): string =>
+      id === '' ? (emptyFolderIdByAccount.get(accountId) ?? id) : id;
+    const folders = rawFolders.map((f) => {
+      const id = remapFolderId(f.accountId, f.id);
+      const parentId = f.parentId === '' ? emptyFolderIdByAccount.get(f.accountId) : f.parentId;
+      return { ...f, id, ...(parentId !== undefined ? { parentId } : {}) };
+    });
     // 保存時と同じ規則で所属を整える ([] / 'all' は「未分類」に)。件数と中身は変えない
     const bookmarks = d.bookmarks
       .filter(validBookmark)
-      .map((b) => ({ ...b, folderIds: normalizeFolderIds(b.folderIds), snapshot: cleanSnapshot(b.snapshot), accountId: acc(b.accountId) }));
+      .map((b) => {
+        const accountId = acc(b.accountId);
+        const remapped = b.folderIds.map((id) => remapFolderId(accountId, id)).filter((id) => id !== '');
+        return { ...b, folderIds: normalizeFolderIds(remapped), snapshot: cleanSnapshot(b.snapshot), accountId };
+      });
     const curFolders = new Map((await readAllFolders()).map((f) => [bookmarkKey(f.accountId ?? UNKNOWN_ACCOUNT_ID, f.id), f]));
     for (const f of folders) curFolders.set(bookmarkKey(f.accountId, f.id), f);
     const repairedFolders = sanitizeParents([...curFolders.values()]);

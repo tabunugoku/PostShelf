@@ -2,7 +2,7 @@ import { CONTROL_HEIGHT, FONT_STACK, POPOVER_SHADOW, RADIUS_CARD, RADIUS_CONTROL
 import { queryFirst } from '../shared/selectors';
 import { jaWrapRule, t, uiLang } from '../shared/strings';
 import { extractTweet, tweetIdOf } from './snapshot';
-import { getBookmark, listFolders, removeBookmark, setBookmarkFolders } from '../shared/storage';
+import { getBookmark, listFolders, patchBookmarkFolders, removeBookmark } from '../shared/storage';
 import { displayName, isBuiltinFolder } from '../shared/models';
 import { xTheme } from './theme';
 import { createFolderPicker, divider, iconButton } from '../shared/folderPicker';
@@ -187,11 +187,24 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   };
   const saveNow = async () => {
     if (getCurrentAccount()?.id !== account?.id) return closePopovers(); // 開いている間にアカウントが切り替わった
-    await setBookmarkFolders(tweetId, [...selected], snapshot); // 「未分類」だけでも保存する (保存の解除は「PostShelf から外す」だけ)
+    const added = [...selected].filter((id) => !chosen.has(id));
+    const removed = [...chosen].filter((id) => !selected.has(id));
+    const prevChosen = chosen;
+    chosen = new Set(selected);
+    let saved;
+    try {
+      // 開いたあとに MCP や別タブが行った追加・解除を上書きしないよう、今回のクリック差分だけを最新データへ排他下で適用する
+      saved = await patchBookmarkFolders(tweetId, { add: added, remove: removed }, snapshot);
+    } catch (error) {
+      chosen = prevChosen;
+      throw error;
+    }
     isSaved = true;
     showUnsave(true);
-    const added = [...selected].filter((id) => !chosen.has(id));
-    chosen = new Set(selected);
+    selected.clear();
+    for (const id of saved.folderIds) selected.add(id);
+    chosen = new Set(saved.folderIds);
+    picker.sync();
     if (account) requestCache(tweetId, account.id); // キャッシュがオンなら、background が画像を取得して保存する
     if (account && snapshot.truncated) requestFullText(tweetId, account.id); // たたまれた状態で保存したとき: 設定がオンなら、background が全文を取る (v24)
     // 連動モード (設定オンのときだけ): PostShelf の保存有無に X のブックマークを合わせる

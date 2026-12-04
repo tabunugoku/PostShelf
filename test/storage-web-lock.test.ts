@@ -127,14 +127,83 @@ it('x.com からのフォルダ作成と MCP からのフォルダ作成が同�
   expect(names).toContain('MCP の棚');
 });
 
-it('storageOp の送信元検査は、自拡張の x.com / twitter.com タブと自拡張ページだけを許可する', () => {
+it('storageOp の送信元検査は、自拡張の x.com / twitter.com タブだけを許可する (T7-r2 Low 6)', () => {
   const selfId = 'aglgbnegdnodlmbmlfmaagjkneokagnc';
   expect(isTrustedStorageSender({ id: selfId, url: 'https://x.com/home', tab: { id: 1 } as any }, selfId)).toBe(true);
   expect(isTrustedStorageSender({ id: selfId, url: 'https://twitter.com/i/bookmarks', tab: { id: 2 } as any }, selfId)).toBe(true);
-  expect(isTrustedStorageSender({ id: selfId, url: `chrome-extension://${selfId}/manager.html` }, selfId)).toBe(true);
+  expect(isTrustedStorageSender({ id: selfId, url: `chrome-extension://${selfId}/manager.html` }, selfId)).toBe(false);
   expect(isTrustedStorageSender({ id: 'other-ext', url: 'https://x.com/home', tab: { id: 1 } as any }, selfId)).toBe(false);
   expect(isTrustedStorageSender({ id: selfId, url: 'https://example.com/', tab: { id: 1 } as any }, selfId)).toBe(false);
   expect(isTrustedStorageSender({ id: selfId, url: 'https://x.com/home' }, selfId)).toBe(false);
+});
+
+it('patchBookmarkFolders は、ポップオーバーを開いたあとに MCP が追加・解除したフォルダを上書きせず差分だけ適用する (T7-r2 Medium 1)', async () => {
+  data.folders = [
+    { id: 'sample_f1', accountId: 'sample_a', name: '棚1', icon: 'ti-folder', order: 0 },
+    { id: 'sample_f2', accountId: 'sample_a', name: '棚2', icon: 'ti-folder', order: 1 },
+    { id: 'sample_f3', accountId: 'sample_a', name: '棚3', icon: 'ti-folder', order: 2 },
+  ];
+  const snap = bookmark('t1', 'sample_a', ['sample_f1'], 10).snapshot;
+  seedBookmarks(data, [bookmark('t1', 'sample_a', ['sample_f1'], 10)]);
+  // ポップオーバーが開いている間に MCP が f2 を追加し、f1 を解除する
+  await storage.changeFoldersOf('sample_a', ['t1'], { add: ['sample_f2'], remove: ['sample_f1'] });
+  // ユーザーはポップオーバーで f3 だけをクリックして追加する (差分は add:['sample_f3'])
+  const saved = await storage.patchBookmarkFolders('t1', { add: ['sample_f3'], remove: [] }, snap);
+  expect([...saved.folderIds].sort()).toEqual(['sample_f2', 'sample_f3']);
+});
+
+it('handleStorageOp は不正な入れ子 snapshot やコロン付きキー ID を拒否する (T7-r2 Low 6)', async () => {
+  const badKey = await handleStorageOp('removeBookmark', { accountId: 'bad:acc', tweetId: '1' });
+  expect(badKey.ok).toBe(false);
+  const badUrl = await handleStorageOp('setBookmarkFolders', {
+    accountId: 'sample_a',
+    tweetId: '1',
+    folderIds: [],
+    snapshot: { text: 'a', author: 'b', handle: '@c', media: [], url: 'javascript:alert(1)' },
+  });
+  expect(badUrl.ok).toBe(false);
+});
+
+it('setLocalMigrationRunner が登録されていれば、ensureMigrated の再試行は sendMessage を使わず直接呼ぶ (T7-r2 Medium 3)', async () => {
+  const sendSpy = vi.fn(async () => undefined);
+  (chrome.runtime as any).sendMessage = sendSpy;
+  await chrome.storage.local.set({ schemaVersion: 2, folders: [], bookmarks: {} });
+  let localCalled = 0;
+  storage.setLocalMigrationRunner(() => {
+    localCalled++;
+    void chrome.storage.local.set({ schemaVersion: 3 }).then(() => chrome.storage.local.remove('bookmarks'));
+  });
+  try {
+    await storage.exportData();
+    expect(localCalled).toBe(1);
+    expect(sendSpy).not.toHaveBeenCalled();
+  } finally {
+    storage.setLocalMigrationRunner(null);
+  }
+});
+
+it('importData は空文字のフォルダ ID に非空 ID を割り当て、parentId とポストの folderIds も更新する (T7-r2 Low 9)', async () => {
+  const count = await storage.importData({
+    app: 'PostShelf',
+    version: 2,
+    exportedAt: 1,
+    accounts: [{ id: 'sample_a', handle: 'sample_a', lastSeenAt: 10 }],
+    folders: [
+      { id: '', accountId: 'sample_a', name: '空IDの親', icon: 'ti-folder', order: 0 },
+      { id: 'child_1', accountId: 'sample_a', name: '子フォルダ', icon: 'ti-folder', order: 0, parentId: '' },
+    ],
+    bookmarks: [bookmark('50', 'sample_a', [''], 100)],
+  });
+  expect(count).toBe(1);
+  const folders = await storage.listFoldersOf('sample_a');
+  const parent = folders.find((f) => f.name === '空IDの親');
+  const child = folders.find((f) => f.id === 'child_1');
+  expect(parent?.id).toBeTruthy();
+  expect(parent?.id).not.toBe('');
+  expect(child?.parentId).toBe(parent?.id);
+  const bm = await storage.getBookmarkOf('sample_a', '50');
+  expect(bm?.folderIds).toContain(parent?.id);
+  expect(bm?.folderIds).not.toContain('');
 });
 
 it('navigator.locks が無いときは、そのまま書き込む (jsdom などの環境)', async () => {

@@ -4,11 +4,13 @@
  * MCP からの書き込みと content script からの保存・削除・フォルダ作成が並行しても、読み出しと書き込みが重ならない。
  */
 import type { Bookmark } from '../shared/models';
+import { isValidMcpId } from '../shared/mcpprotocol';
 import {
   addCollected,
   createFolderOf,
   fillMissing,
   noteAccount,
+  patchBookmarkFoldersOf,
   refreshFullText,
   removeBookmarkOf,
   setBookmarkFoldersOf,
@@ -24,18 +26,58 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
 const isStr = (v: unknown): v is string => typeof v === 'string';
+const isOptStr = (v: unknown): v is string | undefined => v === undefined || isStr(v);
+const isOptNullableStr = (v: unknown): v is string | null | undefined => v === undefined || v === null || isStr(v);
+const isStrArray = (v: unknown): v is string[] => Array.isArray(v) && v.every(isStr);
+const X_STATUS_URL = /^https:\/\/(x|twitter)\.com\//i;
 
-/** 自拡張の content script (x.com / twitter.com) または自拡張のページからの依頼だけを許可する */
+/** manifest の content_scripts (https://x.com/*・https://twitter.com/*) のタブから来た自拡張の依頼だけを許可する */
 export function isTrustedStorageSender(sender: chrome.runtime.MessageSender, selfId: string): boolean {
   if (!selfId || sender.id !== selfId) return false;
-  if (typeof sender.url !== 'string') return false;
+  if (sender.tab === undefined || typeof sender.url !== 'string') return false;
   try {
     const u = new URL(sender.url);
-    if (u.protocol === 'chrome-extension:' && u.host === selfId) return true;
-    return u.protocol === 'https:' && (u.hostname === 'x.com' || u.hostname === 'twitter.com') && sender.tab !== undefined;
+    return u.protocol === 'https:' && (u.hostname === 'x.com' || u.hostname === 'twitter.com');
   } catch {
     return false;
   }
+}
+
+/** Bookmark['snapshot'] の必須項目と型を検証する */
+function isValidSnapshot(v: unknown): v is Bookmark['snapshot'] {
+  if (!isRecord(v)) return false;
+  return (
+    isStr(v.text)
+    && isStr(v.author)
+    && isStr(v.handle)
+    && isStr(v.url) && X_STATUS_URL.test(v.url)
+    && isStrArray(v.media)
+    && isOptStr(v.avatar)
+    && isOptStr(v.createdAt)
+    && isOptStr(v.videoPoster)
+    && (v.hasVideo === undefined || typeof v.hasVideo === 'boolean')
+    && (v.hasLink === undefined || typeof v.hasLink === 'boolean')
+    && (v.truncated === undefined || typeof v.truncated === 'boolean')
+    && (v.translated === undefined || v.translated === true)
+    && (v.segments === undefined || Array.isArray(v.segments))
+    && (v.quote === undefined || isRecord(v.quote))
+  );
+}
+
+/** fillMissing の 1 要素の snapshot (FillView) の型を検証する */
+function isValidFillView(v: unknown): boolean {
+  if (!isRecord(v)) return false;
+  return (
+    isOptStr(v.author)
+    && isOptStr(v.handle)
+    && isOptStr(v.avatar)
+    && (v.media === undefined || isStrArray(v.media))
+    && (v.hasVideo === undefined || typeof v.hasVideo === 'boolean')
+    && (v.hasLink === undefined || typeof v.hasLink === 'boolean')
+    && isOptStr(v.videoPoster)
+    && isOptStr(v.createdAt)
+    && (v.quote === undefined || isRecord(v.quote))
+  );
 }
 
 /** 代理実行する操作の本体。service worker 内で実行することで、MCP・管理画面と同じロックに入る */
@@ -57,11 +99,35 @@ export async function handleStorageOp(op: unknown, payload: unknown): Promise<St
 async function dispatchStorageOp(op: StorageOpName, p: Record<string, unknown>): Promise<unknown> {
   switch (op) {
     case 'createFolder': {
-      if (!isStr(p.accountId) || !isRecord(p.input) || !isStr(p.input.name)) throw new Error('invalid createFolder');
-      return createFolderOf(p.accountId, p.input as { name: string; icon?: string; color?: string; parentId?: string });
+      if (
+        !isValidMcpId(p.accountId)
+        || !isRecord(p.input)
+        || !isStr(p.input.name)
+        || !isOptStr(p.input.icon)
+        || !isOptStr(p.input.color)
+        || !isOptStr(p.input.parentId)
+      ) {
+        throw new Error('invalid createFolder');
+      }
+      return createFolderOf(p.accountId, {
+        name: p.input.name,
+        ...(p.input.icon !== undefined ? { icon: p.input.icon } : {}),
+        ...(p.input.color !== undefined ? { color: p.input.color } : {}),
+        ...(p.input.parentId !== undefined ? { parentId: p.input.parentId } : {}),
+      });
     }
     case 'updateFolder': {
-      if (!isStr(p.accountId) || !isStr(p.id) || !isRecord(p.patch)) throw new Error('invalid updateFolder');
+      if (
+        !isValidMcpId(p.accountId)
+        || !isStr(p.id) || p.id === ''
+        || !isRecord(p.patch)
+        || !isOptStr(p.patch.name)
+        || !isOptStr(p.patch.icon)
+        || !isOptNullableStr(p.patch.color)
+        || !isOptNullableStr(p.patch.parentId)
+      ) {
+        throw new Error('invalid updateFolder');
+      }
       return updateFolderOf(
         p.accountId,
         p.id,
@@ -70,27 +136,49 @@ async function dispatchStorageOp(op: StorageOpName, p: Record<string, unknown>):
     }
     case 'setBookmarkFolders': {
       if (
-        !isStr(p.accountId) || !isStr(p.tweetId)
-        || !Array.isArray(p.folderIds) || !p.folderIds.every(isStr)
-        || !isRecord(p.snapshot)
+        !isValidMcpId(p.accountId)
+        || !isValidMcpId(p.tweetId)
+        || !isStrArray(p.folderIds)
+        || !isValidSnapshot(p.snapshot)
       ) {
         throw new Error('invalid setBookmarkFolders');
       }
-      return setBookmarkFoldersOf(
+      return setBookmarkFoldersOf(p.accountId, p.tweetId, p.folderIds, p.snapshot);
+    }
+    case 'patchBookmarkFolders': {
+      if (
+        !isValidMcpId(p.accountId)
+        || !isValidMcpId(p.tweetId)
+        || !isRecord(p.change)
+        || (p.change.add !== undefined && !isStrArray(p.change.add))
+        || (p.change.remove !== undefined && !isStrArray(p.change.remove))
+        || !isValidSnapshot(p.snapshot)
+      ) {
+        throw new Error('invalid patchBookmarkFolders');
+      }
+      return patchBookmarkFoldersOf(
         p.accountId,
         p.tweetId,
-        p.folderIds as string[],
-        p.snapshot as unknown as Bookmark['snapshot'],
+        {
+          ...(p.change.add ? { add: p.change.add as string[] } : {}),
+          ...(p.change.remove ? { remove: p.change.remove as string[] } : {}),
+        },
+        p.snapshot,
       );
     }
     case 'removeBookmark': {
-      if (!isStr(p.accountId) || !isStr(p.tweetId)) throw new Error('invalid removeBookmark');
+      if (!isValidMcpId(p.accountId) || !isValidMcpId(p.tweetId)) throw new Error('invalid removeBookmark');
       await removeBookmarkOf(p.accountId, p.tweetId);
       return undefined;
     }
     case 'addCollected': {
-      if (!isStr(p.accountId) || !Array.isArray(p.items)) throw new Error('invalid addCollected');
-      const startedAt = typeof p.startedAt === 'number' ? p.startedAt : Date.now();
+      if (!isValidMcpId(p.accountId) || !Array.isArray(p.items)) throw new Error('invalid addCollected');
+      for (const item of p.items) {
+        if (!isRecord(item) || !isValidMcpId(item.tweetId) || (item.snapshot !== undefined && !isValidSnapshot(item.snapshot))) {
+          throw new Error('invalid addCollected item');
+        }
+      }
+      const startedAt = typeof p.startedAt === 'number' && Number.isFinite(p.startedAt) ? p.startedAt : Date.now();
       return addCollected(
         p.items as { tweetId: string; snapshot?: Bookmark['snapshot'] }[],
         startedAt,
@@ -98,11 +186,23 @@ async function dispatchStorageOp(op: StorageOpName, p: Record<string, unknown>):
       );
     }
     case 'fillMissing': {
-      if (!isStr(p.accountId) || !Array.isArray(p.items)) throw new Error('invalid fillMissing');
+      if (!isValidMcpId(p.accountId) || !Array.isArray(p.items)) throw new Error('invalid fillMissing');
+      for (const item of p.items) {
+        if (!isRecord(item) || !isValidMcpId(item.tweetId) || (item.snapshot !== undefined && !isValidFillView(item.snapshot))) {
+          throw new Error('invalid fillMissing item');
+        }
+      }
       return fillMissing(p.items as FillItem[], p.accountId);
     }
     case 'refreshFullText': {
-      if (!isStr(p.accountId) || !isStr(p.tweetId) || !isRecord(p.full) || !isStr(p.full.text)) {
+      if (
+        !isValidMcpId(p.accountId)
+        || !isValidMcpId(p.tweetId)
+        || !isRecord(p.full)
+        || !isStr(p.full.text)
+        || (p.full.segments !== undefined && !Array.isArray(p.full.segments))
+        || (p.full.translated !== undefined && p.full.translated !== true)
+      ) {
         throw new Error('invalid refreshFullText');
       }
       return refreshFullText(
@@ -112,9 +212,23 @@ async function dispatchStorageOp(op: StorageOpName, p: Record<string, unknown>):
       );
     }
     case 'noteAccount': {
-      if (!isRecord(p.input) || !isStr(p.input.handle)) throw new Error('invalid noteAccount');
-      const now = typeof p.now === 'number' ? p.now : Date.now();
-      return noteAccount(p.input as { handle: string; displayName?: string; avatar?: string }, now);
+      if (
+        !isRecord(p.input)
+        || !isStr(p.input.handle)
+        || !isOptStr(p.input.displayName)
+        || !isOptStr(p.input.avatar)
+      ) {
+        throw new Error('invalid noteAccount');
+      }
+      const now = typeof p.now === 'number' && Number.isFinite(p.now) ? p.now : Date.now();
+      return noteAccount(
+        {
+          handle: p.input.handle,
+          ...(p.input.displayName !== undefined ? { displayName: p.input.displayName } : {}),
+          ...(p.input.avatar !== undefined ? { avatar: p.input.avatar } : {}),
+        },
+        now,
+      );
     }
     default:
       throw new Error('unknown storage operation');

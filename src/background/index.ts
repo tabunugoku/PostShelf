@@ -1,7 +1,7 @@
 import { applyActionMode, openManagerTab } from '../shared/panel';
 import { getSettings, onSettingsChanged, type ActionMode } from '../shared/settings';
 import { afterPostsRemoved, cachePostById } from '../shared/cacheops';
-import { runStorageMigration } from '../shared/storage';
+import { runStorageMigration, setLocalMigrationRunner } from '../shared/storage';
 import { AUTO_CAP, FullTextQueue, MANUAL_CAP, cleanupAtStartup, cleanupLegacyTabs, manualItems } from './fulltext';
 import { McpBridge } from './mcpbridge';
 import { isTrustedControlSender } from './mcpsender';
@@ -18,6 +18,8 @@ const fullText = new FullTextQueue();
 const migrateStorage = () => {
   void runStorageMigration().catch((error) => console.error(error));
 };
+// service worker 自身の ensureMigrated から再試行するときは、sendMessage ではなく直接 runStorageMigration を呼ぶ
+setLocalMigrationRunner(migrateStorage);
 migrateStorage();
 // 前回の閉じ忘れのタブを閉じる。終わる前に新しい取得が始まると、古い running の記録の更新が新しい状態を上書きするので、
 // 取得・停止の依頼はこの完了を待ってから処理する (失敗しても受け付けは止めない)
