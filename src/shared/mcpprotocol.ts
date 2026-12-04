@@ -32,12 +32,6 @@ export const MCP_RPC_TIMEOUT_MS = 10_000;
 export const MCP_HOST_TO_EXT_MAX_BYTES = 1024 * 1024;
 
 /**
- * 拡張 → ホストの分割応答 (`rpc_chunk`) 1 チャンクの文字数上限。
- * 拡張 → ホストの 64 MB 上限に対し、UTF-8 最悪 3 バイト/文字＋JSON エスケープでも十分収まる大きさにする。
- */
-export const MCP_EXPORT_CHUNK_CHARS = 4_000_000;
-
-/**
  * 全件書き出し (`postshelf://export`) の JSON の UTF-8 バイト数の上限 (100 MiB)。
  * JSON-RPC 応答でエスケープされても stdio 中継の 256 MiB 上限に収まるよう、拡張側とホスト側で同じ上限を共有する。
  */

@@ -15,7 +15,6 @@ import {
   MCP_SEARCH_MAX_LIMIT,
   MCP_WRITE_MAX_POSTS,
   isValidMcpId,
-  isValidMcpProfileId,
   type ExtensionToHostMessage,
   type HostToExtensionMessage,
   type McpAccountSummary,
@@ -29,7 +28,7 @@ import {
   type McpSearchPostsResult,
   type McpSegment,
 } from '../shared/mcpprotocol';
-import { getSettings, onSettingsChanged, withSettingsLock, type Settings } from '../shared/settings';
+import { getOrCreateMcpProfileId, getSettings, onSettingsChanged, withSettingsLock, type Settings } from '../shared/settings';
 import type { Segment } from '../shared/segments';
 import {
   FolderOpError,
@@ -167,9 +166,6 @@ class RpcFailure extends Error {
 const RESPONSE_TOO_LARGE_MESSAGE = 'Response exceeds Native Messaging size limit';
 const EXPORT_TOO_LARGE_MESSAGE = 'Export data exceeds the 100 MiB MCP limit; use search_posts with pagination or manual export in PostShelf settings';
 
-/** Chrome プロファイルごとの識別子を置く storage キー (秘密情報ではない。exportData() には含まれない) */
-const KEY_MCP_PROFILE_ID = 'mcpProfileId';
-
 const configMessage = (s: Settings, requestId: string, profileId: string): ExtensionToHostMessage => ({
   type: 'config',
   requestId,
@@ -219,44 +215,44 @@ function parseHostMessage(raw: unknown): HostToExtensionMessage | null {
 }
 
 /** 文字列のとき、そのまま返す。空の文字列は無いものとして INVALID_PARAMS にする */
-function optionalString(v: unknown, name: string): string | undefined {
+function optionalString(v: unknown): string | undefined {
   if (v === undefined) return undefined;
   if (typeof v !== 'string' || v === '') throw invalid();
   return v;
 }
 
 /** 検索語など、空でもよい文字列 (空は絞り込みなし) */
-function optionalText(v: unknown, name: string): string | undefined {
+function optionalText(v: unknown): string | undefined {
   if (v === undefined) return undefined;
   if (typeof v !== 'string') throw invalid();
   return v;
 }
 
-function optionalBoolean(v: unknown, name: string): boolean | undefined {
+function optionalBoolean(v: unknown): boolean | undefined {
   if (v === undefined) return undefined;
   if (typeof v !== 'boolean') throw invalid();
   return v;
 }
 
 /** accountId / tweetId の形。空や「:」を含むと、保存のキー (bm:<accountId>:<tweetId>) を壊すので拒否する */
-function requireId(v: unknown, name: string): string {
+function requireId(v: unknown): string {
   if (!isValidMcpId(v)) throw invalid();
   return v;
 }
 
-function optionalId(v: unknown, name: string): string | undefined {
-  return v === undefined ? undefined : requireId(v, name);
+function optionalId(v: unknown): string | undefined {
+  return v === undefined ? undefined : requireId(v);
 }
 
 /** 1 件以上の文字列の配列 (空配列や空の要素は拒否する) */
-function requireStringArray(v: unknown, name: string): string[] {
+function requireStringArray(v: unknown): string[] {
   if (!Array.isArray(v) || v.length === 0 || !v.every((x) => typeof x === 'string' && x !== '')) throw invalid();
   return v as string[];
 }
 
-function requireIdArray(v: unknown, name: string): string[] {
-  const ids = requireStringArray(v, name);
-  ids.forEach((id) => requireId(id, name));
+function requireIdArray(v: unknown): string[] {
+  const ids = requireStringArray(v);
+  ids.forEach((id) => requireId(id));
   return ids;
 }
 
@@ -306,8 +302,8 @@ function parseCursor(v: unknown): number {
 // ISO 8601 の日付 (時刻と時差は省略してよい)。Date.parse は他の書式も通すので、先に形を確かめる
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
 
-/** since / until は ISO 8601 の日時。解釈できなければ INVALID_PARAMS */
-function parseDate(v: unknown, name: string): number | undefined {
+/** since / until は ISO 8601 の日時。解釈できなければ INVALID_PARAMS。日付のみの until はその日 (UTC 23:59:59.999) まで含める */
+function parseDate(v: unknown, inclusiveDayEnd = false): number | undefined {
   if (v === undefined) return undefined;
   if (typeof v !== 'string' || !ISO_DATE_PATTERN.test(v)) throw invalid();
   // Date.parse は 2026-02-31 を 3 月 3 日へ繰り上げるので、年月日が実在する暦日かを先に確かめる。
@@ -320,15 +316,19 @@ function parseDate(v: unknown, name: string): number | undefined {
   }
   const t = Date.parse(v);
   if (Number.isNaN(t)) throw invalid();
-  return t;
+  return inclusiveDayEnd && v.length === 10 ? t + 86_400_000 - 1 : t;
 }
 
 /** 投稿者の絞り込み: 表示名かハンドルに、検索語 (小文字・@ なし) を含むか */
 const matchesAuthor = (b: Bookmark, author: string): boolean =>
   b.snapshot.author.toLowerCase().includes(author) || b.snapshot.handle.toLowerCase().includes(author);
 
-/** 投稿の日時 (since / until の比べ方)。投稿日時が無いポストは保存日時で比べる */
-const postTime = (b: Bookmark): number => (b.snapshot.createdAt ? Date.parse(b.snapshot.createdAt) : b.savedAt);
+/** 投稿の日時 (since / until の比べ方)。投稿日時が無い・解釈できないポストは保存日時で比べる */
+const postTime = (b: Bookmark): number => {
+  if (!b.snapshot.createdAt) return b.savedAt;
+  const parsed = Date.parse(b.snapshot.createdAt);
+  return Number.isNaN(parsed) ? b.savedAt : parsed;
+};
 
 /** 画像か動画があるか。動画だけのポストも「メディアあり」として数える */
 const hasAnyMedia = (s: Snapshot): boolean => s.media.length > 0 || s.hasVideo === true;
@@ -461,8 +461,9 @@ export class McpBridge {
    * 古いトークンは、ホストが新しいものを返すまで持たない。作り直し中は、もう一度は頼まない。
    */
   rotateToken(): Promise<boolean> {
-    // 作り直しの開始を、呼び出しの時点で旧トークンの RPC に伝える (ロック待ちの書き込みが旧トークンのまま確定しないように)
-    if (this.session) this.session.tokenEpoch += 1;
+    // 実行可能 (接続・準備完了・作り直し中でない) な場合だけ同期的に世代を進め、ロック待ちの旧トークン書き込みを止める。
+    // 準備未完や作り直し中で拒否される呼び出しでは世代を進めず、実行中の RPC を巻き添えにしない
+    if (this.session && this.session.ready && !this.rotation) this.session.tokenEpoch += 1;
     // 確認から送出までを設定のロックの中で行う。オフや構成変更が確定したあとに rotate_token が送られる窓を作らない
     return this.run(() => withSettingsLock(async () => {
       const session = this.session;
@@ -576,7 +577,6 @@ export class McpBridge {
     }));
   }
 
-  /** 設定を確かめて、つなぐ。オフ・権限なしのときは、つながずに状態だけを決める */
   /** 接続の開始。設定の確認から、ホストの起動 (connectNative) までを、設定のロックの中で行う (設定オフと並行して古い起動をしないため) */
   private open(): Promise<void> {
     return withSettingsLock(() => this.openLocked());
@@ -634,20 +634,9 @@ export class McpBridge {
 
   private async ensureProfileId(): Promise<string | undefined> {
     if (this.profileId) return this.profileId;
-    try {
-      const stored = (await chrome.storage?.local?.get?.(KEY_MCP_PROFILE_ID))?.[KEY_MCP_PROFILE_ID];
-      if (isValidMcpProfileId(stored)) {
-        this.profileId = stored;
-        return stored;
-      }
-      const generated = globalThis.crypto?.randomUUID?.();
-      if (!isValidMcpProfileId(generated)) return undefined;
-      await chrome.storage?.local?.set?.({ [KEY_MCP_PROFILE_ID]: generated });
-      this.profileId = generated;
-      return generated;
-    } catch {
-      return undefined;
-    }
+    const id = await getOrCreateMcpProfileId();
+    if (id) this.profileId = id;
+    return id;
   }
 
   /** 送る直前の最新の設定で config を送る。同じ構成は送らない。権限が無ければ閉じる */
@@ -1035,12 +1024,12 @@ export class McpBridge {
       case 'list_accounts':
         return { accounts: await this.listAccountSummaries() };
       case 'list_folders':
-        return { folders: await this.listFolderSummaries(optionalId(p.accountId, 'accountId')) };
+        return { folders: await this.listFolderSummaries(optionalId(p.accountId)) };
       case 'search_posts':
         return this.searchPosts(p);
       case 'get_post': {
-        const accountId = requireId(p.accountId, 'accountId');
-        const tweetId = requireId(p.tweetId, 'tweetId');
+        const accountId = requireId(p.accountId);
+        const tweetId = requireId(p.tweetId);
         return { post: await this.getPost(accountId, tweetId) };
       }
       case 'export_data':
@@ -1082,14 +1071,14 @@ export class McpBridge {
   }
 
   private async searchPosts(p: Record<string, unknown>): Promise<McpSearchPostsResult> {
-    const accountId = optionalId(p.accountId, 'accountId');
-    const folderId = optionalString(p.folderId, 'folderId');
-    const query = optionalText(p.query, 'query')?.toLowerCase();
-    const author = optionalText(p.author, 'author')?.replace(/^@/, '').toLowerCase();
-    const since = parseDate(p.since, 'since');
-    const until = parseDate(p.until, 'until');
+    const accountId = optionalId(p.accountId);
+    const folderId = optionalString(p.folderId);
+    const query = optionalText(p.query)?.toLowerCase();
+    const author = optionalText(p.author)?.replace(/^@/, '').toLowerCase();
+    const since = parseDate(p.since);
+    const until = parseDate(p.until, true);
     if (since !== undefined && until !== undefined && since > until) throw invalid();
-    const hasMedia = optionalBoolean(p.hasMedia, 'hasMedia');
+    const hasMedia = optionalBoolean(p.hasMedia);
     const limit = normalizeLimit(p.limit);
     const offset = parseCursor(p.cursor);
 
@@ -1140,12 +1129,12 @@ export class McpBridge {
   private async createFolder(session: Session, p: Record<string, unknown>, ctx: RpcContext): Promise<McpFolderSummary> {
     const guard = this.writeGuard(session, ctx);
     await guard();
-    const accountId = requireId(p.accountId, 'accountId');
-    const name = optionalString(p.name, 'name');
+    const accountId = requireId(p.accountId);
+    const name = optionalString(p.name);
     if (name === undefined) throw invalid();
-    const parentId = optionalString(p.parentId, 'parentId');
-    const icon = optionalString(p.icon, 'icon');
-    const color = optionalString(p.color, 'color');
+    const parentId = optionalString(p.parentId);
+    const icon = optionalString(p.icon);
+    const color = optionalString(p.color);
     if (parentId) {
       const folders = await listFoldersOf(accountId);
       if (!folders.some((f) => f.id === parentId && f.id !== INBOX_ID)) {
@@ -1168,9 +1157,9 @@ export class McpBridge {
   ): Promise<McpChangeFoldersResult> {
     const guard = this.writeGuard(session, ctx);
     await guard();
-    const accountId = requireId(p.accountId, 'accountId');
-    const tweetIds = requireIdArray(p.tweetIds, 'tweetIds');
-    const folderIds = requireStringArray(p.folderIds, 'folderIds');
+    const accountId = requireId(p.accountId);
+    const tweetIds = requireIdArray(p.tweetIds);
+    const folderIds = requireStringArray(p.folderIds);
     if (tweetIds.length > MCP_WRITE_MAX_POSTS) {
       throw new RpcFailure('INVALID_PARAMS');
     }

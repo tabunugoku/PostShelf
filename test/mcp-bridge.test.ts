@@ -1819,4 +1819,72 @@ describe('T7 最終レビューの回帰テスト', () => {
     expect(bridge.getStatus().state).toBe('connected');
     expect(bridge.getStatus().rotateError).toBe('disk full');
   });
+
+  it('ready 未到達で拒否された rotateToken は tokenEpoch を進めず実行中の RPC を止めない (Opus M3)', async () => {
+    await updateSettings({ mcpBridge: true, mcpPort: 17322 });
+    const { deps, ports, state } = setup();
+    const bridge = new McpBridge(deps);
+    await connectListening(bridge, ports);
+    // ポート変更を始めて ready=false (構成反映待ち) にする
+    const nextSettings = await updateSettings({ mcpPort: 17323 });
+    state.settingsCb?.(nextSettings);
+    await flush();
+    // ready=false のため rotateToken は拒否され、世代も進まない
+    expect(await bridge.rotateToken()).toBe(false);
+    // 構成反映が完了すれば通常の RPC がそのまま通る
+    const configs = ports[0].posted.filter((m) => m.type === 'config');
+    const cfg2 = configs[configs.length - 1]?.requestId;
+    ports[0].emit({
+      type: 'host_status',
+      requestId: cfg2,
+      state: 'listening',
+      port: 17323,
+      urls: ['http://127.0.0.1:17323/mcp'],
+      token: 'sample-token-0001',
+    });
+    await flush();
+    ports[0].emit({ type: 'rpc_request', id: 'after-refused-rot', method: 'list_accounts', params: {} });
+    await flush();
+    expect(ports[0].posted.some((m) => m.type === 'rpc_response' && m.id === 'after-refused-rot' && m.ok === true)).toBe(true);
+  });
+
+  it('search_posts の日付絞り込みは壊れた createdAt で savedAt にフォールバックし、日付のみ until はその日の終わりまで含める (Opus L1)', async () => {
+    await updateSettings({ mcpBridge: true, mcpPort: 17322 });
+    await storage.setBookmarkFolders('d1', [], {
+      text: '架空日付テスト1',
+      author: 'Sample',
+      handle: '@sample',
+      media: [],
+      url: 'https://x.com/sample/status/d1',
+      createdAt: '2026-01-31T15:30:00.000Z',
+    });
+    const savedAt = Date.parse('2026-01-20T12:00:00.000Z');
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(savedAt);
+    try {
+      await storage.setBookmarkFolders('d2', [], {
+        text: '架空日付テスト2',
+        author: 'Sample',
+        handle: '@sample',
+        media: [],
+        url: 'https://x.com/sample/status/d2',
+        createdAt: 'not-a-valid-date',
+      });
+    } finally {
+      nowSpy.mockRestore();
+    }
+    const { deps, ports } = setup();
+    const bridge = new McpBridge(deps);
+    await connectListening(bridge, ports);
+    ports[0].emit({
+      type: 'rpc_request',
+      id: 'date-filter',
+      method: 'search_posts',
+      params: { since: '2026-01-01', until: '2026-01-31' },
+    });
+    await flush();
+    const res = ports[0].posted.find((m) => m.type === 'rpc_response' && m.id === 'date-filter');
+    expect(res?.ok).toBe(true);
+    const ids = (res?.result?.posts as { tweetId: string }[]).map((p) => p.tweetId);
+    expect(ids).toEqual(expect.arrayContaining(['d1', 'd2']));
+  });
 });

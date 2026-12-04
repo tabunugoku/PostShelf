@@ -69,7 +69,6 @@ export function McpSection(props: { reloadKey?: number }) {
   const [rotateError, setRotateError] = useState<string | null>(null);
   /** 操作の世代。接続・切断・作り直し・オフのたびに進め、それより前に送った読み出し・操作の応答は捨てる */
   const epoch = useRef(0);
-  /** 直前に画面に出したトークン (変わったかを見るため) */
 
   const applySettings = (s: Settings) => {
     // オフになったら、接続の状態 (トークン・URL) と、トークンの表示をすぐ消す。届いていない古い応答も捨てる
@@ -242,8 +241,11 @@ export function McpSection(props: { reloadKey?: number }) {
       // 作り直しの結果は、読み出しの世代 (epoch) では捨てない。通知で読み直しが始まっても、拒否の理由を必ず出す
       const reply = await sendControl('mcpRotateToken');
       if (reply?.ok === false) {
-        // 作り直せなかった。応答の中の古いトークンは採らず、詳細だけを保存して描画時に mcpStatusError で 1 回だけ包む
-        setRotateError(localizeErrorDetail(reply.status?.errorMessage, reply.status));
+        // 作り直せなかった。接続中かつ詳細エラーなし (別画面で作り直し中など) の場合は「停止中」という誤表示を出さない
+        const detail = reply.status?.errorMessage;
+        if (detail || reply.status?.state !== 'connected') {
+          setRotateError(localizeErrorDetail(detail, reply.status));
+        }
         if (reply.status) setStatus({ ...reply.status, token: undefined });
       } else if (reply?.status) {
         setStatus(reply.status);

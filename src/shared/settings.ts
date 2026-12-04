@@ -1,6 +1,6 @@
 import type { SortKey } from './query';
 import { ALL_FOLDER_ID, INBOX_ID } from './models';
-import { MCP_DEFAULT_PORT, MCP_MAX_PORT, MCP_MIN_PORT } from './mcpprotocol';
+import { isValidMcpProfileId, MCP_DEFAULT_PORT, MCP_MAX_PORT, MCP_MIN_PORT } from './mcpprotocol';
 
 /** 設定ストア。chrome.storage.local の別キー (`settings`)。storage.ts と同様、直接 chrome.storage を触るのはここだけ。 */
 export interface Settings {
@@ -745,4 +745,23 @@ export function recordFullTextTry(key: string, now: number, keepMs: number): Pro
   });
   tryQueue = run.catch(() => {});
   return run;
+}
+
+const KEY_MCP_PROFILE_ID = 'mcpProfileId';
+
+/**
+ * この Chrome プロファイル専用の非秘密 ID を返す (未作成なら UUID を作って保存する)。
+ * Bearer トークンファイルをプロファイル間で分離するために Native Messaging ホストへ渡す。
+ */
+export async function getOrCreateMcpProfileId(): Promise<string | undefined> {
+  try {
+    const stored = (await chrome.storage?.local?.get?.(KEY_MCP_PROFILE_ID))?.[KEY_MCP_PROFILE_ID];
+    if (isValidMcpProfileId(stored)) return stored;
+    const generated = globalThis.crypto?.randomUUID?.();
+    if (!isValidMcpProfileId(generated)) return undefined;
+    await chrome.storage?.local?.set?.({ [KEY_MCP_PROFILE_ID]: generated });
+    return generated;
+  } catch {
+    return undefined;
+  }
 }
