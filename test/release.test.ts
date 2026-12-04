@@ -245,16 +245,16 @@ describe('native messaging host check (v86)', () => {
     }
     return root;
   };
-  // esbuild の出力に近い background.js。定数 MCP_HOST_NAME は var のまま残る
+  // esbuild の出力に近い background.js。定数 MCP_HOST_NAME を直接 connectNative に渡す (素通しラッパーなし)
   const distBackground = (call: string) => [
     'var MCP_HOST_NAME = "com.tabunugoku.postshelf";',
-    'const deps = { connectNative: (name) => chrome.runtime.connectNative(name) };',
+    'const deps = { connectNative: () => chrome.runtime.connectNative(MCP_HOST_NAME) };',
     call,
   ].join('\n');
   // src の形。mcpprotocol.ts の定数と、mcpbridge.ts の呼び出し
   const srcTree = (bridgeCall: string, extra: Record<string, string> = {}, host = 'com.tabunugoku.postshelf') => tree({
     'shared/mcpprotocol.ts': `export const MCP_HOST_NAME = '${host}';\n`,
-    'background/mcpbridge.ts': `const deps = { connectNative: (name) => chrome.runtime.connectNative(name) };\n${bridgeCall}\n`,
+    'background/mcpbridge.ts': `const deps = { connectNative: () => chrome.runtime.connectNative(MCP_HOST_NAME) };\n${bridgeCall}\n`,
     ...extra,
   });
 
@@ -287,7 +287,7 @@ describe('native messaging host check (v86)', () => {
   });
   it('resolves a constant to its value and reports it when it is another host', () => {
     const dist = tree({
-      'background.js': 'const HOST = "com.example.evil";\nconst deps = { connectNative: (name) => chrome.runtime.connectNative(name) };\ndeps.connectNative(HOST);',
+      'background.js': 'const HOST = "com.example.evil";\nchrome.runtime.connectNative(HOST);',
     });
     const errors = checkNativeMessaging(dist);
     expect(errors.some((e) => e.includes('com.example.evil'))).toBe(true);
@@ -299,8 +299,8 @@ describe('native messaging host check (v86)', () => {
     expect(errors[0]).toContain('決められません');
   });
   it('reports background.js that never calls the allowed host', () => {
-    const dist = tree({ 'background.js': distBackground('') });
-    expect(checkNativeMessaging(dist)).toEqual(['background.js: com.tabunugoku.postshelf を呼ぶ connectNative がありません']);
+    const dist = tree({ 'background.js': 'const x = 1;' });
+    expect(checkNativeMessaging(dist)).toEqual(['dist/background.js に connectNative の呼び出しがありません'].map(() => 'background.js: com.tabunugoku.postshelf を呼ぶ connectNative がありません'));
   });
   it('reports a src file other than mcpbridge.ts that calls connectNative', () => {
     const dist = tree({ 'background.js': distBackground('deps.connectNative(MCP_HOST_NAME);') });
@@ -323,13 +323,18 @@ describe('native messaging host check (v86)', () => {
     const errors = checkNativeMessaging(dist, src);
     expect(errors.some((e) => e.includes('com.example.other'))).toBe(true);
   });
-  it('catches AST bypasses: bracket access, dynamic chrome.runtime index, destructuring, alias, and reassigned variable', () => {
+  it('catches AST bypasses: bracket access, dynamic chrome.runtime index, runtime aliases, Reflect.get, sendNativeMessage, passthrough wrapper, destructuring, alias, and reassigned variable', () => {
     const cases = [
       distBackground('chrome.runtime["connectNative"]("com.example.evil");'),
       distBackground('const k = "connect" + "Native"; chrome.runtime[k]("com.example.evil");'),
+      distBackground('const rt = chrome.runtime; const k = "connect" + "Native"; rt[k]("com.example.evil");'),
+      distBackground('const { runtime } = chrome; const k = "connect" + "Native"; runtime[k]("com.example.evil");'),
+      distBackground('const k = "connect" + "Native"; Reflect.get(chrome.runtime, k)("com.example.evil");'),
+      distBackground('chrome.runtime.sendNativeMessage("com.tabunugoku.postshelf", {});'),
+      'var MCP_HOST_NAME = "com.tabunugoku.postshelf";\nconst deps = { connectNative: (name) => chrome.runtime.connectNative(name) };\ndeps.connectNative(MCP_HOST_NAME);',
       distBackground('const { connectNative: fn } = chrome.runtime; fn("com.example.evil");'),
       distBackground('const fn = chrome.runtime.connectNative; fn("com.example.evil");'),
-      'let HOST = "com.tabunugoku.postshelf"; HOST = "com.example.evil";\nconst deps = { connectNative: (name) => chrome.runtime.connectNative(name) };\ndeps.connectNative(HOST);',
+      'let HOST = "com.tabunugoku.postshelf"; HOST = "com.example.evil";\nchrome.runtime.connectNative(HOST);',
     ];
     for (const code of cases) {
       const dist = tree({ 'background.js': code });

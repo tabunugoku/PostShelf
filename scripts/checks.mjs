@@ -220,119 +220,176 @@ function collectStringConstants(sf) {
   return defs;
 }
 
-/** `chrome.runtime` を指すプロパティ参照か */
-function isChromeRuntime(node) {
+const NATIVE_APIS = new Set(['connectNative', 'sendNativeMessage']);
+const GLOBAL_ROOTS = new Set(['globalThis', 'window', 'self']);
+
+/** 式が chrome または追跡中の chrome 別名か */
+function isChromeExpr(node, chromeAliases) {
   const expr = unwrapExpr(node);
-  return (
-    ts.isPropertyAccessExpression(expr)
-    && expr.name.text === 'runtime'
-    && ts.isIdentifier(unwrapExpr(expr.expression))
-    && unwrapExpr(expr.expression).text === 'chrome'
-  );
+  if (ts.isIdentifier(expr)) return expr.text === 'chrome' || chromeAliases.has(expr.text);
+  if (ts.isPropertyAccessExpression(expr) && expr.name.text === 'chrome') {
+    const base = unwrapExpr(expr.expression);
+    return ts.isIdentifier(base) && GLOBAL_ROOTS.has(base.text);
+  }
+  if (ts.isElementAccessExpression(expr) && staticString(expr.argumentExpression) === 'chrome') {
+    const base = unwrapExpr(expr.expression);
+    return ts.isIdentifier(base) && GLOBAL_ROOTS.has(base.text);
+  }
+  return false;
+}
+
+/** 式が `chrome.runtime` または追跡中の runtime 別名か */
+function isChromeRuntime(node, chromeAliases, runtimeAliases) {
+  const expr = unwrapExpr(node);
+  if (ts.isIdentifier(expr)) return runtimeAliases.has(expr.text);
+  if (ts.isPropertyAccessExpression(expr) && expr.name.text === 'runtime') {
+    return isChromeExpr(expr.expression, chromeAliases);
+  }
+  if (ts.isElementAccessExpression(expr) && staticString(expr.argumentExpression) === 'runtime') {
+    return isChromeExpr(expr.expression, chromeAliases);
+  }
+  return false;
 }
 
 /**
- * 素通しのラッパー `(name) => chrome.runtime.connectNative(name)` (および `{ return ... }` / `as ...` 付き) か。
- * 該当するなら、内側の `chrome.runtime.connectNative(...)` の CallExpression を返す。
+ * ファイル内の `chrome` / `chrome.runtime` の別名 (変数代入・分割代入・再代入) を固定点まで集める。
+ * `const r = chrome.runtime; r[k](...)` や `const { runtime } = chrome; runtime[k](...)` の間接参照を捕捉するため。
  */
-function passthroughInnerCall(fnNode) {
-  const fn = unwrapExpr(fnNode);
-  if (!ts.isArrowFunction(fn) || fn.parameters.length !== 1) return null;
-  const param = fn.parameters[0];
-  if (param.dotDotDotToken || !ts.isIdentifier(param.name)) return null;
-  const paramName = param.name.text;
-  let bodyExpr;
-  if (ts.isBlock(fn.body)) {
-    if (fn.body.statements.length !== 1) return null;
-    const stmt = fn.body.statements[0];
-    if (!ts.isReturnStatement(stmt) || !stmt.expression) return null;
-    bodyExpr = stmt.expression;
-  } else {
-    bodyExpr = fn.body;
+function collectRuntimeAliases(sf) {
+  const chromeAliases = new Set();
+  const runtimeAliases = new Set();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const addChrome = (name) => {
+      if (!chromeAliases.has(name)) {
+        chromeAliases.add(name);
+        changed = true;
+      }
+    };
+    const addRuntime = (name) => {
+      if (!runtimeAliases.has(name)) {
+        runtimeAliases.add(name);
+        changed = true;
+      }
+    };
+    const recordBinding = (pattern, init) => {
+      if (!init) return;
+      if (ts.isIdentifier(pattern)) {
+        if (isChromeExpr(init, chromeAliases)) addChrome(pattern.text);
+        else if (isChromeRuntime(init, chromeAliases, runtimeAliases)) addRuntime(pattern.text);
+      } else if (ts.isObjectBindingPattern(pattern)) {
+        const initIsGlobal = ts.isIdentifier(unwrapExpr(init)) && GLOBAL_ROOTS.has(unwrapExpr(init).text);
+        const initIsChrome = isChromeExpr(init, chromeAliases);
+        for (const el of pattern.elements) {
+          const prop = el.propertyName ? propertyNameText(el.propertyName) : (ts.isIdentifier(el.name) ? el.name.text : undefined);
+          if (initIsGlobal && prop === 'chrome' && ts.isIdentifier(el.name)) addChrome(el.name.text);
+          if (initIsChrome && prop === 'runtime' && ts.isIdentifier(el.name)) addRuntime(el.name.text);
+        }
+      }
+    };
+    const visit = (node) => {
+      if (isTypeOnlyNode(node)) return;
+      if (ts.isVariableDeclaration(node)) {
+        recordBinding(node.name, node.initializer);
+      } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        const left = unwrapExpr(node.left);
+        if (ts.isIdentifier(left)) {
+          if (isChromeExpr(node.right, chromeAliases)) addChrome(left.text);
+          else if (isChromeRuntime(node.right, chromeAliases, runtimeAliases)) addRuntime(left.text);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
   }
-  const call = unwrapExpr(bodyExpr);
-  if (!ts.isCallExpression(call) || call.arguments.length !== 1) return null;
+  return { chromeAliases, runtimeAliases };
+}
+
+/** `Reflect.get` / `Reflect.apply` / `Object.getOwnPropertyDescriptor` の呼び出しか */
+function isReflectOrDescriptorCall(call) {
   const callee = unwrapExpr(call.expression);
-  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'connectNative' || !isChromeRuntime(callee.expression)) {
-    return null;
-  }
-  const arg = unwrapExpr(call.arguments[0]);
-  if (!ts.isIdentifier(arg) || arg.text !== paramName) return null;
-  return call;
+  if (!ts.isPropertyAccessExpression(callee)) return false;
+  const obj = unwrapExpr(callee.expression);
+  if (!ts.isIdentifier(obj)) return false;
+  if (obj.text === 'Reflect' && (callee.name.text === 'get' || callee.name.text === 'apply')) return true;
+  if (obj.text === 'Object' && callee.name.text === 'getOwnPropertyDescriptor') return true;
+  return false;
 }
 
 /**
- * AST を使って 1 ファイル内の connectNative の参照と呼び出しを検査する。
- * allowed === false のファイルは、connectNative の参照・動的添字・分割代入を 1 つでも見つけたら失敗にする。
- * allowed === true のファイルは、別名代入や動的添字を禁止し、呼び出し引数が ALLOWED_NATIVE_HOST だけであることを確かめる。
+ * AST を使って 1 ファイル内の Native Messaging API (connectNative / sendNativeMessage) の参照と呼び出しを検査する。
+ * - sendNativeMessage は全ファイルで禁止。
+ * - allowed === false のファイルは、connectNative の参照・添字・分割代入を 1 つでも見つけたら失敗。
+ * - allowed === true のファイルは、素通しラッパーの例外を持たず、すべての connectNative 呼び出しが
+ *   ALLOWED_NATIVE_HOST を直接渡していること、かつ chrome.runtime.connectNative(ALLOWED_NATIVE_HOST) が
+ *   直接呼ばれていることを確かめる。chrome / chrome.runtime の別名を介した動的添字や Reflect.get も禁止する。
  */
 function inspectNativeAst(sf, label, { allowed, resolveArg }) {
   const errors = [];
-  const passthroughCalls = new Set();
-  const passthroughProps = new Set();
+  const { chromeAliases, runtimeAliases } = collectRuntimeAliases(sf);
   let resolvedCount = 0;
-
-  // 先に、許可ファイル内の素通しプロパティ `connectNative: (name) => chrome.runtime.connectNative(name)` を特定する
-  if (allowed) {
-    const findPassthrough = (node) => {
-      if (isTypeOnlyNode(node)) return;
-      if (ts.isPropertyAssignment(node) && propertyNameText(node.name) === 'connectNative') {
-        const inner = passthroughInnerCall(node.initializer);
-        if (inner) {
-          passthroughProps.add(node);
-          passthroughCalls.add(inner);
-        }
-      }
-      ts.forEachChild(node, findPassthrough);
-    };
-    findPassthrough(sf);
-  }
+  let directRuntimeCount = 0;
 
   const visit = (node) => {
     if (isTypeOnlyNode(node)) return;
 
-    // 1. 添字アクセス: obj['connectNative'] と、chrome.runtime[動的キー] の両方を禁止する
+    // 1. 添字アクセス: obj['connectNative'|'sendNativeMessage'] と、chrome / chrome.runtime (別名含む) への動的添字を禁止
     if (ts.isElementAccessExpression(node)) {
       const key = staticString(node.argumentExpression);
-      if (key === 'connectNative') {
-        errors.push(`${label}: connectNative を添字アクセスで参照しています`);
-      } else if (key === undefined && isChromeRuntime(node.expression)) {
-        errors.push(`${label}: chrome.runtime への動的な添字アクセスは禁止です`);
+      if (key !== undefined && NATIVE_APIS.has(key)) {
+        errors.push(`${label}: ${key} を添字アクセスで参照しています`);
+      } else if (key === undefined && (isChromeRuntime(node.expression, chromeAliases, runtimeAliases) || isChromeExpr(node.expression, chromeAliases))) {
+        errors.push(`${label}: chrome / chrome.runtime (またはその別名) への動的な添字アクセスは禁止です`);
+      } else if (key === 'chrome' && ts.isIdentifier(unwrapExpr(node.expression)) && GLOBAL_ROOTS.has(unwrapExpr(node.expression).text)) {
+        errors.push(`${label}: globalThis['chrome'] 形式の間接参照は禁止です`);
       }
     }
 
-    // 2. 分割代入: const { connectNative } = ... や { 'connectNative': alias } = ... を禁止する
+    // 2. Reflect.get / Reflect.apply / Object.getOwnPropertyDescriptor で chrome / runtime (別名含む) を参照する行為を禁止
+    if (ts.isCallExpression(node) && isReflectOrDescriptorCall(node)) {
+      const firstArg = node.arguments[0];
+      if (firstArg && (isChromeRuntime(firstArg, chromeAliases, runtimeAliases) || isChromeExpr(firstArg, chromeAliases))) {
+        errors.push(`${label}: chrome / chrome.runtime への間接的なプロパティ参照 (${node.expression.getText(sf)}) は禁止です`);
+      }
+    }
+
+    // 3. 分割代入: const { connectNative } = ... / const { sendNativeMessage } = ... を禁止
     if (ts.isBindingElement(node)) {
       const prop = node.propertyName ? propertyNameText(node.propertyName) : (ts.isIdentifier(node.name) ? node.name.text : undefined);
-      if (prop === 'connectNative') {
-        errors.push(`${label}: connectNative を分割代入で取り出しています`);
+      if (prop !== undefined && NATIVE_APIS.has(prop)) {
+        errors.push(`${label}: ${prop} を分割代入で取り出しています`);
       }
     }
 
-    // 3. 文字列リテラル "connectNative" (Reflect.get 等での間接呼び出しを防ぐ)
-    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && node.text === 'connectNative') {
+    // 4. 文字列リテラル "connectNative" / "sendNativeMessage" (Reflect.get 等での間接参照を防ぐ)
+    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && NATIVE_APIS.has(node.text)) {
       const parent = node.parent;
       const alreadyReported = ts.isElementAccessExpression(parent) && parent.argumentExpression === node;
       if (!alreadyReported) {
-        errors.push(`${label}: 文字列 "connectNative" がコードに含まれています (間接参照は禁止)`);
+        errors.push(`${label}: 文字列 "${node.text}" がコードに含まれています (間接参照は禁止)`);
       }
     }
 
-    // 4. オブジェクトのプロパティ定義 `connectNative: ...` / `{ connectNative }`
-    if (ts.isPropertyAssignment(node) && propertyNameText(node.name) === 'connectNative') {
-      if (!allowed) {
+    // 5. オブジェクトのプロパティ定義 `connectNative: ...` / `sendNativeMessage: ...`
+    if (ts.isPropertyAssignment(node)) {
+      const name = propertyNameText(node.name);
+      if (name === 'sendNativeMessage') {
+        errors.push(`${label}: sendNativeMessage を使っています (禁止)`);
+      } else if (name === 'connectNative' && !allowed) {
         errors.push(`${label}: connectNative を使っています`);
-      } else if (!passthroughProps.has(node)) {
-        errors.push(`${label}: connectNative のプロパティ定義は chrome.runtime.connectNative の素通しだけ許可します`);
       }
     }
-    if (ts.isShorthandPropertyAssignment(node) && node.name.text === 'connectNative') {
-      errors.push(`${label}: connectNative をプロパティ短縮記法で参照しています`);
+    if (ts.isShorthandPropertyAssignment(node) && NATIVE_APIS.has(node.name.text)) {
+      errors.push(`${label}: ${node.name.text} をプロパティ短縮記法で参照しています`);
     }
 
-    // 5. プロパティ参照 `*.connectNative`
-    if (ts.isPropertyAccessExpression(node) && node.name.text === 'connectNative') {
-      if (!allowed) {
+    // 6. プロパティ参照 `*.connectNative` / `*.sendNativeMessage`
+    if (ts.isPropertyAccessExpression(node) && NATIVE_APIS.has(node.name.text)) {
+      const api = node.name.text;
+      if (api === 'sendNativeMessage') {
+        errors.push(`${label}: sendNativeMessage を使っています (禁止)`);
+      } else if (!allowed) {
         errors.push(`${label}: connectNative を使っています`);
       } else {
         // 括弧・型注釈を遡って、直接の CallExpression の呼び出し先になっているかを見る
@@ -346,33 +403,32 @@ function inspectNativeAst(sf, label, { allowed, resolveArg }) {
         const call = cur.parent && ts.isCallExpression(cur.parent) && cur.parent.expression === cur ? cur.parent : null;
         if (!call) {
           errors.push(`${label}: connectNative を直接呼び出さずに参照しています (別名への代入は禁止)`);
-        } else if (!passthroughCalls.has(call)) {
-          if (call.arguments.length !== 1 || ts.isSpreadElement(call.arguments[0])) {
-            errors.push(`${label}: connectNative の引数が 1 つではありません`);
+        } else if (call.arguments.length !== 1 || ts.isSpreadElement(call.arguments[0])) {
+          errors.push(`${label}: connectNative の引数が 1 つではありません`);
+        } else {
+          const arg = call.arguments[0];
+          const host = resolveArg(arg);
+          if (host === undefined) {
+            errors.push(`${label}: connectNative の引数 (${arg.getText(sf)}) のホスト名を決められません`);
+          } else if (host !== ALLOWED_NATIVE_HOST) {
+            errors.push(`${label}: connectNative が許可していないホスト名 (${host}) を呼んでいます`);
           } else {
-            const arg = call.arguments[0];
-            const host = resolveArg(arg);
-            if (host === undefined) {
-              errors.push(`${label}: connectNative の引数 (${arg.getText(sf)}) のホスト名を決められません`);
-            } else if (host !== ALLOWED_NATIVE_HOST) {
-              errors.push(`${label}: connectNative が許可していないホスト名 (${host}) を呼んでいます`);
-            } else {
-              resolvedCount++;
-            }
+            resolvedCount++;
+            if (isChromeRuntime(node.expression, chromeAliases, runtimeAliases)) directRuntimeCount++;
           }
         }
       }
     }
 
-    // 6. 単独の識別子 `connectNative` (プロパティ名・アクセス先以外の変数参照や直接呼び出し)
-    if (ts.isIdentifier(node) && node.text === 'connectNative') {
+    // 7. 単独の識別子 `connectNative` / `sendNativeMessage` (プロパティ名・アクセス先以外の変数参照や直接呼び出し)
+    if (ts.isIdentifier(node) && NATIVE_APIS.has(node.text)) {
       const p = node.parent;
       const isPropName = (ts.isPropertyAccessExpression(p) && p.name === node)
         || (ts.isPropertyAssignment(p) && p.name === node)
         || (ts.isShorthandPropertyAssignment(p) && p.name === node)
         || (ts.isBindingElement(p) && (p.name === node || p.propertyName === node));
       if (!isPropName) {
-        errors.push(`${label}: connectNative を識別子として直接参照しています`);
+        errors.push(`${label}: ${node.text} を識別子として直接参照しています`);
       }
     }
 
@@ -380,7 +436,7 @@ function inspectNativeAst(sf, label, { allowed, resolveArg }) {
   };
   visit(sf);
 
-  if (allowed && !resolvedCount) {
+  if (allowed && (!resolvedCount || !directRuntimeCount)) {
     errors.push(`${label}: ${ALLOWED_NATIVE_HOST} を呼ぶ connectNative がありません`);
   }
   return { errors, resolvedCount };
@@ -452,8 +508,8 @@ export function checkNativeMessaging(distDir, srcDir) {
       }
       if (htmlErrors.length) {
         errors.push(...htmlErrors);
-      } else if (/\bconnectNative\b/.test(text)) {
-        errors.push(`${rel}: connectNative を使っています (使ってよいのは background.js だけです)`);
+      } else if (/\b(?:connectNative|sendNativeMessage)\b/.test(text)) {
+        errors.push(`${rel}: connectNative / sendNativeMessage を使っています (使ってよいのは background.js の connectNative だけです)`);
       }
       continue;
     }
