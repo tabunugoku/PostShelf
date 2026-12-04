@@ -408,42 +408,42 @@ export async function runStdioRelay(deps: StdioDeps): Promise<void> {
     if (alive.length === 0) {
       return isRequest ? rpcErrorLine(requestId, -32000, NOT_CONNECTED_MESSAGE) : undefined;
     }
-    // 同一ポートに複数候補 (クラッシュ後の PID 再利用による残骸 runtime-<oldPid>.json) がある場合は、
-    // Bearer を送らないチャレンジ証明で実際にそのポートで待ち受けている instanceId だけに絞る
-    const portCounts = new Map<number, number>();
-    for (const runtime of alive) portCounts.set(runtime.port, (portCounts.get(runtime.port) ?? 0) + 1);
-    let deduped = alive;
-    if (!pinned && [...portCounts.values()].some((count) => count >= 2)) {
-      const verified: RuntimeInfo[] = [];
-      for (const runtime of alive) {
-        if ((portCounts.get(runtime.port) ?? 0) < 2) {
-          verified.push(runtime);
-          continue;
+    // 明示ポートが無く、まだ固定していないときはポート単位で候補を数える。
+    // ECONNREFUSED で確実に待ち受けていないポートだけを外し、応答不能・時間切れのポートは黙って外さない (別プロファイルへ誤固定しないため)
+    let candidates = alive;
+    if (!pinned && explicitPort === undefined) {
+      const distinctPorts = [...new Set(alive.map((runtime) => runtime.port))];
+      if (distinctPorts.length >= 2) {
+        const livePorts = new Set<number>();
+        for (const port of distinctPorts) {
+          if (!(await isRefused(port))) livePorts.add(port);
         }
+        if (livePorts.size >= 2) {
+          return isRequest ? rpcErrorLine(requestId, -32000, AMBIGUOUS_MESSAGE) : undefined;
+        }
+        if (livePorts.size === 0) {
+          return isRequest ? rpcErrorLine(requestId, -32000, NOT_CONNECTED_MESSAGE) : undefined;
+        }
+        candidates = alive.filter((runtime) => livePorts.has(runtime.port));
+      }
+    }
+    // 単一ポートに複数の runtime-<pid>.json (クラッシュ後の PID 再利用残骸) が重なっている場合だけ、
+    // Bearer を送らないチャレンジ証明で実際にそのポートで待ち受けている instanceId に絞る
+    if (!pinned && candidates.length >= 2) {
+      const verified: RuntimeInfo[] = [];
+      for (const runtime of candidates) {
         const cfg = readConfig(deps.configDir, runtime.profileId);
         if (cfg && (await verifyProof(runtime.port, runtime.instanceId, cfg.token))) {
           verified.push(runtime);
         }
       }
-      deduped = verified;
-    }
-    if (deduped.length === 0) {
-      return isRequest ? rpcErrorLine(requestId, -32000, NOT_CONNECTED_MESSAGE) : undefined;
-    }
-    // 明示ポートが無く、まだ固定していないときに、生きているホストが 2 つ以上あれば、待ち受けていない候補 (ECONNREFUSED) を外して数える。
-    // 2 つ以上残れば接続先を選ばずに案内する (一部の候補の失敗で、残りへ黙って流さないため)
-    let candidates = deduped;
-    if (!pinned && explicitPort === undefined && deduped.length >= 2) {
-      candidates = [];
-      for (const runtime of deduped) {
-        if (!(await isRefused(runtime.port))) candidates.push(runtime);
-      }
-      if (candidates.length >= 2) {
+      if (verified.length >= 2) {
         return isRequest ? rpcErrorLine(requestId, -32000, AMBIGUOUS_MESSAGE) : undefined;
       }
-      if (candidates.length === 0) {
+      if (verified.length === 0) {
         return isRequest ? rpcErrorLine(requestId, -32000, NOT_CONNECTED_MESSAGE) : undefined;
       }
+      candidates = verified;
     }
     // ここで候補は 1 つだけ。このホスト (Chrome プロファイル) に対応するトークンを読む
     const [runtime] = candidates;

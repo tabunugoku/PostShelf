@@ -164,4 +164,43 @@ describe('複数の待ち受けが応答するとき', () => {
     expect(reply.error).toBeUndefined();
     expect(reply.result?.from).toBe('inst-live');
   });
+
+  it('2 プロファイル稼働中に片方のポートで古い runtime が重なり証明が失敗しても、そのポートを外して別プロファイルへ誤固定しない (T7-r8 Medium 4)', async () => {
+    const portA = await hostWithInstance('inst-a');
+    const portB = await hostWithInstance('inst-b');
+    writeRuntimeFile(portA, 111111, 'inst-a-stale');
+    writeRuntimeFile(portA, 222222, 'inst-a');
+    writeRuntimeFile(portB, 333333, 'inst-b');
+
+    const input = new PassThrough();
+    const outputLines: string[] = [];
+    const output = new Writable({
+      write(chunk: Buffer, _encoding, callback) {
+        outputLines.push(...chunk.toString('utf8').split('\n').filter((line) => line !== ''));
+        callback();
+      },
+    });
+    const postedPorts: number[] = [];
+    const finished = runStdioRelay({
+      configDir,
+      input,
+      output,
+      log: () => undefined,
+      isProcessAlive: () => true,
+      // portA の証明が一時タイムアウトして false になっても、2 ポート稼働として AMBIGUOUS を返す
+      verifyProof: async () => false,
+      postJson: async (req) => {
+        postedPorts.push(req.port);
+        return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: 1, result: { from: 'unexpected' } }) };
+      },
+    });
+    input.write('{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n');
+    input.end();
+    await finished;
+
+    const reply = JSON.parse(outputLines[0]) as { id: number; error?: { message: string } };
+    expect(reply.id).toBe(1);
+    expect(reply.error?.message).toBe(AMBIGUOUS_MESSAGE);
+    expect(postedPorts).toEqual([]);
+  });
 });
