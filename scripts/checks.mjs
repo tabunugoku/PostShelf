@@ -436,8 +436,12 @@ function inspectNativeAst(sf, label, { allowed, resolveArg }) {
         errors.push(`${label}: ${key} を添字アクセスで参照しています`);
       } else if (key === undefined && (isChromeRuntime(node.expression, chromeAliases, runtimeAliases) || isChromeExpr(node.expression, chromeAliases))) {
         errors.push(`${label}: chrome / chrome.runtime (またはその別名) への動的な添字アクセスは禁止です`);
-      } else if (key === 'chrome' && ts.isIdentifier(unwrapExpr(node.expression)) && GLOBAL_ROOTS.has(unwrapExpr(node.expression).text)) {
-        errors.push(`${label}: globalThis['chrome'] 形式の間接参照は禁止です`);
+      } else if (
+        (key === 'chrome' || key === undefined)
+        && ts.isIdentifier(unwrapExpr(node.expression))
+        && GLOBAL_ROOTS.has(unwrapExpr(node.expression).text)
+      ) {
+        errors.push(`${label}: globalThis / window / self への chrome または動的な添字アクセスは禁止です`);
       }
     }
 
