@@ -28,6 +28,7 @@ A Chrome extension (Manifest V3) that lets you sort your X (formerly Twitter) bo
 - The interface is available in 8 languages
 - Data is stored in `chrome.storage.local` only. No data is sent out. No analytics. No tracking.
 - Check for new versions (in Settings, **off by default**): when on, PostShelf asks GitHub for the latest version number when you open the manager or the side panel, at most once a day, and shows a link to the release page if a newer one exists. No data is sent, but GitHub sees the time of the check, your IP address, your browser type, and that the request comes from PostShelf. Updates are never installed automatically.
+- AI agent integration via MCP (in Settings, **off by default**): lets Claude Code, Codex, Antigravity, Muse, and other MCP clients search your saved posts and optionally sort them into folders over a local Native Messaging host (`127.0.0.1`, or Tailscale only if you enable it). Requests `nativeMessaging` only when turned on. See [AI agent integration (MCP)](#ai-agent-integration-mcp).
 
 ## Screens
 
@@ -48,6 +49,54 @@ All screenshots use made-up accounts and posts.
 ## Install
 
 PostShelf is not distributed on the Chrome Web Store. Download the zip from [Releases](https://github.com/tabunugoku/PostShelf/releases), unzip it, and load the folder with "Developer mode" in Chrome (Chrome 130 or later). To update, **do not remove the extension**: overwrite the same folder and press "Reload", and your saved data is kept. For the steps, see **[docs/INSTALL.en.md](docs/INSTALL.en.md)** ([日本語](docs/INSTALL.md)).
+
+## AI agent integration (MCP)
+
+You can connect MCP-compatible AI agents to your local PostShelf library so you can ask about or organize your bookmarks in plain language. This feature is **off by default** and requires Node.js 20+. Connected agents may send data they read to external AI services.
+
+1. Register the Native Messaging host once in your terminal:
+   ```bash
+   npx postshelf-mcp install
+   ```
+2. Open PostShelf **Settings → AI agent integration (MCP)** and turn on **Enable AI agent integration** (Chrome will ask for the optional `nativeMessaging` permission).
+3. Register PostShelf in your AI agent:
+
+- **Claude Code**
+  ```bash
+  # Streamable HTTP (copy the URL and token from PostShelf Settings)
+  claude mcp add --transport http postshelf http://127.0.0.1:17322/mcp --header "Authorization: Bearer <TOKEN>"
+  # Or local stdio (no token copy needed)
+  claude mcp add postshelf -- npx -y postshelf-mcp stdio
+  ```
+- **Codex** — add to `~/.codex/config.toml` (with `POSTSHELF_MCP_TOKEN` in your environment) or run `codex mcp add postshelf -- npx -y postshelf-mcp stdio`:
+  ```toml
+  [mcp_servers.postshelf]
+  url = "http://127.0.0.1:17322/mcp"
+  bearer_token_env_var = "POSTSHELF_MCP_TOKEN"
+  ```
+- **Antigravity** — add to `~/.gemini/config/mcp_config.json` (inspect under `... > MCP Servers`):
+  ```json
+  {
+    "mcpServers": {
+      "postshelf": {
+        "command": "npx",
+        "args": ["-y", "postshelf-mcp", "stdio"]
+      }
+    }
+  }
+  ```
+- **Muse** — turn on **Allow connections over Tailscale** in PostShelf Settings (with both your PC and Muse on the same tailnet), then provide the Tailscale URL (`http://100.x.y.z:17322/mcp`) and `Authorization: Bearer <TOKEN>` from Settings to Muse.
+
+### Casual prompting examples
+
+No special commands or tool names are needed—just ask in plain prose:
+
+- *"Look through my PostShelf bookmarks from the last month and summarize the best posts about UI design."*
+- *"Scan my Unsorted posts and suggest a clean folder structure for them."*
+- *"Pick out the developer-tool posts from Unsorted, create a 'Dev Tools' folder, and file them there."* (requires **Allow AI agents to organize folders** in Settings)
+- *"Find saved posts with images that are good color-palette references and list them with links."*
+
+For full setup details, Tailscale ACL notes, multi-profile usage, and troubleshooting, see **[docs/MCP.md](docs/MCP.md)** (Japanese).
 
 ## Development
 
@@ -133,6 +182,7 @@ x.com (旧 Twitter) のブックマークを、無料アカウントでも独自
 - 画面は 8 言語に対応
 - データは `chrome.storage.local` のみ。外部送信・解析・トラッキングなし
 - 新しいバージョンを確かめる (設定、**初期値はオフ**): オンにすると、管理画面とサイドパネルを開いたときに 1 日 1 回まで、GitHub に最新のバージョン番号を問い合わせ、新しいバージョンがあればリリースのページへのリンクを出します。送るデータはありませんが、GitHub には、確かめた時刻・IP アドレス・ブラウザの種類と、PostShelf からの問い合わせであることが伝わります。更新は自動では行いません
+- AI エージェント連携 (MCP、設定、**初期値はオフ**): Claude Code・Codex・Antigravity・Muse などの AI エージェントから、保存したポストの検索や任意のフォルダ分けを行えます (`127.0.0.1`、設定時のみ Tailscale で待ち受け)。オンにしたときだけ任意の権限 `nativeMessaging` を求めます。詳しくは「[AI エージェント連携 (MCP)](#ai-エージェント連携-mcp)」を参照してください
 
 ## 画面
 
@@ -153,6 +203,54 @@ x.com (旧 Twitter) のブックマークを、無料アカウントでも独自
 ## インストール
 
 Chrome Web Store では配布していません。[Releases](https://github.com/tabunugoku/PostShelf/releases) から zip をダウンロードして展開し、Chrome の「デベロッパーモード」でそのフォルダを読み込みます (Chrome 130 以降)。更新するとき、**拡張機能を削除せず**、同じフォルダに上書きして「再読み込み」を押すと、保存したデータが残ります。手順は **[docs/INSTALL.md](docs/INSTALL.md)** ([English](docs/INSTALL.en.md)) を見てください。
+
+## AI エージェント連携 (MCP)
+
+保存したブックマークやフォルダを MCP 対応の AI エージェントへつなぎ、普段の言葉で検索・要約・整理を任せられる任意機能です (**初期値はオフ**、Node.js 20 以上が必要)。接続したエージェントが読み取ったデータを外部の AI サービスへ送ることがあります。
+
+1. ターミナルで初回だけホストを登録します:
+   ```bash
+   npx postshelf-mcp install
+   ```
+2. PostShelf の管理画面 → **設定** → **AI エージェント連携 (MCP)** で **AI エージェント連携を使う** をオンにします (Chrome が任意の権限 `nativeMessaging` を求めます)。
+3. お使いの AI エージェントに PostShelf を登録します:
+
+- **Claude Code**
+  ```bash
+  # Streamable HTTP (設定画面に表示された URL と認証トークンを使う)
+  claude mcp add --transport http postshelf http://127.0.0.1:17322/mcp --header "Authorization: Bearer <認証トークン>"
+  # 同じ PC で手軽に使う場合 (stdio、トークン転記不要)
+  claude mcp add postshelf -- npx -y postshelf-mcp stdio
+  ```
+- **Codex** — `~/.codex/config.toml` に追加 (トークンは環境変数 `POSTSHELF_MCP_TOKEN`)、または `codex mcp add postshelf -- npx -y postshelf-mcp stdio`:
+  ```toml
+  [mcp_servers.postshelf]
+  url = "http://127.0.0.1:17322/mcp"
+  bearer_token_env_var = "POSTSHELF_MCP_TOKEN"
+  ```
+- **Antigravity** — `~/.gemini/config/mcp_config.json` に追加 (`... > MCP Servers` から接続状態を確認):
+  ```json
+  {
+    "mcpServers": {
+      "postshelf": {
+        "command": "npx",
+        "args": ["-y", "postshelf-mcp", "stdio"]
+      }
+    }
+  }
+  ```
+- **Muse** — PC と Muse の両方を同じ Tailscale ネットワークにつなぎ、PostShelf 設定で **Tailscale 経由の接続を許す** をオンにしたうえで、管理画面の Tailscale URL (`http://100.x.y.z:17322/mcp`) と `Authorization: Bearer <認証トークン>` を Muse 側へ登録します。
+
+### エージェントへの頼み方 (カジュアルな指示の例)
+
+ツール名やオプションを意識する必要はありません。普段どおりの散文で話しかけるだけで使えます:
+
+- 「PostShelf に保存してあるデザイン関連のブックマークから、参考になりそうな投稿を 5 件ピックアップして要約して」
+- 「未分類にたまってるポストをざっと読んで、どんなフォルダに分けると良さそうか提案して」
+- 「未分類の中から開発ツールの話題だけ拾って、『開発ツール』フォルダを作ってまとめて入れといて」(設定「AI エージェントにフォルダ分けを許す」がオンのとき)
+- 「画像がついてる保存済みポストの中から、配色の参考になるものをリンク付きで並べて」
+
+詳しい手順・Tailscale での注意点・複数プロファイルでの使い分けは **[docs/MCP.md](docs/MCP.md)** を参照してください。
 
 ## 開発 (開発版の使い方)
 
