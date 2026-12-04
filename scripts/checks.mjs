@@ -223,44 +223,54 @@ function collectStringConstants(sf) {
 const NATIVE_APIS = new Set(['connectNative', 'sendNativeMessage']);
 const GLOBAL_ROOTS = new Set(['globalThis', 'window', 'self']);
 
+/** 式がグローバルルート (globalThis / window / self またはその別名) か */
+function isGlobalRootExpr(node, globalAliases) {
+  const expr = unwrapExpr(node);
+  return ts.isIdentifier(expr) && (GLOBAL_ROOTS.has(expr.text) || globalAliases.has(expr.text));
+}
+
 /** 式が chrome または追跡中の chrome 別名か */
-function isChromeExpr(node, chromeAliases) {
+function isChromeExpr(node, chromeAliases, globalAliases = new Set()) {
   const expr = unwrapExpr(node);
   if (ts.isIdentifier(expr)) return expr.text === 'chrome' || chromeAliases.has(expr.text);
   if (ts.isPropertyAccessExpression(expr) && expr.name.text === 'chrome') {
-    const base = unwrapExpr(expr.expression);
-    return ts.isIdentifier(base) && GLOBAL_ROOTS.has(base.text);
+    return isGlobalRootExpr(expr.expression, globalAliases);
   }
   if (ts.isElementAccessExpression(expr) && staticString(expr.argumentExpression) === 'chrome') {
-    const base = unwrapExpr(expr.expression);
-    return ts.isIdentifier(base) && GLOBAL_ROOTS.has(base.text);
+    return isGlobalRootExpr(expr.expression, globalAliases);
   }
   return false;
 }
 
 /** 式が `chrome.runtime` または追跡中の runtime 別名か */
-function isChromeRuntime(node, chromeAliases, runtimeAliases) {
+function isChromeRuntime(node, chromeAliases, runtimeAliases, globalAliases = new Set()) {
   const expr = unwrapExpr(node);
   if (ts.isIdentifier(expr)) return runtimeAliases.has(expr.text);
   if (ts.isPropertyAccessExpression(expr) && expr.name.text === 'runtime') {
-    return isChromeExpr(expr.expression, chromeAliases);
+    return isChromeExpr(expr.expression, chromeAliases, globalAliases);
   }
   if (ts.isElementAccessExpression(expr) && staticString(expr.argumentExpression) === 'runtime') {
-    return isChromeExpr(expr.expression, chromeAliases);
+    return isChromeExpr(expr.expression, chromeAliases, globalAliases);
   }
   return false;
 }
 
 /**
- * ファイル内の `chrome` / `chrome.runtime` の別名 (変数代入・分割代入・再代入) を固定点まで集める。
- * `const r = chrome.runtime; r[k](...)` や `const { runtime } = chrome; runtime[k](...)` の間接参照を捕捉するため。
+ * ファイル内のグローバルルート (globalThis/window/self)・`chrome`・`chrome.runtime` の別名を固定点まで集める。
  */
 function collectRuntimeAliases(sf) {
+  const globalAliases = new Set();
   const chromeAliases = new Set();
   const runtimeAliases = new Set();
   let changed = true;
   while (changed) {
     changed = false;
+    const addGlobal = (name) => {
+      if (!globalAliases.has(name)) {
+        globalAliases.add(name);
+        changed = true;
+      }
+    };
     const addChrome = (name) => {
       if (!chromeAliases.has(name)) {
         chromeAliases.add(name);
@@ -276,11 +286,12 @@ function collectRuntimeAliases(sf) {
     const recordBinding = (pattern, init) => {
       if (!init) return;
       if (ts.isIdentifier(pattern)) {
-        if (isChromeExpr(init, chromeAliases)) addChrome(pattern.text);
-        else if (isChromeRuntime(init, chromeAliases, runtimeAliases)) addRuntime(pattern.text);
+        if (isGlobalRootExpr(init, globalAliases)) addGlobal(pattern.text);
+        else if (isChromeExpr(init, chromeAliases, globalAliases)) addChrome(pattern.text);
+        else if (isChromeRuntime(init, chromeAliases, runtimeAliases, globalAliases)) addRuntime(pattern.text);
       } else if (ts.isObjectBindingPattern(pattern)) {
-        const initIsGlobal = ts.isIdentifier(unwrapExpr(init)) && GLOBAL_ROOTS.has(unwrapExpr(init).text);
-        const initIsChrome = isChromeExpr(init, chromeAliases);
+        const initIsGlobal = isGlobalRootExpr(init, globalAliases);
+        const initIsChrome = isChromeExpr(init, chromeAliases, globalAliases);
         for (const el of pattern.elements) {
           const prop = el.propertyName ? propertyNameText(el.propertyName) : (ts.isIdentifier(el.name) ? el.name.text : undefined);
           if (initIsGlobal && prop === 'chrome' && ts.isIdentifier(el.name)) addChrome(el.name.text);
@@ -295,15 +306,16 @@ function collectRuntimeAliases(sf) {
       } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
         const left = unwrapExpr(node.left);
         if (ts.isIdentifier(left)) {
-          if (isChromeExpr(node.right, chromeAliases)) addChrome(left.text);
-          else if (isChromeRuntime(node.right, chromeAliases, runtimeAliases)) addRuntime(left.text);
+          if (isGlobalRootExpr(node.right, globalAliases)) addGlobal(left.text);
+          else if (isChromeExpr(node.right, chromeAliases, globalAliases)) addChrome(left.text);
+          else if (isChromeRuntime(node.right, chromeAliases, runtimeAliases, globalAliases)) addRuntime(left.text);
         }
       }
       ts.forEachChild(node, visit);
     };
     visit(sf);
   }
-  return { chromeAliases, runtimeAliases };
+  return { globalAliases, chromeAliases, runtimeAliases };
 }
 
 /** `Reflect.get` / `Reflect.apply` / `Object.getOwnPropertyDescriptor` の呼び出しか */
@@ -401,7 +413,7 @@ function isSafeApiPosition(node) {
  */
 function inspectNativeAst(sf, label, { allowed, resolveArg }) {
   const errors = [];
-  const { chromeAliases, runtimeAliases } = collectRuntimeAliases(sf);
+  const { globalAliases, chromeAliases, runtimeAliases } = collectRuntimeAliases(sf);
   let resolvedCount = 0;
   let directRuntimeCount = 0;
 
@@ -420,36 +432,32 @@ function inspectNativeAst(sf, label, { allowed, resolveArg }) {
       }
     } else if (
       ts.isPropertyAccessExpression(node)
-      && isChromeExpr(node, chromeAliases)
+      && isChromeExpr(node, chromeAliases, globalAliases)
       && !isSafeApiPosition(node)
     ) {
       errors.push(`${label}: globalThis.chrome 等を直接のプロパティ参照以外で参照しています`);
     }
-    if ((isLiteralChromeRuntime(node) || (ts.isPropertyAccessExpression(node) && isChromeRuntime(node, chromeAliases, runtimeAliases))) && !isSafeApiPosition(node)) {
+    if ((isLiteralChromeRuntime(node) || (ts.isPropertyAccessExpression(node) && isChromeRuntime(node, chromeAliases, runtimeAliases, globalAliases))) && !isSafeApiPosition(node)) {
       errors.push(`${label}: chrome.runtime を直接のプロパティ参照以外 (別名・オブジェクト格納・引数渡し等) で参照しています`);
     }
 
-    // 1. 添字アクセス: obj['connectNative'|'sendNativeMessage'] と、chrome / chrome.runtime (別名含む) への動的添字を禁止
+    // 1. 添字アクセス: obj['connectNative'|'sendNativeMessage'] と、chrome / chrome.runtime / グローバルルート (別名含む) への動的添字を禁止
     if (ts.isElementAccessExpression(node)) {
       const key = staticString(node.argumentExpression);
       if (key !== undefined && NATIVE_APIS.has(key)) {
         errors.push(`${label}: ${key} を添字アクセスで参照しています`);
-      } else if (key === undefined && (isChromeRuntime(node.expression, chromeAliases, runtimeAliases) || isChromeExpr(node.expression, chromeAliases))) {
+      } else if (key === undefined && (isChromeRuntime(node.expression, chromeAliases, runtimeAliases, globalAliases) || isChromeExpr(node.expression, chromeAliases, globalAliases))) {
         errors.push(`${label}: chrome / chrome.runtime (またはその別名) への動的な添字アクセスは禁止です`);
-      } else if (
-        (key === 'chrome' || key === undefined)
-        && ts.isIdentifier(unwrapExpr(node.expression))
-        && GLOBAL_ROOTS.has(unwrapExpr(node.expression).text)
-      ) {
-        errors.push(`${label}: globalThis / window / self への chrome または動的な添字アクセスは禁止です`);
+      } else if ((key === 'chrome' || key === undefined) && isGlobalRootExpr(node.expression, globalAliases)) {
+        errors.push(`${label}: globalThis / window / self (またはその別名) への chrome または動的な添字アクセスは禁止です`);
       }
     }
 
-    // 2. Reflect.get / Reflect.apply / Object.getOwnPropertyDescriptor で chrome / runtime (別名含む) を参照する行為を禁止
+    // 2. Reflect.get / Reflect.apply / Object.getOwnPropertyDescriptor で chrome / runtime / グローバルルート (別名含む) を参照する行為を禁止
     if (ts.isCallExpression(node) && isReflectOrDescriptorCall(node)) {
       const firstArg = node.arguments[0];
-      if (firstArg && (isChromeRuntime(firstArg, chromeAliases, runtimeAliases) || isChromeExpr(firstArg, chromeAliases))) {
-        errors.push(`${label}: chrome / chrome.runtime への間接的なプロパティ参照 (${node.expression.getText(sf)}) は禁止です`);
+      if (firstArg && (isChromeRuntime(firstArg, chromeAliases, runtimeAliases, globalAliases) || isChromeExpr(firstArg, chromeAliases, globalAliases) || isGlobalRootExpr(firstArg, globalAliases))) {
+        errors.push(`${label}: chrome / chrome.runtime / グローバルルートへの間接的なプロパティ参照 (${node.expression.getText(sf)}) は禁止です`);
       }
     }
 
