@@ -10,7 +10,7 @@
 - ID を決めた版への切り替えは、利用者が 1 回だけエクスポート / インポートを行う必要があります (`docs/INSTALL.md` の 3)。以降の更新では、ID が変わらないので、データは残ります。
 
 ## リリースの手順
-1. **バージョンを揃える**: `package.json` と `static/manifest.json` の `version` を同じ値にする。
+1. **バージョンを揃える**: `package.json`・`static/manifest.json`・`mcp/package.json` の `version` を同じ値にする。
 2. `npm run release:check` を実行する。typecheck / テスト / ビルド / パッケージに加えて、次を確かめます。
    - manifest の version が `package.json` と一致している
    - 紹介サイト `site/index.html` の版の表示 (`v1.1.1 ·`) と zip の名前が、現在の version と同じ (リリースのたびに更新する。ほかに変わった機能や注意点があれば、サイトの本文も更新する)
@@ -23,7 +23,8 @@
    - `key` から求めた拡張機能 ID が `docs/INSTALL.md` の ID と同じ
 3. **リリースノートを書く**: `docs/releases/v<version>.md` に、日本語で「## 追加」と「## 修正」の節を書き、それを英語に訳して「## Added」と「## Fixed」の節にする。英語を先に置き、日本語の原文は末尾の `<details><summary>日本語 (Japanese)</summary>` に折りたたむ (README.md と同じ形。4 つの節と折りたたみは必須で、無ければ `release:check` と Release のワークフローが失敗する)。過去のリリースも同じ形にしてある。
 4. **タグを打つ**: `git tag v1.0.0 && git push origin v1.0.0` (タグは `v` + manifest の version)。
-5. **ワークフローが zip を作る**: `.github/workflows/release.yml` が、タグと manifest の version の一致を確かめ、`release:check` を通してから、`postshelf-<version>.zip` を、`docs/releases/v<version>.md` を本文にして GitHub Release に添付します。
+5. **ワークフローが zip を作り npm へ公開する**: `.github/workflows/release.yml` が、タグと `static/manifest.json`・`mcp/package.json` の version の一致を確かめ、`release:check` と `mcp/` のテスト・ビルドを通してから、`postshelf-<version>.zip` と `postshelf-mcp.mjs` を GitHub Release に添付し、`postshelf-mcp` パッケージを npm へ自動公開 (`npm publish --provenance --access public`) します。
+   - **npm 公開の事前設定 (初回のみ)**: npmjs.com 側で `postshelf-mcp` の Trusted Publishing (`tabunugoku/PostShelf` の `release.yml`) を設定するか、GitHub リポジトリの Secrets に `NPM_TOKEN` を設定してください (初回公開前にパッケージが無い場合は、1 回目だけ手元で `cd mcp && npm publish --access public` してから Trusted Publishing を紐づけます)。
 6. **zip を取得して、固定のフォルダに上書き**: Release から zip を保存し、`docs/INSTALL.md` の「2. 更新するとき」の手順で、同じフォルダに上書きして「再読み込み」を押す。更新の前に、設定の「データ」から必ずエクスポートします。
 
 手元で zip だけ作るときは `npm run build && npm run package` (`release/postshelf-<version>.zip`。`release/` は `.gitignore`)。

@@ -231,7 +231,15 @@ describe('v13-C-3: release checks', () => {
       expect(text, wf).toContain('mcp/package-lock.json');
     }
     expect(read('.github/workflows/ci.yml')).toContain('npm run check:dist');
-    expect(read('.github/workflows/release.yml')).toContain('mcp/dist/postshelf-mcp.mjs');
+    const rel = read('.github/workflows/release.yml');
+    expect(rel).toContain('mcp/dist/postshelf-mcp.mjs');
+    expect(rel).toContain('mcp/package.json');
+    expect(rel).toContain('npm publish --provenance --access public');
+    const mcpPkg = JSON.parse(read('mcp/package.json'));
+    expect(mcpPkg.name).toBe('postshelf-mcp');
+    expect(mcpPkg.private).toBeUndefined();
+    expect(mcpPkg.bin?.['postshelf-mcp']).toBe('./dist/postshelf-mcp.mjs');
+    expect(mcpPkg.publishConfig?.access).toBe('public');
   });
 });
 

@@ -22,7 +22,13 @@ PostShelf に保存したブックマークとフォルダを、Claude Code・Co
 
 ### 手順 1: ホスト (`postshelf-mcp`) を登録する (初回のみ)
 
-GitHub Releases から入手した `postshelf-mcp.mjs` (またはリポジトリでビルドした `mcp/dist/postshelf-mcp.mjs`) を使い、ターミナルで次のコマンドを 1 回だけ実行します。管理者権限は不要です。
+ターミナルで次のコマンドを 1 回だけ実行します。管理者権限は不要です。
+
+```bash
+npx postshelf-mcp install
+```
+
+ファイル単体で実行したい場合は、GitHub Releases から `postshelf-mcp.mjs` (またはリポジトリでビルドした `mcp/dist/postshelf-mcp.mjs`) をダウンロードして次を実行しても同じです:
 
 ```bash
 node postshelf-mcp.mjs install
@@ -68,13 +74,13 @@ bearer_token_env_var = "POSTSHELF_MCP_TOKEN"
 
 ### stdio モード (`postshelf-mcp stdio`)
 
-HTTP に対応していないクライアントから `node postshelf-mcp.mjs stdio` を指定した場合、ローカルの HTTP ホストへ中継します。Chrome が閉じている、または PostShelf の設定がオフのときは「PostShelf を開いた Chrome で、AI エージェント連携をオンにしてください」と案内を返します。
+HTTP に対応していないクライアントから `npx postshelf-mcp stdio` (または登録済みホスト `node postshelf-mcp.mjs stdio`) を指定した場合、ローカルの HTTP ホストへ中継します。Chrome が閉じている、または PostShelf の設定がオフのときは「PostShelf を開いた Chrome で、AI エージェント連携をオンにしてください」と案内を返します。
 
 #### 複数の Chrome プロファイルで使うとき
 
 同じ PC で複数の Chrome プロファイルの PostShelf をオンにすると、待ち受けるポートが衝突します。stdio がつなぐホストのポートは、次のどちらかで指定します。両方あるときは `--port` を優先します。
 
-- `node postshelf-mcp.mjs stdio --port 17323` (`--port=17323` でも同じ。`--port` は 1 回だけ指定します)
+- `npx postshelf-mcp stdio --port 17323` (`--port=17323` でも同じ。`--port` は 1 回だけ指定します)
 - 環境変数 `POSTSHELF_MCP_PORT=17323` (空なら無いものとして扱います)
 
 どちらも無いときは、候補が複数あると接続先を選ばず、案内を返します。ポート番号は、そのプロファイルの設定で決めた番号に合わせてください。数字でない値や範囲外の値は、起動時にエラーになります。
@@ -107,7 +113,7 @@ HTTP に対応していないクライアントから `node postshelf-mcp.mjs st
 
 ## 7. うまくいかないとき
 
-- **「ホストが登録されていません」と出る**: 手順 1 の `node postshelf-mcp.mjs install` を実行してから、管理画面の「つなぎ直す」を押してください。
+- **「ホストが登録されていません」と出る**: 手順 1 の `npx postshelf-mcp install` (または `node postshelf-mcp.mjs install`) を実行してから、管理画面の「つなぎ直す」を押してください。
 - **「ポート 17322 は使用中です」と出る**: 同じ PC で別の Chrome プロファイルがすでにオンにしているか、他のアプリがそのポートを使っています。設定で別のポート番号に変更してください。
 - **エージェントから接続できない**: PostShelf を入れた Chrome が起動していて、設定がオンになっているか確認してください。Chrome を閉じるとホストも自動で終了し、次に Chrome を開くと自動で起動します。
 - **Chrome を再起動したあとに `stdio` モードが応答しなくなった**: `stdio` モードは接続先ホストの取り違えを防ぐため、最初の接続先確認時にホスト識別子へ固定されます。Chrome を再起動した場合は、AI エージェント側の MCP セッション (またはクライアント) も再起動・再接続してください。
@@ -119,5 +125,7 @@ HTTP に対応していないクライアントから `node postshelf-mcp.mjs st
 2. ターミナルで次を実行して、ホストの登録を削除します:
 
 ```bash
-node postshelf-mcp.mjs uninstall
+npx postshelf-mcp uninstall
 ```
+
+単体ファイルで実行する場合は `node postshelf-mcp.mjs uninstall` を実行します。
