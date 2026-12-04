@@ -252,10 +252,12 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   const owner = Symbol('popover');
   const queueKey = `${account?.id ?? ''}:${tweetId}`;
   const existingQueue = postQueues.get(queueKey);
-  let committedFolders: string[] = existingQueue?.hasCommitted ? [...existingQueue.committedFolders] : [...(existing?.folderIds ?? [])];
+  // 未完了の操作がキューに残っているときだけキューの確定値を引き継ぎ、空 (副作用待ち等) なら実ストレージの最新読み出しを基準にする
+  const useQueueBase = !!(existingQueue?.hasCommitted && existingQueue.ops.length > 0);
+  let committedFolders: string[] = useQueueBase ? [...existingQueue!.committedFolders] : [...(existing?.folderIds ?? [])];
   /** この画面が認識している最新の確定世代。初回保存後にキューが空になり再生成されても引き継ぐ */
-  let committedGen: string | undefined = existingQueue?.hasCommitted
-    ? existingQueue.committedGen
+  let committedGen: string | undefined = useQueueBase
+    ? existingQueue!.committedGen
     : resolvedState?.gen;
   const selected = new Set(committedFolders);
   if (existingQueue) {
@@ -269,7 +271,7 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   }
   let chosen = new Set(selected); // 直前のクリック時点の選択 (delta が無い場合のフォールバック用)
   const recentIds = settings.recentFolderIds ?? [];
-  let isSaved = existingQueue?.hasCommitted ? existingQueue.committedGen !== undefined : !!existing; // 「PostShelf から外す」を出すかどうか
+  let isSaved = useQueueBase ? existingQueue!.committedGen !== undefined : !!existing; // 「PostShelf から外す」を出すかどうか
 
   const pop = document.createElement('div');
   pop.className = POP_CLASS;
@@ -434,11 +436,13 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
       afterSuccess: async () => {
         if (account) requestCache(tweetId, account.id); // キャッシュがオンなら、background が画像を取得して保存する
         if (account && snapshot.truncated) requestFullText(tweetId, account.id); // たたまれた状態で保存したとき: 設定がオンなら、background が全文を取る (v24)
-        // 連動モード (設定オンのときだけ): クリック直前のアカウントと保存状態を確認してから X 側へ反映する
+        // 連動モード (設定オンのときだけ): 設定を先に確認し、最後に保存状態とアカウントを再確認してから X 側へ反映する
         try {
-          const [curSettings, curState] = await Promise.all([getSettings(), getBookmarkState(tweetId)]);
-          if (curSettings.syncNative && getCurrentAccount()?.id === account?.id && curState) {
-            setNativeBookmark(article, true);
+          if ((await getSettings()).syncNative) {
+            const curState = await getBookmarkState(tweetId);
+            if (getCurrentAccount()?.id === account?.id && curState) {
+              setNativeBookmark(article, true);
+            }
           }
         } catch {
           /* 設定を読めなくても、保存は成功している。X 側の同期だけ飛ばす */
@@ -472,10 +476,12 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
       afterSuccess: async () => {
         requestPrune();
         try {
-          // 削除直後から X 側クリックまでの間に別タブが再保存・アカウント切替した場合は X 側を解除しない
-          const [curSettings, curState] = await Promise.all([getSettings(), getBookmarkState(tweetId)]);
-          if (curSettings.syncNative && getCurrentAccount()?.id === account?.id && !curState) {
-            setNativeBookmark(article, false);
+          // 設定を先に確認し、クリック直前に保存状態とアカウントを再確認する (削除後に別タブで再保存されたら X 側を解除しない)
+          if ((await getSettings()).syncNative) {
+            const curState = await getBookmarkState(tweetId);
+            if (getCurrentAccount()?.id === account?.id && !curState) {
+              setNativeBookmark(article, false);
+            }
           }
         } catch {
           /* 設定を読めなくても、削除は成功している */
