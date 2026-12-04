@@ -815,6 +815,87 @@ it('旧スキーマの旧 bookmarks なし空 ID と、旧 bookmarks あり親�
   }
 });
 
+it('assignAccount 再試行時に移動元の本文更新だけで移動先のフォルダ解除を戻さず、移動先削除も復活させない (T7-r10 Medium 1)', async () => {
+  data.accounts = {
+    sample_a: { id: 'sample_a', handle: 'sample_a', lastSeenAt: 2 },
+    sample_b: { id: 'sample_b', handle: 'sample_b', lastSeenAt: 1 },
+  };
+  data.folders = [
+    { id: 'fa', accountId: 'sample_a', name: 'Aの棚', icon: 'ti-folder', order: 0 },
+    { id: 'fb', accountId: 'sample_b', name: 'Bの棚', icon: 'ti-folder', order: 0 },
+  ];
+  const trunc = (id: string) => ({
+    ...bookmark(id, 'sample_b', ['fb'], 20),
+    snapshot: { ...bookmark(id, 'sample_b', ['fb'], 20).snapshot, text: '短い本文', truncated: true },
+  });
+  seedBookmarks(data, [trunc('t_keep'), trunc('t_gone')]);
+  const realRemove = chrome.storage.local.remove;
+  let failedOnce = false;
+  vi.spyOn(chrome.storage.local, 'remove').mockImplementation(async (keys) => {
+    if (!failedOnce) {
+      failedOnce = true;
+      throw new Error('remove failed');
+    }
+    return realRemove(keys);
+  });
+  await expect(storage.assignAccount('sample_b', 'sample_a')).rejects.toThrow('remove failed');
+  // 移動先で t_keep を fa へ移して fb を外し、t_gone は削除する
+  await storage.changeFoldersOf('sample_a', ['t_keep'], { add: ['fa'], remove: ['fb'] });
+  await storage.removeBookmarkOf('sample_a', 't_gone');
+  // 移動元で両方の全文を更新したあと再試行する
+  await storage.refreshFullText('sample_b', 't_keep', { text: '全文取得された長い架空本文1' });
+  await storage.refreshFullText('sample_b', 't_gone', { text: '全文取得された長い架空本文2' });
+  await storage.assignAccount('sample_b', 'sample_a');
+  // t_keep は本文だけ更新され fb は戻らない。t_gone は復活しない
+  const kept = await storage.getBookmarkOf('sample_a', 't_keep');
+  expect(kept?.folderIds).toEqual(['fa']);
+  expect(kept?.snapshot.text).toBe('全文取得された長い架空本文1');
+  expect(await storage.getBookmarkOf('sample_a', 't_gone')).toBeUndefined();
+});
+
+it('assignAccount 失敗後に移動元の残存ポストを削除→Undo 復元したら移動済み印が外れ再試行で移動先へ移る (T7-r10 Medium 2)', async () => {
+  data.accounts = {
+    sample_a: { id: 'sample_a', handle: 'sample_a', lastSeenAt: 2 },
+    sample_b: { id: 'sample_b', handle: 'sample_b', lastSeenAt: 1 },
+  };
+  data.folders = [
+    { id: 'fb', accountId: 'sample_b', name: 'Bの棚', icon: 'ti-folder', order: 0 },
+  ];
+  seedBookmarks(data, [bookmark('t_undo', 'sample_b', ['fb'], 30)]);
+  const realRemove = chrome.storage.local.remove;
+  let failedOnce = false;
+  vi.spyOn(chrome.storage.local, 'remove').mockImplementation(async (keys) => {
+    if (!failedOnce) {
+      failedOnce = true;
+      throw new Error('remove failed');
+    }
+    return realRemove(keys);
+  });
+  await expect(storage.assignAccount('sample_b', 'sample_a')).rejects.toThrow('remove failed');
+  await storage.removeBookmarkOf('sample_a', 't_undo');
+  // 移動元で削除 → Undo 復元
+  storage.setAccountScope('sample_b');
+  const undo = await storage.deleteBookmarks(['t_undo']);
+  await storage.restoreBookmarks(undo);
+  // 再試行すると、新しく復元された t_undo が移動先へ移る
+  await storage.assignAccount('sample_b', 'sample_a');
+  expect(await storage.getBookmarkOf('sample_a', 't_undo')).toBeDefined();
+});
+
+it('管理画面の一括追加のあとに MCP が別フォルダを追加してから Undo しても、MCP が追加したフォルダを消さない (T7-r10 Medium 4)', async () => {
+  const f1 = await storage.createFolder({ name: '棚1' });
+  const fA = await storage.createFolder({ name: '棚A' });
+  const fB = await storage.createFolder({ name: '棚B' });
+  seedBookmarks(data, [bookmark('830', 'sample_a', [f1.id], 500)]);
+  const undo = await storage.addToFolders(['830'], [fA.id]);
+  // MCP が別フォルダ B を追加する
+  await storage.changeFoldersOf('sample_a', ['830'], { add: [fB.id] });
+  // 管理画面で Undo しても棚 A だけが外れ、棚 1 と棚 B は残る
+  await storage.restoreBookmarks(undo);
+  const after = await storage.getBookmarkOf('sample_a', '830');
+  expect([...(after?.folderIds ?? [])].sort()).toEqual([f1.id, fB.id].sort());
+});
+
 it('assignAccount で set 成功・remove 失敗後に再試行しても、保存済みの ID 対応で旧フォルダ ID の誤結合を防ぐ (T7-r7 Medium 5)', async () => {
   data.accounts = {
     sample_a: { id: 'sample_a', handle: 'sample_a', lastSeenAt: 2 },

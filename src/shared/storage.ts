@@ -1363,7 +1363,8 @@ export function removeBookmarkOf(target: string, tweetId: string, expectedGen?: 
       return { status: 'conflict', current: prev, gen: curGen };
     }
     const bumped = bumpGenState(epoch, genMap, [key]);
-    await chrome.storage.local.set(bumped.extra);
+    const remapExtra = await clearAssignWrittenExtra([key]);
+    await chrome.storage.local.set({ ...bumped.extra, ...remapExtra });
     await chrome.storage.local.remove(storageKey(target, tweetId));
     return { status: 'removed' };
   });
@@ -1573,11 +1574,13 @@ export function importData(json: unknown): Promise<number> {
         }
       }
     }
+    const remapExtra = await clearAssignWrittenExtra(overwrittenKeys);
     await writeBookmarkChanges(before, map, {
       [KEY_FOLDERS]: [...curFolders.values()],
       [KEY_ACCOUNTS]: accounts,
       ...(provenanceChanged ? { [KEY_EMPTY_FOLDER_MAP]: importedReplaced.provenance } : {}),
       ...bumped.extra,
+      ...remapExtra,
     });
     return bookmarks.length;
   });
@@ -1764,6 +1767,10 @@ export function onDataChanged(cb: () => void): () => void {
 /** 保存キー (accountId:tweetId) → 変更前のブックマーク (null は「もともと存在しなかった」) */
 export type BookmarkUndo = Record<string, Bookmark | null>;
 
+type UndoFolderDelta = { afterIds: string[]; added: string[]; removed: string[] };
+/** 一括フォルダ操作ごとの差分 (Undo 時に MCP 等の並行変更を消さずに逆差分だけ適用するため) */
+const undoFolderDeltas = new WeakMap<BookmarkUndo, Record<string, UndoFolderDelta>>();
+
 function mutateBookmarks(
   tweetIds: string[],
   fn: (b: Readonly<Bookmark>, withoutRemoved: (ids: readonly string[]) => string[]) => Bookmark | null,
@@ -1778,6 +1785,7 @@ function mutateBookmarks(
     const mineFolders = treeFolders.filter(isMine);
     const includeAncestors = withAncestorResolver(mineFolders);
     const withoutRemoved = withoutDescendantsResolver(removeIds, mineFolders);
+    const deltas: Record<string, UndoFolderDelta> = {};
     const apply = (map: BookmarkMap): BookmarkUndo => {
       const undo: BookmarkUndo = {};
       for (const tid of new Set(tweetIds)) {
@@ -1792,8 +1800,16 @@ function mutateBookmarks(
           next.savedAt === prev.savedAt && next.snapshot === prev.snapshot &&
           next.folderIds.length === prev.folderIds.length && next.folderIds.every((id, i) => id === prev.folderIds[i])) continue;
         undo[k] = prev;
-        if (next) map[k] = next;
-        else delete map[k];
+        if (next) {
+          map[k] = next;
+          deltas[k] = {
+            afterIds: [...next.folderIds],
+            added: next.folderIds.filter((id) => !prev.folderIds.includes(id)),
+            removed: prev.folderIds.filter((id) => !next.folderIds.includes(id)),
+          };
+        } else {
+          delete map[k];
+        }
       }
       return undo;
     };
@@ -1801,17 +1817,20 @@ function mutateBookmarks(
     const before = { ...map };
     const undo = apply(map);
     if (Object.keys(undo).length === 0) return undo;
+    if (Object.keys(deltas).length > 0) undoFolderDeltas.set(undo, deltas);
     const hasInbox = Object.keys(undo).some((key) => map[key]?.folderIds.includes(INBOX_ID));
     const nextFolders = hasInbox ? withInboxFolder(treeFolders, target) : treeFolders;
     const deletedKeys = Object.keys(undo).filter((key) => !(key in map));
-    const genExtra = deletedKeys.length
-      ? (() => {
-        return readGenState().then(({ epoch, genMap }) => bumpGenState(epoch, genMap, deletedKeys).extra);
-      })()
-      : Promise.resolve<Record<string, unknown>>({});
+    const [genExtra, remapExtra] = deletedKeys.length
+      ? await Promise.all([
+        readGenState().then(({ epoch, genMap }) => bumpGenState(epoch, genMap, deletedKeys).extra),
+        clearAssignWrittenExtra(deletedKeys),
+      ])
+      : [{}, {}];
     await writeBookmarkChanges(before, map, {
       ...(nextFolders === treeFolders ? {} : { [KEY_FOLDERS]: nextFolders }),
-      ...(await genExtra),
+      ...genExtra,
+      ...remapExtra,
     });
     return undo;
   });
@@ -1860,21 +1879,35 @@ export function restoreBookmarks(undo: BookmarkUndo): Promise<void> {
     const accountFolders = foldersByAccount(folders);
     const map = await readMany(Object.keys(undo));
     const before = { ...map };
+    const deltas = undoFolderDeltas.get(undo);
     const touchedKeys: string[] = [];
     for (const [k, prev] of Object.entries(undo)) {
       if (prev) {
-        map[k] = { ...prev, folderIds: withAncestors(prev.folderIds, accountFolders.get(prev.accountId) ?? []) };
+        const cur = map[k];
+        const delta = deltas?.[k];
+        const mine = accountFolders.get(prev.accountId) ?? [];
+        if (cur && delta && !sameIdSet(cur.folderIds, delta.afterIds)) {
+          // 操作後に MCP 等が別フォルダを並行変更していた場合は全体を上書きせず、元操作の逆差分だけを適用する
+          const addedSet = new Set(delta.added);
+          const restoredIds = [...cur.folderIds.filter((id) => !addedSet.has(id)), ...delta.removed];
+          map[k] = { ...cur, folderIds: withAncestors(restoredIds, mine) };
+        } else {
+          map[k] = { ...prev, folderIds: withAncestors(prev.folderIds, mine) };
+        }
         touchedKeys.push(k);
       } else {
         if (k in before) touchedKeys.push(k);
         delete map[k];
       }
     }
-    // Undo による復元・削除のどちらも世代を進め、同じ savedAt の古い画面からの遅延操作を通さない
-    const genExtra = touchedKeys.length
-      ? (await readGenState().then(({ epoch, genMap }) => bumpGenState(epoch, genMap, touchedKeys).extra))
-      : {};
-    await writeBookmarkChanges(before, map, genExtra);
+    // Undo による復元・削除のどちらも世代を進め、同じ savedAt の古い画面からの遅延操作や assignAccount の移動済み印を無効化する
+    const [genExtra, remapExtra] = touchedKeys.length
+      ? await Promise.all([
+        readGenState().then(({ epoch, genMap }) => bumpGenState(epoch, genMap, touchedKeys).extra),
+        clearAssignWrittenExtra(touchedKeys),
+      ])
+      : [{}, {}];
+    await writeBookmarkChanges(before, map, { ...genExtra, ...remapExtra });
   });
 }
 
@@ -2033,15 +2066,47 @@ async function accountSummaries(map: BookmarkMap, loadedFolders?: Folder[]): Pro
  * 同じ tweetId が移動先にすでにあればフォルダを統合する (savedAt は古いほう、本文は移動先を残す)。
  * 「未分類」フォルダは移動先にあればそちらへ統合する。1 回の書き込み。
  */
-/** assignAccount の再開時に、すでに移動先へ反映済みの移動元レコードかを判定する署名 (世代表圧縮に依存せず snapshot 変更も検出) */
-const assignSourceSig = (b: Bookmark): string =>
-  fingerprintText(canonicalJson({ savedAt: b.savedAt, folderIds: [...b.folderIds].sort(cmpStr), snapshot: b.snapshot }));
+type AssignWrittenEntry = {
+  foldersSig: string;
+  snapshotSig: string;
+  folderIds: string[];
+};
+
+const assignFoldersSig = (b: Bookmark): string =>
+  fingerprintText(canonicalJson({ savedAt: b.savedAt, folderIds: [...b.folderIds].sort(cmpStr) }));
+
+const assignSnapshotSig = (b: Bookmark): string =>
+  fingerprintText(canonicalJson(b.snapshot));
 
 type SavedAssignRemap = {
   to: string;
   map: Record<string, string>;
-  written?: Record<string, string>;
+  written?: Record<string, AssignWrittenEntry>;
 };
+
+/** 削除・Undo・上書きされたキーが assignAccount の移動済み印にあれば無効化する追加項目を返す */
+async function clearAssignWrittenExtra(keys: readonly string[]): Promise<Record<string, unknown>> {
+  if (keys.length === 0) return {};
+  const savedRemaps = await read<Record<string, SavedAssignRemap>>(KEY_ASSIGN_REMAP, {});
+  let changed = false;
+  const nextRemaps: Record<string, SavedAssignRemap> = { ...savedRemaps };
+  for (const [from, entry] of Object.entries(savedRemaps)) {
+    if (!entry?.written) continue;
+    let entryChanged = false;
+    const nextWritten = { ...entry.written };
+    for (const key of keys) {
+      if (key in nextWritten) {
+        delete nextWritten[key];
+        entryChanged = true;
+      }
+    }
+    if (entryChanged) {
+      nextRemaps[from] = { ...entry, written: nextWritten };
+      changed = true;
+    }
+  }
+  return changed ? { [KEY_ASSIGN_REMAP]: nextRemaps } : {};
+}
 
 export function assignAccount(from: string, to: string): Promise<{ moved: number; merged: number }> {
   return serial(async () => {
@@ -2061,12 +2126,12 @@ export function assignAccount(from: string, to: string): Promise<{ moved: number
     let order = dest.reduce((m, f) => Math.max(m, f.order), -1);
     const sourceFolders = folders.filter((x) => x.accountId === from).sort((a, b) => a.order - b.order);
     const prevRemap = savedRemaps[from]?.to === to ? savedRemaps[from] : undefined;
-    // 前回の assignAccount で set 成功・remove 失敗した再試行なら、移動先に存在する割当先 ID と書き込み済み移動元キーを引き継ぐ
+    // 前回の assignAccount で set 成功・remove 失敗した再試行なら、移動先に存在する割当先 ID と項目別の移動済み印を引き継ぐ
     const idRemap = new Map<string, string>(
       prevRemap ? Object.entries(prevRemap.map).filter(([, mapped]) => destIds.has(mapped)) : [],
     );
-    const prevWritten: Record<string, string> = prevRemap?.written ? { ...prevRemap.written } : {};
-    const written: Record<string, string> = { ...prevWritten };
+    const prevWritten: Record<string, AssignWrittenEntry> = prevRemap?.written ? { ...prevRemap.written } : {};
+    const written: Record<string, AssignWrittenEntry> = { ...prevWritten };
     for (const f of sourceFolders) {
       if (f.id === INBOX_ID && hasInbox) continue;
       if (f.id !== INBOX_ID && destIds.has(f.id)) {
@@ -2092,12 +2157,45 @@ export function assignAccount(from: string, to: string): Promise<{ moved: number
     for (const [k, b] of Object.entries(map)) {
       if (b.accountId !== from) continue;
       delete map[k];
-      const curSig = assignSourceSig(b);
-      // 前回の set で移動先へすでに反映済みの未変更移動元レコードなら、移動先の後続変更を巻き戻さず削除だけ行う
-      if (prevWritten[k] === curSig) continue;
-      const remappedFolderIds = b.folderIds.map(remapId);
+      const fSig = assignFoldersSig(b);
+      const sSig = assignSnapshotSig(b);
+      const prevEntry = prevWritten[k];
       const nk = bookmarkKey(to, b.tweetId);
       const ex = map[nk];
+      if (prevEntry) {
+        const foldersUnchanged = prevEntry.foldersSig === fSig;
+        const snapshotUnchanged = prevEntry.snapshotSig === sSig;
+        if (foldersUnchanged && snapshotUnchanged) continue;
+        // すでに移動済みだったポストが移動先で削除されている場合、本文更新だけでは復活させない
+        if (!ex) {
+          if (foldersUnchanged) continue;
+        } else if (foldersUnchanged) {
+          // 移動元の本文 (全文取得など) だけが変わった場合は、移動先の所属を巻き戻さず本文だけを反映する
+          const nextSnap = keepFullText(b.snapshot, ex.snapshot);
+          if (nextSnap !== ex.snapshot) {
+            map[nk] = { ...ex, snapshot: nextSnap };
+            destTouched = true;
+          }
+          written[k] = { foldersSig: fSig, snapshotSig: sSig, folderIds: [...b.folderIds] };
+          continue;
+        } else {
+          // 移動元に後から足されたフォルダ差分と本文だけを残存する移動先へ反映し、移動先で外した旧フォルダは戻さない
+          const prevSet = new Set(prevEntry.folderIds);
+          const addedOnly = b.folderIds.filter((id) => !prevSet.has(id)).map(remapId);
+          map[nk] = {
+            ...ex,
+            folderIds: [...new Set([...ex.folderIds, ...addedOnly])],
+            savedAt: Math.min(ex.savedAt, b.savedAt),
+            snapshot: keepFullText(b.snapshot, ex.snapshot),
+          };
+          merged++;
+          written[k] = { foldersSig: fSig, snapshotSig: sSig, folderIds: [...b.folderIds] };
+          movedSourceKeys.push(k);
+          destTouched = true;
+          continue;
+        }
+      }
+      const remappedFolderIds = b.folderIds.map(remapId);
       if (ex) {
         map[nk] = {
           ...ex,
@@ -2110,7 +2208,7 @@ export function assignAccount(from: string, to: string): Promise<{ moved: number
         map[nk] = { ...b, accountId: to, folderIds: remappedFolderIds };
         moved++;
       }
-      written[k] = curSig;
+      written[k] = { foldersSig: fSig, snapshotSig: sSig, folderIds: [...b.folderIds] };
       movedSourceKeys.push(k);
       destTouched = true;
     }
