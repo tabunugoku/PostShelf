@@ -117,3 +117,74 @@ it('先行保存中に次の操作を積んでから削除しても、削除が�
   expect(patchCalls).toBe(1);
   expect(await storage.getBookmark('1234567890')).toBeUndefined();
 });
+
+it('先行保存が失敗しても後ろに積まれた削除を消さずに実行する (T7-r5 Medium 1)', async () => {
+  storage.setAccountScope('me');
+  const f1 = await storage.createFolder({ name: '棚A' });
+  const f2 = await storage.createFolder({ name: '棚B' });
+  await storage.setBookmarkFolders('1234567890', [f1.id], {
+    text: '架空', author: 'Sample', handle: '@sample', media: [], url: 'https://x.com/sample/status/1234567890',
+  });
+  const pop = (await openPopover(article(), anchor()))!;
+  let rejectFirst!: (err: Error) => void;
+  const firstGate = new Promise<never>((_r, rej) => (rejectFirst = rej));
+  vi.spyOn(storage, 'patchBookmarkFolders').mockImplementationOnce(() => firstGate);
+  const boxes = [...pop.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+  const cbB = boxes.find((b) => b.closest('label')?.textContent?.includes('棚B'))!;
+  const unsaveBtn = pop.querySelector<HTMLButtonElement>(`button[aria-label="${chrome.i18n.getMessage('removeFromPostShelf')}"]`)!;
+  cbB.click();
+  unsaveBtn.click();
+  rejectFirst(new Error('first save failed'));
+  await tick(40);
+  expect(await storage.getBookmark('1234567890')).toBeUndefined();
+});
+
+it('ポップオーバー A の保留保存があっても、閉じて開き直した B からの削除で保留保存を無効化し復活させない (T7-r5 Medium 2)', async () => {
+  storage.setAccountScope('me');
+  const f1 = await storage.createFolder({ name: '棚A' });
+  const f2 = await storage.createFolder({ name: '棚B' });
+  await storage.setBookmarkFolders('1234567890', [f1.id], {
+    text: '架空', author: 'Sample', handle: '@sample', media: [], url: 'https://x.com/sample/status/1234567890',
+  });
+  const popA = (await openPopover(article(), anchor()))!;
+  const orig = storage.patchBookmarkFolders;
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>((r) => (releaseFirst = r));
+  let patchCalls = 0;
+  vi.spyOn(storage, 'patchBookmarkFolders').mockImplementation(async (...args) => {
+    patchCalls++;
+    if (patchCalls === 1) await firstGate;
+    return orig(...args);
+  });
+  const boxesA = [...popA.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+  const cbBA = boxesA.find((b) => b.closest('label')?.textContent?.includes('棚B'))!;
+  // A で 1 件目を実行中、2 件目を保留にする
+  cbBA.click();
+  cbBA.click();
+  // A を閉じて同じポストのポップオーバー B を開き、削除を押す
+  const popB = (await openPopover(article(), anchor()))!;
+  const unsaveB = popB.querySelector<HTMLButtonElement>(`button[aria-label="${chrome.i18n.getMessage('removeFromPostShelf')}"]`)!;
+  unsaveB.click();
+  releaseFirst();
+  await tick(40);
+  expect(patchCalls).toBe(1);
+  expect(await storage.getBookmark('1234567890')).toBeUndefined();
+});
+
+it('開いたあとに子フォルダの親が A から B へ移ったあと子をチェックしても、旧親 A を明示追加せず最新の親 B だけを補う (T7-r5 Medium 3)', async () => {
+  storage.setAccountScope('me');
+  const parentA = await storage.createFolder({ name: '親A' });
+  const parentB = await storage.createFolder({ name: '親B' });
+  const childC = await storage.createFolder({ name: '子C', parentId: parentA.id });
+  const pop = (await openPopover(article(), anchor()))!;
+  // ポップオーバーが開いている間に、子C の親を A → B へ移す
+  await storage.updateFolder(childC.id, { parentId: parentB.id });
+  const boxes = [...pop.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+  const cbC = boxes.find((b) => b.closest('label')?.textContent?.includes('子C'))!;
+  cbC.click();
+  await tick(40);
+  const saved = await storage.getBookmark('1234567890');
+  expect(saved?.folderIds).toContain(childC.id);
+  expect(saved?.folderIds).toContain(parentB.id);
+  expect(saved?.folderIds).not.toContain(parentA.id);
+});
