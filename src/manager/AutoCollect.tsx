@@ -1,5 +1,5 @@
 /**
- * ブックマークの自動取り込みの、管理画面側の部品 (v15-B-3。見た目の基準は docs/mockups/auto-collect.html)。
+ * ブックマークの自動取り込みの、管理画面側の部品 (v15-B-3。見た目の基準は docs/archive/mockups/auto-collect.html)。
  *  - OfferBanner: 「X のブックマークを取り込みますか？」(自動では始まらない)
  *  - ProgressBanner: x.com のタブで動いている取り込みの状況と、一時停止・停止
  * 取り込みは x.com のタブの中の拡張機能 (content script) が行う。ここからは chrome.storage.local のコマンドで指示するだけで、

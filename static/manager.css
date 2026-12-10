@@ -125,7 +125,7 @@ h1{font-size:16px;font-weight:500;margin:0 0 var(--sp-1)}
 .media{display:grid;gap:2px;margin-top:var(--sp-2);border-radius:var(--r-card);overflow:hidden;max-width:440px;border:1px solid var(--border)}
 .media.m1{grid-template-columns:1fr}.media.m2,.media.m3,.media.m4{grid-template-columns:1fr 1fr}
 .media img,.ph img{display:block;width:100%;height:100%;object-fit:cover}
-/* 画像・動画サムネイルのボタン (docs/mockups/media-viewer.html) */
+/* 画像・動画サムネイルのボタン (docs/archive/mockups/media-viewer.html) */
 .ph{position:relative;display:block;width:100%;aspect-ratio:16/10;min-height:0;padding:0;border:0;border-radius:0;overflow:hidden;cursor:zoom-in;background:var(--fill-control)}
 .media.m4 .ph{aspect-ratio:16/9}
 .ph.v{cursor:pointer;background:#202327}
@@ -345,7 +345,7 @@ h1{font-size:16px;font-weight:500;margin:0 0 var(--sp-1)}
 .viewer-foot{position:absolute;left:0;right:0;bottom:0;display:flex;gap:var(--sp-2);justify-content:center;flex-wrap:wrap;padding:var(--sp-4) var(--sp-3);background:linear-gradient(#0000,#000b);z-index:2}
 @media (max-width:520px){.viewer-img{inset:56px 8px 120px}.nav.l{left:4px}.nav.r{right:4px}}
 
-/* ---- 画像のキャッシュ (v11-B。docs/mockups/media-viewer.html) ---- */
+/* ---- 画像のキャッシュ (v11-B。docs/archive/mockups/media-viewer.html) ---- */
 .image-cache .field{margin:var(--sp-3) 0}
 .image-cache .lab{font-weight:500;margin-bottom:2px}
 .rowflex{display:flex;gap:var(--sp-2);align-items:center;flex-wrap:wrap}

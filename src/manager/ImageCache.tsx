@@ -43,7 +43,7 @@ const pickerAvailable = () => typeof (window as unknown as { showDirectoryPicker
 const uniquePosts = (list: Bookmark[]): Bookmark[] => [...new Map(list.map((b) => [b.tweetId, b])).values()];
 
 /**
- * 設定「画像のキャッシュ」(docs/mockups/media-viewer.html)。保存先 (ブラウザの中 / 自分で選んだフォルダ)、最大容量、画質、いっぱいになったとき。
+ * 設定「画像のキャッシュ」(docs/archive/mockups/media-viewer.html)。保存先 (ブラウザの中 / 自分で選んだフォルダ)、最大容量、画質、いっぱいになったとき。
  * 初期値はオフ。オンにするクリックの中で、画像サーバー (pbs.twimg.com) への任意の権限を Chrome に求める。
  */
 export function ImageCacheSection(props: { surface: 'tab' | 'sidepanel'; /** 設定の初期化や取り消しのあとに読み直すための値 */ reloadKey?: number }) {
