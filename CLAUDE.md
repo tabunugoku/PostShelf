@@ -46,7 +46,7 @@ v2〜v86 は実装済みで、バージョン 2.0.0 を公開済み (`docs/relea
 - AI エージェント連携 (MCP、v86) は、ローカルの Native Messaging を使う上級者向けの任意機能: 設定「AI エージェント連携を使う」(既定はオフ) をオンにし、利用者が任意の権限 `nativeMessaging` を許可したときだけ、background service worker から Native Messaging のホスト `com.tabunugoku.postshelf` を起動してデータを渡す。ホストは `127.0.0.1` と (設定でオンのときだけ) Tailscale の IP (`100.64.0.0/10`、`fd7a:115c:a1e4::/48`) でだけ待ち受け、`0.0.0.0` には bind しない。すべての要求に Bearer トークンを求め、`Origin` つきの要求や不正な `Host` を拒否する。トークンはホスト側だけに保存し、拡張には保存しない (`exportData()` にも含めない)。操作は読み取りとフォルダ分け (フォルダ作成・フォルダへの出し入れ) だけで、削除・名前変更・アカウント操作はしない。書き込みは設定「AI エージェントにフォルダ分けを許す」(既定はオフ) がオンのときだけ拡張側で許可する。外部サーバーへの送信なしの方針は変えないが、接続したエージェントが外部の AI サービスへデータを送ることがある旨を UI に明記する
 - 公開してはいけないもの: **実在のポスト (本文・投稿者名・アイコン) と、開発者自身のアカウント名を含むスクリーンショット、モックアップ、テスト、文書**。スクリーンショットとモックのサンプルは、架空のアカウント (`@me`、`@sample_*` など) と架空の本文だけを使う。`reports/` と `research_notes/` は Git に入れない (`.gitignore` 済み)
 - 不確かな X の DOM 構造は推測で断定せず、fixture とコメントで前提を明記する
-- 対応言語は 8 言語 (ja, en, zh_CN, zh_TW, ko, es, pt_BR, fr。`chrome.i18n`, `static/_locales/*`、`docs/I18N.md`)。UI 文字列は直書きせず `t()` 経由。`_locales` の文言は、ユーザーが選んだものだけ変える (編集の前に確認が出る)。足す・変える文言は、8 言語の案を `docs/V<番号>_TRANSLATIONS.md` に書いて提案し、勝手に `_locales` へ入れない。キーの集合と placeholders は 8 言語で一致させる (`test/i18n.test.ts`)
+- 対応言語は 8 言語 (ja, en, zh_CN, zh_TW, ko, es, pt_BR, fr。`chrome.i18n`, `static/_locales/*`、`docs/I18N.md`)。UI 文字列は直書きせず `t()` 経由。`_locales` の文言は、ユーザーが選んだものだけ変える (編集の前に確認が出る)。足す・変える文言は、8 言語の案を `docs/V<番号>_TRANSLATIONS.md` に書いて提案し、勝手に `_locales` へ入れない (完了後は `docs/archive/translations/` へ移動する)。キーの集合と placeholders は 8 言語で一致させる (`test/i18n.test.ts`)
 
 ## コードとコメントの書き方
 どのエージェント (Gemini・Claude・Codex・クラウドのセッション) が書いても、同じ見た目にそろえる。
@@ -59,26 +59,27 @@ v2〜v86 は実装済みで、バージョン 2.0.0 を公開済み (`docs/relea
 - **無駄を足さない**: 使われないコード・コメントアウトした古いコード・「念のため」の分岐は残さない。既存の関数でできることは、新しく作らず、それを使う。既存のコードを整形し直すだけの変更は、機能の変更と同じコミットに入れない (読みづらくなるので、触った部分だけ整える)
 - **文言**: ユーザーに見える文字は、直書きせず `t()` 経由 (上の「守ること」を参照)。コメント・ログ・テスト名は対象外
 - **テスト**: ファイル名は、確かめる機能が分かる英語の名前にする (例: `test/autocollect-dialog-on-x.test.tsx`)。版の番号 (`v72` など) はファイル名に付けず、ファイルの先頭のコメント `// 版: v72` に書く。テストの名前 (`it('...')`) は、何を確かめるかが分かる短い文にする。1 つの `it` に、確かめることを詰め込みすぎない。テストの中の説明のコメントも日本語。テストデータは架空のもの (上の「守ること」を参照)
-- **確認**: push の前に、`npm run typecheck`・`npm test`・`npm run build` を通す (ローカルに Node がなければ、CI の結果で確かめる)
+- **確認**: push の前に、`npm run verify` (ルートと `mcp/` の `typecheck`・`test`・`build` と `check:dist` を一括実行) を通す (ローカルに Node がなければ、CI の結果で確かめる)
 
 ## 進め方
-- 1 項目 1 コミット。各コミットで `npm run typecheck`・`npm test`・`npm run build` が通る状態を保つ。main へのマージは、ユーザーが指示したときだけ
+- 1 項目 1 コミット。各コミットで `npm run verify` が通る状態を保つ。main へのマージは、ユーザーが指示したときだけ
 - 実機で確かめられないことは、`docs/MANUAL_TEST.md` に「実機未確認」のチェック項目として残す。実機で確かめたら、ユーザーが印をつける
-- 補助ツール (`.claude/`): スキル `ci` (CI の確認と成果物のダウンロード)。フック `locales-guard.sh` が、claude ワーカーでの `_locales` の編集の前に確認を求める (旧体制の `.claude/skills/codex-workflow`・`codex-prompt` と `codex/` のスクリプトは使わない)
+- 補助ツール (`.claude/`・`.githooks/`): スキル `ci` (CI の確認と成果物のダウンロード)、エージェント `constraints-reviewer` (規約差分点検)。フックは Claude 用の `.claude/hooks/locales-guard.sh` に加え、全エージェント共通の `.githooks/pre-commit` (`scripts/locales-guard.mjs`、`git config core.hooksPath .githooks` で有効化) を置く
 
 ## 開発体制 (Orca のオーケストレーション)
-2026-12 から、Claude Code (Opus) と Codex の分担をやめ、Orca のオーケストレーションで動かす。Codex もこのファイルを読む (`~/.codex/config.toml` の `project_doc_fallback_filenames`)。
+タスクの難易度に応じた 3 段階ルーティングで動かす。Codex もこのファイルを読む (`~/.codex/config.toml` の `project_doc_fallback_filenames`)。
 
-| 役割 | 担当 | Orca での形 |
-|---|---|---|
-| 統括 (設計、開発の指揮、スキルの取捨選択、Task の分割と spec、コミット、push、PR) | Gemini 4 Neon | Run のコーディネーター (`antigravity` / `--model gemini-4-neon-high`) |
-| 実装 | Claude Haiku | ワーカー (`--agent claude --model claude-haiku-5-5`)。Task ごとに `--worktree new-child` |
-| 敵対的レビュー | GPT-6.2 Sol (2026-12-26 まで)。契約終了後は Gemini 4 Neon | ワーカー (`--agent codex --model gpt-6.2-sol`)。契約終了後は `--agent antigravity --model gemini-4-neon-high` の別ワーカー |
-| 承認、実機の確認、main へのマージ | 利用者 | — |
+| 難易度 | 対象タスク | 実装 | レビュー |
+|---|---|---|---|
+| L1 (小規模・定型・文書) | 単発バグ修正、文書更新、小規模テスト | Orchestrator 単体 (計画→実行 2 フェーズ、子 worktree なし) | セルフレビュー ＋ `npm run verify` |
+| L2 (中規模・独立並列) | 独立 UI 部品、独立テスト追加、並走改修 | Orca 子 worktree (`--worktree new-child`) で並列 (定型は Haiku、複雑ロジックは上位モデル) | 統括の差分点検 (`constraints-reviewer` 観点) |
+| L3 (高リスク・設計) | 設計変更、並行制御 (`storage.ts`)、セキュリティ境界 (`mcpbridge.ts` / `mcp/`)、サイト/UI 刷新 | 上位モデルで実装 (これらの箇所に Haiku は使わない) | 異種モデルによる敵対的レビュー (2026-12-26 までは GPT-6.2 Sol `--model gpt-6.2-sol`、契約終了後は実装側とモデル系列を交差させた別ワーカー) |
 
-- **別ワーカーでのレビュー**: 契約終了後に Neon が敵対的レビューを受け持つときは、統括の会話の中では行わず、`--agent antigravity --model gemini-4-neon-high` の別ワーカーとして起動する。そのワーカーには設計の経緯を渡さず、差分・`CLAUDE.md`・計画の本文だけを読ませる
-- **コミットと push は統括 (Neon) が行う**: ワーカーにはコミットも push もさせない。spec には「コミットと push はしない」と書く。統括が差分を読んでから 1 項目 1 コミットにそろえ、各コミットで `npm run typecheck`・`npm test`・`npm run build` を通す
-- **`static/_locales` を変えるのは統括 (Neon) だけ**: 利用者が文言を承認したあとに限る。フック `locales-guard.sh` は claude ワーカーでしか働かないため、ほかのワーカーには `_locales` を触らせない
+- **レビュー収束ゲート**: 敵対的レビューは原則最大 2 ラウンドとし、指摘を Blocker (仕様違反・データ消失・権限逸脱) と Follow-up (改善・範囲外ケース) に分ける。セキュリティ・AST 検査タスクでは着工前に脅威モデル (対象範囲と範囲外) を明文化する
+- **UI・文言タスク**: 関連スキルと実ブラウザ確認を最初からワーカーの spec に含める
+- **別ワーカーでのレビュー**: 敵対的レビューを別ワーカーで起動するときは、設計の経緯を渡さず、差分・`CLAUDE.md`・計画の本文だけを読ませる
+- **コミットと push は統括が行う**: ワーカーにはコミットも push もさせない。spec には「コミットと push はしない」と書く。統括が差分を読んでから 1 項目 1 コミットにそろえ、各コミットで `npm run verify` を通す
+- **`static/_locales` を変えるのは統括だけ**: 利用者が文言を承認したあとに限る。`.claude/hooks/locales-guard.sh` に加え、`.githooks/pre-commit` で全エージェントの誤コミットを防ぐ
 - **並行**: 互いに触るファイルが重ならない Task だけを並べる。Task ごとに `--worktree new-child` で別の worktree にし、担当外のファイルを触らせない。完了の通知を受けてから次へ進む
 
 ## リリース
