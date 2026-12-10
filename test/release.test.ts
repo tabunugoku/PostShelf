@@ -6,8 +6,10 @@ import { dirname, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { crc32, extensionIdFromKey, idFromDoc, listZip, makeZip } from '../scripts/lib.mjs';
 import {
-  ALLOWED_NATIVE_HOST, ALLOWED_NETWORK_URLS, LOCALES, OPTIONAL_HOST_PERMISSIONS, OPTIONAL_PERMISSIONS, REQUIRED_HOST_PERMISSIONS, REQUIRED_PERMISSIONS, checkCssFontsInZip, checkKeyId, checkLocales,
-  checkManifestFilesInZip, checkNativeMessaging, checkNoRemoteCode, checkPermissions, checkReleaseNotes, checkVersion, cssFontUrls, manifestFiles,
+  ALLOWED_NATIVE_HOST, ALLOWED_NETWORK_URLS, LOCALES, OPTIONAL_HOST_PERMISSIONS, OPTIONAL_PERMISSIONS,
+  REQUIRED_HOST_PERMISSIONS, REQUIRED_PERMISSIONS, checkCssFontsInZip, checkKeyId, checkLocales,
+  checkManifestFilesInZip, checkMcpVersion, checkNativeMessaging, checkNoRemoteCode, checkPermissions,
+  checkReleaseNotes, checkVersion, cssFontUrls, manifestFiles,
 } from '../scripts/checks.mjs';
 
 const read = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8');
@@ -242,6 +244,21 @@ describe('v13-C-3: release checks', () => {
     expect(mcpPkg.private).toBeUndefined();
     expect(mcpPkg.bin?.['postshelf-mcp']).toBe('dist/postshelf-mcp.mjs');
     expect(mcpPkg.publishConfig?.access).toBe('public');
+  });
+  it('checks mcp version and SERVER_VERSION alignment with manifest', () => {
+    const mcpPkg = JSON.parse(read('mcp/package.json'));
+    const hostSource = read('mcp/src/host.ts');
+    expect(checkMcpVersion(manifest, mcpPkg, hostSource)).toEqual([]);
+    expect(checkMcpVersion(manifest, { ...mcpPkg, version: '9.9.9' }, hostSource)).toHaveLength(1);
+    expect(checkMcpVersion(manifest, mcpPkg, 'const SERVER_VERSION = \'9.9.9\';')).toHaveLength(1);
+    expect(checkMcpVersion(manifest, { ...mcpPkg, version: '9.9.9' }, 'const SERVER_VERSION = \'9.9.9\';')).toHaveLength(2);
+  });
+  it('Dependabot checks /mcp and CI cancels stale in-progress runs', () => {
+    const dependabot = read('.github/dependabot.yml');
+    expect(dependabot).toContain('directory: /mcp');
+    const ci = read('.github/workflows/ci.yml');
+    expect(ci).toContain('concurrency:');
+    expect(ci).toContain('cancel-in-progress: true');
   });
 });
 

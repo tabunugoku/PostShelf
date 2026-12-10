@@ -18,6 +18,22 @@ updates:
     commit-message:
       prefix: '依存'
 
+  - package-ecosystem: npm
+    directory: /mcp
+    schedule:
+      interval: monthly
+    groups:
+      mcp-npm:
+        patterns:
+          - '*'
+    # メジャー版の更新は、変更点を読んで手で判断する (自動の PR にしない)
+    ignore:
+      - dependency-name: '*'
+        update-types:
+          - version-update:semver-major
+    commit-message:
+      prefix: '依存'
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

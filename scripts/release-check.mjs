@@ -2,16 +2,16 @@
 import { execSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import {
-  LOCALES, checkCssFontsInZip, checkKeyId, checkLocales, checkManifestFilesInZip, checkNativeMessaging, checkNoRemoteCode, checkPermissions, checkReleaseNotes,
-  checkVersion,
-  listZip, readJson,
+  LOCALES, checkCssFontsInZip, checkKeyId, checkLocales, checkManifestFilesInZip, checkMcpVersion, checkNativeMessaging,
+  checkNoRemoteCode, checkPermissions, checkReleaseNotes, checkVersion, listZip, readJson,
 } from './checks.mjs';
 
-const run = (cmd) => {
-  console.log(`\n$ ${cmd}`);
-  execSync(cmd, { stdio: 'inherit' });
+const run = (cmd, cwd = '.') => {
+  console.log(`\n$ (${cwd}) ${cmd}`);
+  execSync(cmd, { stdio: 'inherit', cwd });
 };
 for (const cmd of ['npm run typecheck', 'npm test', 'npm run build', 'npm run package']) run(cmd);
+for (const cmd of ['npm run typecheck', 'npm test', 'npm run build']) run(cmd, 'mcp');
 
 const pkg = readJson('package.json');
 const manifest = readJson('static/manifest.json');
@@ -32,6 +32,10 @@ const results = [
   ['紹介サイト (site/index.html) の版と zip の名前が現在の version と同じ', siteErrors],
   ['リリースノート (docs/releases/v<version>.md) に英語の「Added」「Fixed」と、折りたたんだ日本語の「追加」「修正」の節がある', notesErrors],
   ['version が package.json と一致', checkVersion(manifest, pkg)],
+  [
+    'mcp/package.json と mcp/src/host.ts の SERVER_VERSION が manifest の version と一致',
+    checkMcpVersion(manifest, readJson('mcp/package.json'), readFileSync('mcp/src/host.ts', 'utf8')),
+  ],
   [
     'permissions / host_permissions / 任意の権限が現在の一覧と同じ',
     [...checkPermissions(manifest), ...checkPermissions(distManifest)],
