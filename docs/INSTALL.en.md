@@ -20,6 +20,10 @@ PostShelf is not distributed on the Chrome Web Store. You use it by loading an u
 
 ## 2. Updating (the same steps every time)
 
+**If you also update the AI agent integration (MCP) host**, disconnect your agent from PostShelf first.
+In each Chrome profile that uses it, turn off "Enable AI agent integration" in PostShelf Settings.
+The host is not part of the extension zip, so update it separately after step 5.
+
 1. **Back up**: open the PostShelf manager → Settings → "Data" → "Export" and save the JSON file. (Just in case. Please always do this.)
 2. Get the new zip (step 1 above).
 3. Unzip it **over the same folder**, overwriting the files. Do not use a different folder.
@@ -29,6 +33,16 @@ PostShelf is not distributed on the Chrome Web Store. You use it by loading an u
 Do not do either of these two things.
 - **Remove** the extension (this deletes your data too).
 - **Change the folder** (use overwrite every time).
+
+### Updating the MCP host
+
+Register the host again under the same OS user account as before. Choose one method.
+
+- To update from npm, run `npx postshelf-mcp@latest install`.
+- Download the new `postshelf-mcp.mjs` from [GitHub Releases](https://github.com/tabunugoku/PostShelf/releases) and run `node postshelf-mcp.mjs install` in the folder where you saved it.
+
+Turn "Enable AI agent integration" back on and grant permission if Chrome asks.
+Once the status reads "Connected", reconnect your agent to PostShelf and check that the read-only `list_accounts` call succeeds.
 
 ## 3. Switching to the fixed-ID version (one time only)
 

@@ -20,9 +20,9 @@ PostShelf に保存したブックマークとフォルダを、Claude Code・Co
 
 ## 3. セットアップ
 
-### 手順 1: ホスト (`postshelf-mcp`) を登録する (初回のみ)
+### 手順 1: ホスト (`postshelf-mcp`) を初めて登録する
 
-ターミナルで次のコマンドを 1 回だけ実行します。管理者権限は不要です。
+ターミナルで次のコマンドを実行します。管理者権限は不要です。
 
 ```bash
 npx postshelf-mcp install
@@ -49,6 +49,18 @@ node postshelf-mcp.mjs install
 3. Chrome が `nativeMessaging` の権限を求めたら許可します
 4. 接続の状態が「つながっています」に変わり、**接続先の URL** と **認証トークン** が表示されます
    - 認証トークンはホスト側 (`~/.postshelf-mcp/config-<プロファイルID>.json`、POSIX では権限 `0600`) に Chrome プロファイルごとに分けて保存され、拡張機能のデータやエクスポート JSON には含まれません
+
+### ホストを更新するとき
+
+Chrome は、PC に登録したホストを起動します。拡張機能の zip を上書きしても、ホストは更新されません。
+
+1. エージェント側で PostShelf との接続を切ります。連携中の各 Chrome プロファイルで、PostShelf の設定にある「AI エージェント連携を使う」をオフにします。
+2. 拡張機能が旧版なら、[更新手順](INSTALL.md#2-更新するとき-毎回この手順) の 1〜5 に沿って更新します。
+3. 前回ホストを登録したときと同じ OS ユーザーで、次のどちらかを実行して新版を登録します。
+   - npm で最新版を使うには `npx postshelf-mcp@latest install` を実行します。2.0.1 を指定する場合は、npm での公開後に `npx postshelf-mcp@2.0.1 install` を実行します。
+   - [GitHub Releases](https://github.com/tabunugoku/PostShelf/releases) から新版の `postshelf-mcp.mjs` をダウンロードし、保存したフォルダで `node postshelf-mcp.mjs install` を実行します。
+4. 「AI エージェント連携を使う」をオンに戻し、Chrome が権限を求めたら許可します。
+5. 「つながっています」と表示されたら、エージェント側で PostShelf に再接続し、読み取り専用の `list_accounts` が成功するか確かめます。
 
 ## 4. メジャーな AI エージェントとの連携方法
 
