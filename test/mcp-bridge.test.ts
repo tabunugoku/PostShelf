@@ -6,6 +6,7 @@ import {
   MCP_EXPORT_CHUNK_BYTES,
   MCP_MAX_RECONNECTS,
   MCP_RESPONSE_MAX_BYTES,
+  MCP_RETRY_RESET_MS,
   splitByUtf8Bytes,
   type McpBridgeDeps,
   type NativePort,
@@ -16,9 +17,9 @@ import { INBOX_ID, type Bookmark, type Folder } from '../src/shared/models';
 import { installChromeMock } from './chrome-mock';
 import { seedBookmarks } from './stored-bookmarks';
 
-// host_status を待つタイマー (接続の上限) は除き、再接続の予定だけを数える
+// host_status を待つタイマー (接続の上限) と、回数を戻すタイマーは除き、再接続の予定だけを数える
 const retryTimers = <T extends { ms: number }>(timers: T[]): T[] =>
-  timers.filter((t) => t.ms !== MCP_CONNECT_TIMEOUT_MS);
+  timers.filter((t) => t.ms !== MCP_CONNECT_TIMEOUT_MS && t.ms !== MCP_RETRY_RESET_MS);
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 

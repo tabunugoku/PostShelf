@@ -47,6 +47,11 @@ import { INBOX_ID, bookmarkKey, type Bookmark, type Folder, type Snapshot } from
 export const MCP_MAX_RECONNECTS = 3;
 /** 再接続までの待ち時間の初回 (ms)。2 回目以降は 2 倍 */
 export const MCP_RECONNECT_BASE_MS = 1000;
+/**
+ * 待ち受けを受けてから、再接続の回数を 0 に戻すまでの時間 (ms)。この間に切れたら、回数は戻さない。
+ * listening を受けた瞬間に戻すと、待ち受け直後に終わるホストを 1 秒ごとに起動し続ける (実機で確認)
+ */
+export const MCP_RETRY_RESET_MS = 10_000;
 /** config を送ってから host_status が届くまでの上限 (ms)。過ぎたら、ホストが応じないものとしてつなぎを閉じる */
 export const MCP_CONNECT_TIMEOUT_MS = 5000;
 /** 1 つの応答 (JSON の UTF-8 バイト長) の上限。Chrome の Native Messaging の 64 MiB より十分小さくして、ポートを壊さない */
@@ -124,6 +129,8 @@ interface Session {
   stopping: boolean;
   /** config に対する host_status を待つタイマー。対応する host_status で消す */
   helloTimer: unknown;
+  /** 待ち受けが MCP_RETRY_RESET_MS 続いたら、再接続の回数を戻すタイマー。切断・無効化で消す */
+  stableTimer: unknown;
   /** この接続は作られたときの世代 (McpBridge.generation と比べる) */
   generation: number;
   /** この接続に送った config の構成 (ポートと Tailscale)。今の設定と違えば、旧構成のセッションとして RPC を通さない */
@@ -387,7 +394,7 @@ export class McpBridge {
   private readonly deps: McpBridgeDeps;
   private session: Session | null = null;
   private status: McpBridgeStatus = { state: 'disabled', port: MCP_DEFAULT_PORT, urls: [] };
-  /** 再接続の回数。host_status が listening で届いたときだけ 0 に戻す */
+  /** 再接続の回数。待ち受けが一定の時間続いたとき (stableTimer) と、利用者の操作 (接続・設定の変更) で 0 に戻す */
   private retries = 0;
   /** 再接続の予定。接続は 1 つなので、予定も 1 つだけ持つ */
   private retryTimer: unknown = null;
@@ -440,6 +447,8 @@ export class McpBridge {
       }
       // 強制のとき (つなぎ直すの明示クリック) と、使えない状態のときは、古いポートを閉じてから作り直す
       if (force || (this.session && !usable)) this.close('disabled');
+      // 利用者の操作では、上限に達したあとでも、もう一度つなげるようにする
+      this.retries = 0;
       await this.openLocked();
     }));
   }
@@ -569,6 +578,8 @@ export class McpBridge {
         this.close('disabled');
         return;
       }
+      // 有効化・ポートや Tailscale の変更は利用者の操作なので、再接続の回数を戻す
+      this.retries = 0;
       if (this.session) {
         await this.sendConfig();
         return;
@@ -612,6 +623,7 @@ export class McpBridge {
       port,
       stopping: false,
       helloTimer: null,
+      stableTimer: null,
       generation: this.generation,
       config: null,
       ready: false,
@@ -701,6 +713,7 @@ export class McpBridge {
     if (session) {
       session.stopping = true;
       this.clearHelloTimer(session);
+      this.clearStableTimer(session);
       try {
         session.port.disconnect();
       } catch {
@@ -715,6 +728,7 @@ export class McpBridge {
   private failSession(session: Session, errorMessage: string): void {
     if (this.session !== session) return;
     this.clearHelloTimer(session);
+    this.clearStableTimer(session);
     this.finishRotation();
     this.session = null;
     this.lastSentConfig = '';
@@ -763,6 +777,21 @@ export class McpBridge {
     if (session.helloTimer === null) return;
     this.deps.clearTimer(session.helloTimer);
     session.helloTimer = null;
+  }
+
+  /** 待ち受けが続いたら再接続の回数を戻す予定を、この接続に入れる。既に入っていれば、最初の待ち受けから数える */
+  private armStableTimer(session: Session): void {
+    if (session.stableTimer !== null) return;
+    session.stableTimer = this.deps.setTimer(() => {
+      session.stableTimer = null;
+      if (this.isCurrent(session)) this.retries = 0;
+    }, MCP_RETRY_RESET_MS);
+  }
+
+  private clearStableTimer(session: Session): void {
+    if (session.stableTimer === null) return;
+    this.deps.clearTimer(session.stableTimer);
+    session.stableTimer = null;
   }
 
   private onHostMessage(session: Session, raw: unknown): void {
@@ -822,9 +851,10 @@ export class McpBridge {
       this.failSession(session, 'incompatible host');
       return;
     }
-    // 再接続の回数を戻すのは、ホストが待ち受けを始め、こちらの要求への応答か、要求の無い状態変化のときだけ
+    // 再接続の回数を戻すのは、ホストが待ち受けを始め (こちらの要求への応答か、要求の無い状態変化)、
+    // その接続が MCP_RETRY_RESET_MS 続いたときだけ。待ち受け直後に切れるホストを、上限なしに起動し直さないため
     const unsolicited = requestId === undefined && this.pendingConfigId === null;
-    if (msg.state === 'listening' && (forConfig || unsolicited)) this.retries = 0;
+    if (msg.state === 'listening' && (forConfig || unsolicited)) this.armStableTimer(session);
     if (forConfig) {
       this.pendingConfigId = null;
       this.clearHelloTimer(session);
@@ -859,6 +889,7 @@ export class McpBridge {
   private onDisconnect(session: Session): void {
     if (this.session !== session) return;
     this.clearHelloTimer(session);
+    this.clearStableTimer(session);
     this.finishRotation();
     this.session = null;
     this.lastSentConfig = '';
