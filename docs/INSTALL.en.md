@@ -42,6 +42,7 @@ Register the host again under the same OS user account as before. Choose one met
 - Download the new `postshelf-mcp.mjs` from [GitHub Releases](https://github.com/tabunugoku/PostShelf/releases) and run `node postshelf-mcp.mjs install` in the folder where you saved it.
 
 Turn "Enable AI agent integration" back on and grant permission if Chrome asks.
+If the status does not change to "Connected" and keeps showing a connection error, quit Chrome completely and start it again.
 Once the status reads "Connected", reconnect your agent to PostShelf and check that the read-only `list_accounts` call succeeds.
 
 ## 3. Switching to the fixed-ID version (one time only)
