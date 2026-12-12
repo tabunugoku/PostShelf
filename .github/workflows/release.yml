@@ -25,19 +25,10 @@ jobs:
             package-lock.json
             mcp/package-lock.json
       - run: npm ci
-      # AI エージェント連携 (v86) の Native Messaging ホストも、同じタグで確かめて添付する
+      # mcp/ の型検査・テスト・ビルドは、タグを確認した後の release:check で行う
       - name: Install mcp/ dependencies
         working-directory: mcp
         run: npm ci
-      - name: mcp/ typecheck
-        working-directory: mcp
-        run: npm run typecheck
-      - name: mcp/ test
-        working-directory: mcp
-        run: npm test
-      - name: mcp/ build
-        working-directory: mcp
-        run: npm run build
       - name: Check that the tag matches the manifest and mcp package version
         run: |
           manifest_version=$(node -p "require('./static/manifest.json').version")
@@ -72,4 +63,6 @@ jobs:
             echo "postshelf-mcp@${version} is already published on npm; skipping publish."
             exit 0
           fi
-          npm publish --provenance --access public
+          # release:check で検証し、GitHub Release に添付したものと同じファイルを公開する。
+          # 手元の npm publish では引き続き prepublishOnly を実行する。
+          npm publish --provenance --access public --ignore-scripts

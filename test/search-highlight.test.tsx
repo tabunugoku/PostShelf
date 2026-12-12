@@ -92,8 +92,11 @@ it('reuses sentence segmenters across components and rerenders for each language
 it('caches a sentence-constructor failure and keeps the fallback output', async () => {
   vi.resetModules();
   const { splitSentences } = await import('../src/manager/ui');
-  const construct = vi.spyOn(Intl, 'Segmenter').mockImplementation(() => { throw new RangeError('unsupported locale'); });
+  const construct = vi.spyOn(Intl, 'Segmenter').mockImplementation(function () {
+    throw new RangeError('unsupported locale');
+  });
   expect(splitSentences('一文目。二文目。', 'invalid_locale')).toEqual(['一文目。', '二文目。']);
+  expect(construct.mock.results[0]).toEqual({ type: 'throw', value: expect.any(RangeError) });
   expect(splitSentences('三文目。四文目。', 'invalid_locale')).toEqual(['三文目。', '四文目。']);
   expect(construct).toHaveBeenCalledTimes(1);
 });

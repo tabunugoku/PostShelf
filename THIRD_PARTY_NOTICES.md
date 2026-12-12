@@ -5,11 +5,11 @@ PostShelf bundles the following third-party components. Their license texts are 
 
 | 部品 / Component | 版 / Version | ライセンス / License | 同梱の形 / How it is included |
 |---|---|---|---|
-| Preact | 10.29.8 | MIT | 管理画面とポップアップの JavaScript にバンドル / bundled into the manager and popup scripts |
-| Tabler Icons (webfont, outline) | 3.56.0 | MIT | `icons/tabler-icons.min.css` と `icons/fonts/` (アイコンフォント / icon font files) |
+| Preact | [package-lock.json](package-lock.json) | MIT | 管理画面とポップアップの JavaScript にバンドル / bundled into the manager and popup scripts |
+| Tabler Icons (webfont, outline) | [package-lock.json](package-lock.json) | MIT | `icons/tabler-icons.min.css` と `icons/fonts/` (アイコンフォント / icon font files) |
 
-PostShelf 自身のライセンスは、まだ決まっていません (`docs/PUBLISH.md` を参照)。
-The license of PostShelf's own code has not been decided yet (see `docs/PUBLISH.md`).
+PostShelf 自身のコードには MIT ライセンスが適用されます。
+PostShelf's own code is licensed under the MIT License.
 
 ---
 

@@ -177,6 +177,29 @@ describe('HTTP の入口 (実際の接続)', () => {
       expect.arrayContaining(['list_accounts', 'list_folders', 'search_posts', 'get_post', 'create_folder', 'add_to_folders', 'remove_from_folders']),
     );
   });
+
+  it('すべての公開スキーマで余分なキーを拒否する', async () => {
+    const response = await rpc(harness, 'tools/list', {});
+    const { tools } = JSON.parse(response.body).result;
+    expect(tools).toHaveLength(7);
+    for (const tool of tools) {
+      expect(tool.inputSchema.additionalProperties, tool.name).toBe(false);
+    }
+  });
+
+  it('フォルダ分けの公開スキーマに必須項目と配列の上限を示す', async () => {
+    const response = await rpc(harness, 'tools/list', {});
+    const { tools } = JSON.parse(response.body).result as { tools: { name: string; inputSchema: unknown }[] };
+    for (const name of ['add_to_folders', 'remove_from_folders']) {
+      expect(tools.find((tool) => tool.name === name)?.inputSchema).toMatchObject({
+        required: ['accountId', 'tweetIds', 'folderIds'],
+        properties: {
+          tweetIds: { type: 'array', minItems: 1, maxItems: 500 },
+          folderIds: { type: 'array', minItems: 1, maxItems: 100 },
+        },
+      });
+    }
+  });
 });
 
 describe('ツールの呼び出し', () => {
@@ -282,6 +305,24 @@ describe('ツールの呼び出し', () => {
     const tooMany = Array.from({ length: 501 }, (_, i) => String(i + 1));
     const result = await callTool(harness, 'remove_from_folders', { accountId: 'acc-me', tweetIds: tooMany, folderIds: ['f-1'] });
     expect(result.isError).toBe(true);
+  });
+
+  it('add_to_folders は上限の 100 個のフォルダを拡張へ渡す', async () => {
+    const folderIds = Array.from({ length: 100 }, (_, i) => `f-${i}`);
+    const params = { accountId: 'acc-me', tweetIds: ['1001'], folderIds };
+    const result = await callTool(harness, 'add_to_folders', params);
+    expect(result.isError).toBe(false);
+    expect(seen.at(-1)?.params).toEqual(params);
+  });
+
+  it.each(['add_to_folders', 'remove_from_folders'])('%s は 101 個のフォルダを拡張へ渡さず拒否する', async (name) => {
+    const result = await callTool(harness, name, {
+      accountId: 'acc-me',
+      tweetIds: ['1001'],
+      folderIds: Array.from({ length: 101 }, (_, i) => `f-${i}`),
+    });
+    expect(result.isError).toBe(true);
+    expect(seen).toHaveLength(0);
   });
 
   it('WRITE_DISABLED は isError の応答として伝わる', async () => {

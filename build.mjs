@@ -1,6 +1,7 @@
 import { build } from 'esbuild';
-import { cp, mkdir, readFile, rm } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { cssFontUrls } from './scripts/checks.mjs';
+import { bundledNotices } from './scripts/notices.mjs';
 
 await rm('dist', { recursive: true, force: true });
 await mkdir('dist', { recursive: true });
@@ -25,7 +26,7 @@ await build({
 });
 
 await cp('static', 'dist', { recursive: true });
-await cp('THIRD_PARTY_NOTICES.md', 'dist/THIRD_PARTY_NOTICES.md');
+await writeFile('dist/THIRD_PARTY_NOTICES.md', bundledNotices());
 
 // Tabler Icons (outline) をローカル同梱 (CDN 禁止)
 const tabler = 'node_modules/@tabler/icons-webfont/dist';
