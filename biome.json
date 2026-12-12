@@ -9,6 +9,9 @@
       "mcp/test/**/*.ts",
       "build.mjs",
       "mcp/build.mjs",
+      "mcp/build-options.mjs",
+      "mcp/check-notices.mjs",
+      "mcp/notices.mjs",
       "vitest.config.ts",
       "mcp/vitest.config.ts"
     ]

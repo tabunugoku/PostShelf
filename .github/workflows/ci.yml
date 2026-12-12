@@ -40,6 +40,9 @@ jobs:
       - name: mcp/ build
         working-directory: mcp
         run: npm run build
+      - name: mcp/ third-party notices in the built host
+        working-directory: mcp
+        run: npm run check:notices
       # zip の直下に manifest.json が来るよう dist/ の中身を固める (展開してそのまま chrome://extensions に読み込める)
       - name: Zip dist
         run: cd dist && zip -r ../postshelf-dist.zip .
