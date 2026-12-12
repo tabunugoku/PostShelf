@@ -52,6 +52,8 @@ describe('MCP host third-party notices', () => {
   it('stops on an input outside node_modules that is not our own source', () => {
     expect(() => bundledPackageDirs(['src/cli.ts', 'vendor/sample-lib/index.js'])).toThrow(/vendor\/sample-lib/);
     expect(() => bundledPackageDirs(['../../sample-linked/index.js'])).toThrow(/sample-linked/);
+    // 拡張と共有するのは src/shared だけ。拡張のほかのコードがホストに入ったら止める
+    expect(() => bundledPackageDirs(['../src/background/index.ts'])).toThrow(/src\/background/);
   });
 
   it('reads the SPDX string, the old { type } object and the old licenses array', () => {

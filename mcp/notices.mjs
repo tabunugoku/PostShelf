@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 const LICENSE_FILE = /^(licen[cs]e|copying)(\.(md|txt))?$/i;
 // 自前のコード (mcp/src と、拡張と共有する src/shared)。これ以外で node_modules の外にある入力は、取りこぼしを防ぐため止める
-const OWN_SOURCE = /^(?:\.\.\/)?src\//;
+const OWN_SOURCE = /^(?:src\/|\.\.\/src\/shared\/)/;
 
 /** metafile の入力パスから、同梱したパッケージのディレクトリを重複なく名前順で返す */
 export function bundledPackageDirs(inputPaths) {
