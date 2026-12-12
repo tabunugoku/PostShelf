@@ -39,27 +39,21 @@ const TAILSCALE_RECHECK_MS = 30_000;
 
 /**
  * 終了の記録のために見るシグナル。SIGBREAK は Windows だけ (Ctrl+Break)。
- * Chrome が Windows でホストを終わらせるときは TerminateProcess で、シグナルは届かない想定 (実機未確認)
+ * Chrome が Windows でホストを終わらせるときにシグナルが届くかは、実機未確認
  */
 const EXIT_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGBREAK'] as const;
 
-/** ログに出す例外のメッセージの長さの上限 (想定外の大きな本文をログに写さないため) */
-const MAX_LOGGED_ERROR_CHARS = 200;
-
-/** ホストが終了の記録のために見るプロセスのイベント。実際は process、テストでは EventEmitter を渡す */
-export type HostProcessEvents = Pick<NodeJS.EventEmitter, 'on' | 'off'>;
+/**
+ * シグナルを受けてから、通常の終了の経路で終わるのを待つ上限 (ms)。過ぎたら終了コード 1 で終える。
+ * 拡張が stdout を読まなくなると、cli.ts の flushStdout が戻らず、シグナルを受けたのに終われないため
+ */
+export const SIGNAL_EXIT_DEADLINE_MS = 5000;
 
 /**
- * 例外をログ用の短い文字列にする (名前とメッセージの先頭だけ。スタックは出さない)。
- * 先に切り詰めると、切れ目をまたいだトークンの前半がログの伏せ字をすり抜けるため、伏せ字にしてから切り詰める
+ * ホストが終了の記録のために見るプロセス。実際は process、テストでは EventEmitter と偽の exit を渡す。
+ * exit は、未処理の例外と、シグナルのあとの期限切れで使う
  */
-function describeError(error: unknown, secret: string | undefined): string {
-  if (!(error instanceof Error)) return typeof error;
-  const redacted = secret ? error.message.split(secret).join('[REDACTED]') : error.message;
-  const message =
-    redacted.length > MAX_LOGGED_ERROR_CHARS ? `${redacted.slice(0, MAX_LOGGED_ERROR_CHARS)}…` : redacted;
-  return `${error.name}: ${message}`;
-}
+export type HostProcess = Pick<NodeJS.EventEmitter, 'on' | 'off'> & { exit(code: number): void };
 
 export interface HostDeps {
   configDir: string;
@@ -79,7 +73,9 @@ export interface HostDeps {
    * 未処理の例外・シグナル・プロセスの終了を見て、ログに残すための相手 (cli.ts は process を渡す)。
    * 省略時は見ない (テストの実プロセスにリスナーを残さないため)
    */
-  processEvents?: HostProcessEvents;
+  processEvents?: HostProcess;
+  /** シグナルのあとの終了の期限 (ms)。省略時は SIGNAL_EXIT_DEADLINE_MS (テストで短くする) */
+  signalExitDeadlineMs?: number;
 }
 
 /**
@@ -116,7 +112,7 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
   // Chrome がホストを続けて起動し直すと、複数のプロセスの行が log.txt に混ざる。
   // 起動から終了までの行に pid を入れ、どのプロセスの行かをログだけで追えるようにする
   const pidText = `pid ${process.pid}`;
-  // 起動の記録。このあと終了の行が無ければ、記録できない形 (強制終了など) で終わったと分かる
+  // 起動の記録。このあと終了の行が無ければ、終了の記録の前に止まった (強制終了・ログの書き込みの失敗など。どれかは分からない)
   logSafe(`ホストを起動: ${pidText}、版 ${SERVER_VERSION}`);
   /** 拡張から config を 1 度でも受け取ったか (受け取る前の切断を見分けるため) */
   let configReceived = false;
@@ -177,12 +173,17 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
 
   /**
    * 未処理の例外、シグナル、プロセスの終了をログに残す。
-   * uncaughtExceptionMonitor は見るだけで、既定の動作 (例外での終了) を変えない。未処理の拒否も origin つきで届く
+   * 例外の名前・メッセージ・スタックは、ログにも stderr にも出さない。メッセージには、伏せ字にできない秘密
+   * (config 前・作り直す前のトークン、Authorization の値) やポストの本文が入りうるため。
+   * Node の既定の処理は stderr にスタックを出すので、uncaughtException を受けて、固定の文だけ残して終了コード 1 で終える。
+   * 未処理の拒否も、既定の --unhandled-rejections=throw でここへ origin つきで届く
    */
-  function watchProcess(events: HostProcessEvents | undefined): void {
+  function watchProcess(events: HostProcess | undefined): void {
     if (!events) return;
-    events.on('uncaughtExceptionMonitor', (error: unknown, origin: string) => {
-      logSafe(`未処理の例外: ${pidText}、${origin}、${describeError(error, currentToken())}`);
+    events.on('uncaughtException', (_error: unknown, origin: string) => {
+      const kind = origin === 'unhandledRejection' ? 'unhandledRejection' : 'uncaughtException';
+      logSafe(`未処理の例外: ${pidText}、${kind}`);
+      events.exit(1);
     });
     events.on('exit', (code: number) => {
       logSafe(`ホストを終了: ${pidText}、終了コード ${code}`);
@@ -191,10 +192,26 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
     // 2 回目のシグナルは既定の動作 (即時の終了) に任せる
     const onSignal = (signal: string) => {
       for (const name of EXIT_SIGNALS) events.off(name, onSignal);
+      // ログの書き込みで止まっても期限が残るよう、先に予定を入れる
+      armExitDeadline(events);
       logSafe(`シグナルを受信: ${pidText}、${signal}`);
       connection.close('requested');
     };
     for (const name of EXIT_SIGNALS) events.on(name, onSignal);
+  }
+
+  /**
+   * シグナルのあと、期限までに終わらなければ終える。通常の経路 (cli.ts の process.exit) が先なら、この予定は動かない。
+   * 解除はしない: done が解決したあとの flushStdout でも止まりうるため。unref で、それ自体は終了を遅らせない。
+   * Windows のパイプへの書き込みは同期で、相手が読まないと書き込みの途中でイベントループごと止まり、この予定も動かない
+   * (同期の書き込みの途中では、期限は効かない)。Windows で Chrome がホストをどう終えるか、シグナルが届くかは実機未確認
+   */
+  function armExitDeadline(events: HostProcess): void {
+    const timer = setTimeout(() => {
+      logSafe(`シグナルのあと期限内に終われないため終了: ${pidText}`);
+      events.exit(1);
+    }, deps.signalExitDeadlineMs ?? SIGNAL_EXIT_DEADLINE_MS);
+    timer.unref();
   }
 
   /** 拡張からの RPC を、この接続を通して送る */

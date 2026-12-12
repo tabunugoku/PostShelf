@@ -1,11 +1,11 @@
 // 版: v86
 // host.ts: ホストの起動と終了 (接続の終了の理由・シグナル・未処理の例外・終了コード) を、pid つきでログに残すこと。
-// ログにトークンを写さないことは、実際の createLogger で log.txt を読んで確かめる。
+// 例外のメッセージ (トークン・Authorization・本文が入りうる) を写さないことは、実際の createLogger で log.txt と stderr を見て確かめる。
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { createLogger } from '../src/config.js';
 import { runNativeHost } from '../src/host.js';
 import { FakeExtension, freePort, waitFor } from './helpers.js';
@@ -19,30 +19,34 @@ const PID = `pid ${process.pid}`;
 let configDir: string;
 let ext: FakeExtension;
 let logs: string[];
-let events: EventEmitter;
+/** 偽のプロセス。イベントはテストから流し、exit は呼ばれたかだけを記録する */
+type FakeProcess = EventEmitter & { exit: Mock<(code: number) => void> };
+let events: FakeProcess;
 let done: Promise<void>;
 
 beforeEach(() => {
   configDir = mkdtempSync(join(tmpdir(), 'postshelf-mcp-exitlog-'));
   ext = new FakeExtension();
   logs = [];
-  events = new EventEmitter();
+  events = Object.assign(new EventEmitter(), { exit: vi.fn<(code: number) => void>() });
 });
 
 afterEach(async () => {
   ext.end();
   await done;
+  vi.restoreAllMocks();
   rmSync(configDir, { recursive: true, force: true });
 });
 
 /** ログを配列に集めるホストを起動する */
-function startHost(): void {
+function startHost(signalExitDeadlineMs?: number): void {
   done = runNativeHost({
     configDir,
     input: ext.hostInput,
     output: ext.hostOutput,
     log: (message) => logs.push(message),
     processEvents: events,
+    signalExitDeadlineMs,
   });
 }
 
@@ -152,25 +156,56 @@ describe('プロセスの終わり方', () => {
     expect(logs).toContain(`ホストを終了: ${PID}、終了コード 0`);
   });
 
-  it('未処理の例外は、名前とメッセージの先頭だけを origin つきで残す', () => {
+  it('未処理の例外は、pid と種類だけを残し、終了コード 1 で終える', () => {
     startHost();
-    events.emit('uncaughtExceptionMonitor', new TypeError('x'.repeat(500)), 'unhandledRejection');
-    const line = logs.find((message) => message.startsWith('未処理の例外'));
-    expect(line).toBe(`未処理の例外: ${PID}、unhandledRejection、TypeError: ${'x'.repeat(200)}…`);
+    events.emit('uncaughtException', new TypeError('ログに出さない文'), 'unhandledRejection');
+    expect(logs).toContain(`未処理の例外: ${PID}、unhandledRejection`);
+    expect(logs.join('\n')).not.toContain('ログに出さない文');
+    expect(logs.join('\n')).not.toContain('TypeError');
+    expect(events.exit).toHaveBeenCalledWith(1);
+  });
+
+  it('origin が想定外の値でも、そのまま書かずに uncaughtException として残す', () => {
+    startHost();
+    events.emit('uncaughtException', new Error('x'), '想定外の origin');
+    expect(logs).toContain(`未処理の例外: ${PID}、uncaughtException`);
+  });
+
+  it('シグナルのあと期限までに終われなければ、記録して終了コード 1 で終える', async () => {
+    startHost(20);
+    events.emit('SIGTERM', 'SIGTERM');
+    await done;
+    // cli.ts の flushStdout が戻らない場合を想定し、done の解決後も期限の予定を解除しない
+    await waitFor(() => (events.exit.mock.calls.length > 0 ? true : undefined));
+    expect(events.exit).toHaveBeenCalledWith(1);
+    expect(logs).toContain(`シグナルのあと期限内に終われないため終了: ${PID}`);
+  });
+
+  it('シグナルを受けるまでは、期限の予定を入れない', async () => {
+    startHost(20);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(events.exit).not.toHaveBeenCalled();
   });
 
   it('processEvents を渡さなければ、プロセスのイベントを見ない', async () => {
-    const before = process.listenerCount('uncaughtExceptionMonitor');
+    const before = process.listenerCount('uncaughtException');
     done = runNativeHost({ configDir, input: ext.hostInput, output: ext.hostOutput, log: () => undefined });
-    expect(process.listenerCount('uncaughtExceptionMonitor')).toBe(before);
+    expect(process.listenerCount('uncaughtException')).toBe(before);
     ext.end();
     await done;
   });
 });
 
-describe('log.txt への秘密の伏せ字', () => {
-  /** 実際の createLogger で log.txt に書くホストを起動し、待ち受けのトークンを返す */
-  async function startWithFileLogger(): Promise<string> {
+describe('未処理の例外のメッセージを log.txt と stderr に写さない', () => {
+  let stderr: string[];
+
+  /** 実際の createLogger で log.txt に書くホストを起動する。stderr への書き込みは集めるだけにする */
+  function startWithFileLogger(): void {
+    stderr = [];
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => {
+      stderr.push(String(chunk));
+      return true;
+    });
     const logger = createLogger(configDir);
     done = runNativeHost({
       configDir,
@@ -179,25 +214,45 @@ describe('log.txt への秘密の伏せ字', () => {
       log: (message, secret) => logger(message, secret),
       processEvents: events,
     });
-    await configure();
-    const token = ext.latestStatus('listening')?.token;
-    expect(token).toBeTruthy();
-    return token as string;
   }
 
-  it('未処理の例外のメッセージにトークンが入っていても、log.txt には残らない', async () => {
-    const token = await startWithFileLogger();
-    events.emit('uncaughtExceptionMonitor', new Error(`認証に失敗: Bearer ${token}`), 'uncaughtException');
+  /** 例外を流し、log.txt と stderr のどちらにも secret が無く、固定の行だけが残ったことを確かめる */
+  function expectNotWritten(secret: string): void {
+    events.emit('uncaughtException', new Error(`失敗: ${secret}`), 'uncaughtException');
     const text = readFileSync(join(configDir, 'log.txt'), 'utf8');
-    expect(text).toContain(`未処理の例外: ${PID}、uncaughtException、Error: 認証に失敗: Bearer [REDACTED]`);
-    expect(text).not.toContain(token);
+    expect(text).toContain(`未処理の例外: ${PID}、uncaughtException`);
+    expect(text).not.toContain(secret);
+    expect(stderr.join('')).not.toContain(secret);
+    expect(events.exit).toHaveBeenCalledWith(1);
+  }
+
+  it('config を受け取る前 (今のトークンが分からず伏せ字にできない) のトークン', () => {
+    startWithFileLogger();
+    expectNotWritten('sample-token-before-config-0001');
   });
 
-  it('トークンが切り詰めの位置をまたいでも、その前半を log.txt に残さない', async () => {
-    const token = await startWithFileLogger();
-    events.emit('uncaughtExceptionMonitor', new Error(`${'a'.repeat(190)}${token}`), 'uncaughtException');
-    const text = readFileSync(join(configDir, 'log.txt'), 'utf8');
-    expect(text).toContain(`${'a'.repeat(190)}[REDACTED]`);
-    expect(text).not.toContain(token.slice(0, 10));
+  it('作り直す前の古いトークン (伏せ字の対象は新しいトークンだけ)', async () => {
+    startWithFileLogger();
+    await configure();
+    const oldToken = ext.latestStatus('listening')?.token as string;
+    expect(oldToken).toBeTruthy();
+    ext.send({ type: 'rotate_token', id: 'rot-1' });
+    await waitFor(() => {
+      const latest = ext.latestStatus('listening')?.token;
+      return latest !== undefined && latest !== oldToken ? true : undefined;
+    });
+    expectNotWritten(oldToken);
+  });
+
+  it('Authorization の値', async () => {
+    startWithFileLogger();
+    await configure();
+    expectNotWritten('Authorization: Bearer sample-token-header-0003');
+  });
+
+  it('ポストの本文', async () => {
+    startWithFileLogger();
+    await configure();
+    expectNotWritten('架空の本文: @sample_user のポスト');
   });
 });
