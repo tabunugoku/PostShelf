@@ -77,6 +77,7 @@ export function defaultDeps(scriptPath: string = fileURLToPath(import.meta.url))
         input: process.stdin,
         output: process.stdout,
         log: (message, secret) => logger(message, secret),
+        processEvents: process,
       }),
     stdio: (port) =>
       runStdioRelay({
@@ -130,6 +131,8 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
     }
   } catch (error) {
     deps.reportError(`エラー: ${(error as Error).message}`);
+    // Chrome から起動されたときの stderr は利用者に見えないため、log.txt にも残す
+    if (mode === 'native') deps.log(`ホストがエラーで終了: ${(error as Error).message}`);
     return 1;
   }
 }

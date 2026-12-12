@@ -37,6 +37,30 @@ const MAX_TOOL_INPUT_ELEMENTS = 2048;
 /** Tailscale の状態を見直す間隔 (ms)。後から接続した Tailscale の IP を拾うため */
 const TAILSCALE_RECHECK_MS = 30_000;
 
+/**
+ * 終了の記録のために見るシグナル。SIGBREAK は Windows だけ (Ctrl+Break)。
+ * Chrome が Windows でホストを終わらせるときは TerminateProcess で、シグナルは届かない想定 (実機未確認)
+ */
+const EXIT_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGBREAK'] as const;
+
+/** ログに出す例外のメッセージの長さの上限 (想定外の大きな本文をログに写さないため) */
+const MAX_LOGGED_ERROR_CHARS = 200;
+
+/** ホストが終了の記録のために見るプロセスのイベント。実際は process、テストでは EventEmitter を渡す */
+export type HostProcessEvents = Pick<NodeJS.EventEmitter, 'on' | 'off'>;
+
+/**
+ * 例外をログ用の短い文字列にする (名前とメッセージの先頭だけ。スタックは出さない)。
+ * 先に切り詰めると、切れ目をまたいだトークンの前半がログの伏せ字をすり抜けるため、伏せ字にしてから切り詰める
+ */
+function describeError(error: unknown, secret: string | undefined): string {
+  if (!(error instanceof Error)) return typeof error;
+  const redacted = secret ? error.message.split(secret).join('[REDACTED]') : error.message;
+  const message =
+    redacted.length > MAX_LOGGED_ERROR_CHARS ? `${redacted.slice(0, MAX_LOGGED_ERROR_CHARS)}…` : redacted;
+  return `${error.name}: ${message}`;
+}
+
 export interface HostDeps {
   configDir: string;
   input: Readable;
@@ -51,6 +75,11 @@ export interface HostDeps {
   writeRuntime?: (dir: string, info: RuntimeInfo) => void;
   /** Tailscale の状態を見直す間隔 (ms)。省略時は TAILSCALE_RECHECK_MS (テストで短くする) */
   tailscaleRecheckMs?: number;
+  /**
+   * 未処理の例外・シグナル・プロセスの終了を見て、ログに残すための相手 (cli.ts は process を渡す)。
+   * 省略時は見ない (テストの実プロセスにリスナーを残さないため)
+   */
+  processEvents?: HostProcessEvents;
 }
 
 /**
@@ -84,6 +113,13 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
     }
   };
   const logSafe = (message: string) => deps.log(message, currentToken());
+  // Chrome がホストを続けて起動し直すと、複数のプロセスの行が log.txt に混ざる。
+  // 起動から終了までの行に pid を入れ、どのプロセスの行かをログだけで追えるようにする
+  const pidText = `pid ${process.pid}`;
+  // 起動の記録。このあと終了の行が無ければ、記録できない形 (強制終了など) で終わったと分かる
+  logSafe(`ホストを起動: ${pidText}、版 ${SERVER_VERSION}`);
+  /** 拡張から config を 1 度でも受け取ったか (受け取る前の切断を見分けるため) */
+  let configReceived = false;
 
   let running: RunningHttpServer | undefined;
   let runningPort: number | undefined;
@@ -120,17 +156,46 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
     output: deps.output,
     log: logSafe,
     onMessage: (message) => {
+      if (message.type === 'config') configReceived = true;
       chain = chain
         .then(() => handleMessage(message))
         .catch((error: unknown) => {
           logSafe(`メッセージの処理に失敗: ${(error as Error).message}`);
         });
     },
-    onClose: () => {
+    onClose: (reason, detail) => {
+      // 片付けの前に同期で書く。Chrome が stdin を閉じた直後にプロセスを終わらせても、理由が残るように
+      const detailText = detail !== undefined ? ` (${detail})` : '';
+      const beforeConfig = configReceived ? '' : '、config を受け取る前';
+      logSafe(`拡張との接続が終了: ${pidText}、${reason}${detailText}${beforeConfig}`);
       chain = chain.then(() => stopServer());
       void chain.then(() => resolveDone());
     },
   });
+
+  watchProcess(deps.processEvents);
+
+  /**
+   * 未処理の例外、シグナル、プロセスの終了をログに残す。
+   * uncaughtExceptionMonitor は見るだけで、既定の動作 (例外での終了) を変えない。未処理の拒否も origin つきで届く
+   */
+  function watchProcess(events: HostProcessEvents | undefined): void {
+    if (!events) return;
+    events.on('uncaughtExceptionMonitor', (error: unknown, origin: string) => {
+      logSafe(`未処理の例外: ${pidText}、${origin}、${describeError(error, currentToken())}`);
+    });
+    events.on('exit', (code: number) => {
+      logSafe(`ホストを終了: ${pidText}、終了コード ${code}`);
+    });
+    // シグナルにリスナーを付けると既定の終了が止まるため、接続を閉じて通常の終了の経路に乗せる。
+    // 2 回目のシグナルは既定の動作 (即時の終了) に任せる
+    const onSignal = (signal: string) => {
+      for (const name of EXIT_SIGNALS) events.off(name, onSignal);
+      logSafe(`シグナルを受信: ${pidText}、${signal}`);
+      connection.close('requested');
+    };
+    for (const name of EXIT_SIGNALS) events.on(name, onSignal);
+  }
 
   /** 拡張からの RPC を、この接続を通して送る */
   const rpc: RpcCall = (method, params, options) => connection.rpc(method, params as never, options);
@@ -313,7 +378,7 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
       lastSeenToken = verifiedToken;
       sendStatus('listening', port, undefined, requestId, verifiedToken);
       startTailscaleRecheck(port);
-      logSafe(`待ち受けを開始: ${running.urls.join(', ')}`);
+      logSafe(`待ち受けを開始: ${pidText}、${running.urls.join(', ')}`);
     } catch (error) {
       // 起動後の処理 (runtime.json の保存など) が失敗したら、開いた listener を閉じてから通知する
       await stopServer();
@@ -326,16 +391,20 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
   async function handleMessage(message: ExtensionToHostMessage): Promise<void> {
     if (message.type === 'config') {
       const port = message.port;
+      // 拒否の理由は種類だけをログに残す (拡張から届いた値そのものは書かない)
       if (message.protocolVersion !== MCP_PROTOCOL_VERSION) {
         sendStatus('error', port, `プロトコルのバージョンが合いません: ${message.protocolVersion}`, message.requestId);
+        logSafe('config を拒否: プロトコルのバージョンが合わない');
         return;
       }
       if (!Number.isInteger(port) || port < MCP_MIN_PORT || port > MCP_MAX_PORT) {
         sendStatus('error', port, `ポート番号が範囲外です: ${port}`, message.requestId);
+        logSafe('config を拒否: ポート番号が範囲外');
         return;
       }
       if (!isValidMcpProfileId(message.profileId)) {
         sendStatus('error', port, 'プロファイル ID が必要です (形式が正しくありません)', message.requestId);
+        logSafe('config を拒否: プロファイル ID の形式が正しくない');
         return;
       }
       await startWith(port, message.tailscale === true, message.requestId, message.profileId);

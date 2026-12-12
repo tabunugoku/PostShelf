@@ -95,4 +95,23 @@ describe('main', () => {
     expect(code).toBe(1);
     expect(deps.reportError).toHaveBeenCalledWith(expect.stringContaining('配置に失敗'));
   });
+
+  it('Native Messaging のホストが失敗したら、stderr に加えてログにも残す', async () => {
+    const deps = fakeDeps();
+    deps.native = vi.fn(async () => {
+      throw new Error('起動に失敗');
+    });
+    const code = await main(['node', 'postshelf-mcp.mjs', '--parent-window=0'], deps);
+    expect(code).toBe(1);
+    expect(deps.log).toHaveBeenCalledWith('ホストがエラーで終了: 起動に失敗');
+  });
+
+  it('install の失敗はログに残さない (Chrome から起動されたホストではないため)', async () => {
+    const deps = fakeDeps();
+    deps.install = vi.fn(async () => {
+      throw new Error('配置に失敗');
+    });
+    await main(['node', 'postshelf-mcp.mjs', 'install'], deps);
+    expect(deps.log).not.toHaveBeenCalled();
+  });
 });
