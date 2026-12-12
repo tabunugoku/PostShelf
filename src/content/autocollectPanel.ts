@@ -1,5 +1,5 @@
 /**
- * 自動取り込みの進捗パネル (x.com の /i/history 右下)。docs/mockups/auto-collect.html の見た目が基準。
+ * 自動取り込みの進捗パネル (x.com の /i/history 右下)。docs/archive/mockups/auto-collect.html の見た目が基準。
  * 配色は X のテーマ (xTheme: ライト / ダーク / ダーク青) から決める。role="status" aria-live="polite"。キーボードで操作できる。
  */
 import { isBookmarksPath } from '../shared/selectors';

@@ -7,7 +7,7 @@ argument-hint: [status|download] [branch]
 
 # CI の確認と成果物
 
-引数: `$ARGUMENTS`。1 つ目が `download` ならダウンロード、それ以外 (空を含む) なら状況の確認。2 つ目はブランチ名。無ければ、いま作業中のブランチ (直前に Codex やクラウドのセッションに渡したブランチ) を使う。分からなければ `git branch -r --sort=-committerdate | head` で直近のものを確かめる。
+引数: `$ARGUMENTS`。1 つ目が `download` ならダウンロード、それ以外 (空を含む) なら状況の確認。2 つ目はブランチ名。無ければ、いま作業中のブランチ (現在の作業ブランチまたは直近の作業ブランチ) を使う。分からなければ `git branch -r --sort=-committerdate | head` で直近のものを確かめる。
 
 ## status: 状況を確認する
 

@@ -37,6 +37,18 @@ export function checkVersion(manifest, pkg) {
   return manifest.version === pkg.version ? [] : [`manifest の version (${manifest.version}) が package.json (${pkg.version}) と違います`];
 }
 
+/** mcp/package.json と mcp/src/host.ts の版が manifest と一致するかを確かめる */
+export function checkMcpVersion(manifest, mcpPkg, hostSource) {
+  const errors = [];
+  if (mcpPkg.version !== manifest.version) {
+    errors.push(`manifest の version (${manifest.version}) が mcp/package.json (${mcpPkg.version}) と違います`);
+  }
+  if (!hostSource.includes(`const SERVER_VERSION = '${manifest.version}';`)) {
+    errors.push(`mcp/src/host.ts の SERVER_VERSION が ${manifest.version} と一致しません`);
+  }
+  return errors;
+}
+
 /** リリースノートの節。英語が先で、日本語の原文は折りたたむ (CLAUDE.md の「リリース」) */
 export const RELEASE_NOTES_HEADINGS = ['## Added', '## Fixed', '<summary>日本語 (Japanese)</summary>', '## 追加', '## 修正'];
 

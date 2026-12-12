@@ -9,6 +9,7 @@
     "check:dist": "node scripts/dist-check.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "verify": "node scripts/verify.mjs",
     "package": "node scripts/package.mjs",
     "release:check": "node scripts/release-check.mjs"
   },

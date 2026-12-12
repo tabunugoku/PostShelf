@@ -55,7 +55,7 @@ X のブックマークフォルダは Premium 限定で、名前/アイコン/�
 - 既定はオフ。設定「AI エージェント連携を使う」をオンにし、Chrome が任意の権限 `nativeMessaging` を求めて許可したときだけ、ホストを起動する。権限は `optional_permissions` に置き、必須の権限は増やさない
 - トークンはホスト側 (`~/.postshelf-mcp/config-<プロファイルID>.json`) だけに Chrome プロファイルごとに分けて保存し、拡張機能の `chrome.storage` と `exportData()` には入れない
 - 外部への送信: PostShelf とホストは外部へ送らない。ただし、接続したエージェントが読み取ったデータを外部の AI サービスへ送ることがある。設定の画面と `docs/MCP.md` に明記する
-- 利用の手順は `docs/MCP.md`。実機の確認は `docs/MANUAL_TEST.md` の「v86」節 (実機未確認)。`checkNativeMessaging` (`scripts/checks.mjs`) が、connectNative を background.js の 1 ホストだけに限る (`release:check` と CI)
+- 利用の手順は `docs/MCP.md`。実機の確認は `docs/MANUAL_TEST.md` の「v86」節 (Windows 実機確認済。macOS・Linux の登録パスのみ未確認)。`checkNativeMessaging` (`scripts/checks.mjs`) が、connectNative を background.js の 1 ホストだけに限る (`release:check` と CI)
 
 ## マイルストーン
 M1 骨組み + フォルダ CRUD / M2 content script / M3 manager / M4 取り込み + エクスポート / M5 仕上げ

@@ -16,7 +16,7 @@ describe('v42-E: documented snapshot contract', () => {
     expect(section).toContain('実機未確認'); for (const word of ['タイムライン', '詳細ページ', '自動取り込み', 'キャッシュ', '検索', '動画', 'textContent', '翻訳済み', '古い', '書き出し', '読み込み']) expect(section).toContain(word);
   });
   it('has an exact eight-language table for the three added labels', () => {
-    const doc = readFileSync('docs/V42_TRANSLATIONS.md', 'utf8');
+    const doc = readFileSync('docs/archive/translations/V42_TRANSLATIONS.md', 'utf8');
     for (const lang of ['ja', 'en', 'zh_CN', 'zh_TW', 'ko', 'es', 'pt_BR', 'fr']) for (const key of ['translatedBadge', 'quoteLabel', 'quoteAsSeen']) {
       expect(doc).toContain(lang); expect(doc).toContain(key); expect(doc).toContain(loadMessages(lang)[key].message);
     }

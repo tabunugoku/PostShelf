@@ -18,7 +18,7 @@ it('lists all v43 device checks as unverified and records all six translation ke
  const manual=read('docs/MANUAL_TEST.md').split('## v43')[1];expect(manual).toBeTruthy();
  for(const word of ['ゆっくり','標準','2 タブ','3 タブ','1 秒','制限','止める','service worker','実機未確認'])expect(manual).toContain(word);
  const checks=manual.split('\n').filter(line=>line.startsWith('- [ ]'));expect(checks.length).toBeGreaterThanOrEqual(6);for(const line of checks)expect(line).toContain('実機未確認');
- const translations=read('docs/V43_TRANSLATIONS.md');for(const key of ['fullTextSpeed','fullTextSpeedSlow','fullTextSpeedStd','fullTextSpeedDesc','fullTextTabs','fullTextTabsN'])expect(translations).toContain('| '+key+' |');
+ const translations=read('docs/archive/translations/V43_TRANSLATIONS.md');for(const key of ['fullTextSpeed','fullTextSpeedSlow','fullTextSpeedStd','fullTextSpeedDesc','fullTextTabs','fullTextTabsN'])expect(translations).toContain('| '+key+' |');
 });
 
 it('states the speed-independent caps and stops as policy, not an editing instruction',()=>{
@@ -27,8 +27,8 @@ it('states the speed-independent caps and stops as policy, not an editing instru
  }
 });
 it('keeps editorial instructions out of docs and uses the UI speed name in the plan comment',()=>{
- for(const path of ['CLAUDE.md','docs/PLAN.md','docs/MANUAL_TEST.md','docs/V43_TRANSLATIONS.md','docs/V42_TRANSLATIONS.md','src/background/fulltext.ts','src/shared/settings.ts']){
+ for(const path of ['CLAUDE.md','docs/PLAN.md','docs/MANUAL_TEST.md','docs/archive/translations/V43_TRANSLATIONS.md','docs/archive/translations/V42_TRANSLATIONS.md','src/background/fulltext.ts','src/shared/settings.ts']){
   const source=read(path);expect(source).not.toMatch(/上限・止める条件は変えない|指定された|変更禁止/);
  }
- expect(read('docs/V43_TRANSLATIONS.md')).toContain('追加した 6 キー。');expect(read('docs/MANUAL_TEST.md')).toContain('確認文とスイッチの説明は、秒数を書かない文言にした');expect(read('src/shared/settings.ts')).toContain('「ゆっくり」は');
+ expect(read('docs/archive/translations/V43_TRANSLATIONS.md')).toContain('追加した 6 キー。');expect(read('docs/MANUAL_TEST.md')).toContain('確認文とスイッチの説明は、秒数を書かない文言にした');expect(read('src/shared/settings.ts')).toContain('「ゆっくり」は');
 });

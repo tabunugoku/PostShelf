@@ -1,6 +1,6 @@
 ---
 name: constraints-reviewer
-description: PostShelf の差分を、CLAUDE.md の「守ること」(セレクタの集約、権限、外部通信、t() 経由の文言、実在のアカウント、自動スクロールと全文取得の例外) だけで点検する。Codex やクラウドのセッションのブランチをレビューするときに使う。差分の範囲 (例: origin/main..origin/codex/xxx) を渡すこと。
+description: PostShelf の差分を、CLAUDE.md の「守ること」(セレクタの集約、権限、外部通信、t() 経由の文言、実在のアカウント、自動スクロールと全文取得の例外、AI エージェント連携 (MCP)) だけで点検する。作業ブランチや PR の差分をレビューするときに使う。差分の範囲 (例: origin/main..HEAD) を渡すこと。
 tools: Read, Grep, Glob, Bash
 ---
 
@@ -16,6 +16,7 @@ tools: Read, Grep, Glob, Bash
 6. **自動スクロールの例外** (`src/content/autocollect.ts`): ユーザーが確認ダイアログで同意して開始したときだけ動くか。速度の抑制、一時停止・停止、X の制限の検知で止まる処理が弱められていないか。インストール直後・アカウント切替直後・ページを開いただけで自動で始まる道ができていないか。設定「自動取り込みを使う」がオフのとき案内も開始ボタンも出ないか。
 7. **全文取得の例外** (`src/background/fulltext.ts`): 裏のタブ (`active: false`) で開いて閉じるか。間隔 4〜8 秒、上限 (自動取り込みで 30 件、「いま取得する」で 50 件)、止める条件 (X の制限、連続 3 件の失敗) が保たれているか。いま見ているタブを動かしたり、タイムラインの「さらに表示」を押したりしていないか。
 8. **不確かな DOM**: 新しい fixture やセレクタに、実機で確かめていない構造の前提がコメントで書かれているか。
+9. **AI エージェント連携 (MCP) と Native Messaging**: `nativeMessaging` が `optional_permissions` だけにあるか。`connectNative` の呼び出しが `src/background/mcpbridge.ts`（ビルド後は `background.js`）だけ、ホスト名が `MCP_HOST_NAME`（`com.tabunugoku.postshelf`）だけになっているか。`mcp/` の HTTP 待ち受けが `127.0.0.1` と許可時の Tailscale だけに限られ、`0.0.0.0` に bind していないか。Bearer トークン・`Host`・`Origin` の検査が全経路にかかっているか。認証トークンを拡張の `chrome.storage`・`exportData()`・ログに出していないか。フォルダ分けの書き込みは拡張側の設定がオンのときだけ許可し、削除・名前変更・アカウント操作を行わないか。
 
 ## 報告の形
 
