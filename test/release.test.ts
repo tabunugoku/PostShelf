@@ -245,6 +245,18 @@ describe('v13-C-3: release checks', () => {
       "['npm run typecheck', 'npm test', 'npm run build', 'npm run check:notices']) run(cmd, 'mcp')",
     );
   });
+  it('a manual run only publishes an existing release again, with the same host file as the attached one', () => {
+    const workflow = read('.github/workflows/release.yml');
+    expect(workflow).toContain('workflow_dispatch:');
+    // 手で入れたタグ名は、式を直接シェルに埋めず、形を確かめた環境変数だけで使う
+    expect(workflow).toMatch(/grep -Eq '\^v\[0-9\]\+\\\.\[0-9\]\+\\\.\[0-9\]\+\$'/);
+    expect(workflow).not.toMatch(/run: [^\n]*\$\{\{ *inputs\./);
+    expect(workflow).not.toContain('GITHUB_REF_NAME');
+    const create = workflow.slice(workflow.indexOf('- name: Create the GitHub Release'));
+    expect(create).toContain('cmp mcp/dist/postshelf-mcp.mjs');
+    expect(create.indexOf("= 'workflow_dispatch'")).toBeLessThan(create.indexOf('gh release create'));
+    expect(create.indexOf('gh release view')).toBeLessThan(create.indexOf('gh release create'));
+  });
   it('CI and the tag workflow also build and test mcp/, check dist/ in CI, cache both lockfiles, and attach the host file', () => {
     for (const wf of ['.github/workflows/ci.yml', '.github/workflows/release.yml']) {
       const text = read(wf);
