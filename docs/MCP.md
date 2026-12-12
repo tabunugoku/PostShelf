@@ -59,7 +59,7 @@ Chrome は、PC に登録したホストを起動します。拡張機能の zip
 3. 前回ホストを登録したときと同じ OS ユーザーで、次のどちらかを実行して新版を登録します。
    - npm で最新版を使うには `npx postshelf-mcp@latest install` を実行します。2.0.1 を指定する場合は、npm での公開後に `npx postshelf-mcp@2.0.1 install` を実行します。
    - [GitHub Releases](https://github.com/tabunugoku/PostShelf/releases) から新版の `postshelf-mcp.mjs` をダウンロードし、保存したフォルダで `node postshelf-mcp.mjs install` を実行します。
-4. 「AI エージェント連携を使う」をオンに戻し、Chrome が権限を求めたら許可します。
+4. 「AI エージェント連携を使う」をオンに戻し、Chrome が権限を求めたら許可します。「つながっています」にならず、接続のエラーが出たままのときは、Chrome をいったん終了して起動し直します。
 5. 「つながっています」と表示されたら、エージェント側で PostShelf に再接続し、読み取り専用の `list_accounts` が成功するか確かめます。
 
 ## 4. メジャーな AI エージェントとの連携方法

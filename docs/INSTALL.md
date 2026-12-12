@@ -45,6 +45,7 @@ English: [INSTALL.en.md](INSTALL.en.md)
 - [GitHub Releases](https://github.com/tabunugoku/PostShelf/releases) から新版の `postshelf-mcp.mjs` をダウンロードし、保存したフォルダで `node postshelf-mcp.mjs install` を実行します。
 
 「AI エージェント連携を使う」をオンに戻し、Chrome が権限を求めたら許可します。
+「つながっています」にならず、接続のエラーが出たままのときは、Chrome をいったん終了して起動し直します。
 「つながっています」と表示されたら、エージェント側で PostShelf に再接続し、読み取り専用の `list_accounts` が成功するか確かめます。
 
 ## 3. ID を固定した版 (`key` 入りの版) に切り替える (1 回だけ)
