@@ -1,7 +1,8 @@
-// npm run verify — ルートと mcp/ の typecheck / test / build と check:dist を一括実行する
+// npm run verify で拡張と MCP の検査をまとめて実行する
 import { execSync } from 'node:child_process';
 
 const steps = [
+  ['.', 'npm run lint'],
   ['.', 'npm run typecheck'],
   ['.', 'npm test'],
   ['.', 'npm run build'],
