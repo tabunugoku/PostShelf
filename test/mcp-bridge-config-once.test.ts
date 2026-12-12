@@ -390,6 +390,41 @@ describe('待ち受け直後に切れるホストの再接続', () => {
     expect(ports).toHaveLength(1 + MCP_MAX_RECONNECTS);
   });
 
+  it('同じ service worker で起動のイベントが重なっても、予定の待ち時間を飛ばさず、最後の試行は予定どおり動く', async () => {
+    await updateSettings({ mcpBridge: true });
+    const { deps, ports, timers } = setup();
+    const bridge = new McpBridge(deps);
+    await bridge.start();
+    for (let i = 0; i < MCP_MAX_RECONNECTS; i++) {
+      ports.at(-1)!.answer();
+      await flush();
+      ports.at(-1)!.drop();
+      await flush();
+      // 予定の前に onStartup などで start が呼ばれても、ホストを起動しない
+      const before = ports.length;
+      await bridge.start();
+      await flush();
+      expect(ports).toHaveLength(before);
+      // 予定のタイマー自身の試行は、上限の回数目 (最後) でも止めない
+      retryTimers(timers).at(-1)!.fn();
+      await flush();
+      expect(ports).toHaveLength(before + 1);
+    }
+    expect(retryTimers(timers).map((t) => t.ms)).toEqual([1000, 2000, 4000]);
+  });
+
+  it('上限で止まったあとの start では、ホストを起動しない', async () => {
+    await updateSettings({ mcpBridge: true });
+    const { deps, ports, timers } = setup();
+    const bridge = new McpBridge(deps);
+    await bridge.start();
+    await exhaustRetries(ports, timers);
+    await bridge.start();
+    await flush();
+    expect(deps.connectNative).toHaveBeenCalledTimes(1 + MCP_MAX_RECONNECTS);
+    expect(bridge.getStatus().state).toBe('error');
+  });
+
   it('上限で止まったあとも、ポートの変更でつなぎ直せる', async () => {
     await updateSettings({ mcpBridge: true });
     const { deps, ports, timers } = setup();

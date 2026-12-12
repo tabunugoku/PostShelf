@@ -432,7 +432,17 @@ export class McpBridge {
         if (removed.includes('nativeMessaging')) this.close('permission_missing');
       });
     }
-    return this.run(() => this.open());
+    return this.run(async () => {
+      // 同じ service worker で起動のイベントが重なっても、再接続の予定と上限を飛ばさない (connect の強制でない接続と同じ)。
+      // 予定のタイマー自身は start を通らず open を呼ぶので、最後の試行はここで止まらない
+      if (this.waitsForRetry()) return;
+      await this.open();
+    });
+  }
+
+  /** 接続が無く、再接続の予定があるか、上限で止まっているか。このときは、利用者の明示の操作か予定の試行だけでつなぐ */
+  private waitsForRetry(): boolean {
+    return !this.session && (this.retryTimer !== null || this.retries >= MCP_MAX_RECONNECTS);
   }
 
   /** 管理画面の「接続」「つなぎ直す」。古いポートを閉じてから、新しいポートでつなぐ (止まった接続を残さない) */
@@ -448,7 +458,7 @@ export class McpBridge {
       // 強制でない接続 (管理画面・サイドパネルを開いたときの自動接続) は、自動の再接続を妨げず、上限も解除しない。
       // 予定があればそれに任せ、上限で止まったあとは「つなぎ直す」(強制) か設定の変更を待つ。
       // 開くたびにホストを起動し直すと、待ち受け直後に終わるホストの起動に上限が無くなるため
-      if (!force && !this.session && (this.retryTimer !== null || this.retries >= MCP_MAX_RECONNECTS)) return;
+      if (!force && this.waitsForRetry()) return;
       // 強制のとき (つなぎ直すの明示クリック) と、使えない状態のときは、古いポートを閉じてから作り直す
       if (force || (this.session && !usable)) this.close('disabled');
       // 「つなぎ直す」の明示操作では、上限に達したあとでも、もう一度つなげるようにする
