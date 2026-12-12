@@ -37,6 +37,24 @@ const MAX_TOOL_INPUT_ELEMENTS = 2048;
 /** Tailscale の状態を見直す間隔 (ms)。後から接続した Tailscale の IP を拾うため */
 const TAILSCALE_RECHECK_MS = 30_000;
 
+/**
+ * 終了の記録のために見るシグナル。SIGBREAK は Windows だけ (Ctrl+Break)。
+ * Chrome が Windows でホストを終わらせるときにシグナルが届くかは、実機未確認
+ */
+const EXIT_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGBREAK'] as const;
+
+/**
+ * シグナルを受けてから、通常の終了の経路で終わるのを待つ上限 (ms)。過ぎたら終了コード 1 で終える。
+ * 拡張が stdout を読まなくなると、cli.ts の flushStdout が戻らず、シグナルを受けたのに終われないため
+ */
+export const SIGNAL_EXIT_DEADLINE_MS = 5000;
+
+/**
+ * ホストが終了の記録のために見るプロセス。実際は process、テストでは EventEmitter と偽の exit を渡す。
+ * exit は、未処理の例外と、シグナルのあとの期限切れで使う
+ */
+export type HostProcess = Pick<NodeJS.EventEmitter, 'on' | 'off'> & { exit(code: number): void };
+
 export interface HostDeps {
   configDir: string;
   input: Readable;
@@ -51,6 +69,13 @@ export interface HostDeps {
   writeRuntime?: (dir: string, info: RuntimeInfo) => void;
   /** Tailscale の状態を見直す間隔 (ms)。省略時は TAILSCALE_RECHECK_MS (テストで短くする) */
   tailscaleRecheckMs?: number;
+  /**
+   * 未処理の例外・シグナル・プロセスの終了を見て、ログに残すための相手 (cli.ts は process を渡す)。
+   * 省略時は見ない (テストの実プロセスにリスナーを残さないため)
+   */
+  processEvents?: HostProcess;
+  /** シグナルのあとの終了の期限 (ms)。省略時は SIGNAL_EXIT_DEADLINE_MS (テストで短くする) */
+  signalExitDeadlineMs?: number;
 }
 
 /**
@@ -84,6 +109,13 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
     }
   };
   const logSafe = (message: string) => deps.log(message, currentToken());
+  // Chrome がホストを続けて起動し直すと、複数のプロセスの行が log.txt に混ざる。
+  // 起動から終了までの行に pid を入れ、どのプロセスの行かをログだけで追えるようにする
+  const pidText = `pid ${process.pid}`;
+  // 起動の記録。このあと終了の行が無ければ、終了の記録の前に止まった (強制終了・ログの書き込みの失敗など。どれかは分からない)
+  logSafe(`ホストを起動: ${pidText}、版 ${SERVER_VERSION}`);
+  /** 拡張から config を 1 度でも受け取ったか (受け取る前の切断を見分けるため) */
+  let configReceived = false;
 
   let running: RunningHttpServer | undefined;
   let runningPort: number | undefined;
@@ -120,17 +152,71 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
     output: deps.output,
     log: logSafe,
     onMessage: (message) => {
+      if (message.type === 'config') configReceived = true;
       chain = chain
         .then(() => handleMessage(message))
         .catch((error: unknown) => {
           logSafe(`メッセージの処理に失敗: ${(error as Error).message}`);
         });
     },
-    onClose: () => {
+    onClose: (reason, detail) => {
+      // 片付けの前に同期で書く。Chrome が stdin を閉じた直後にプロセスを終わらせても、理由が残るように
+      const detailText = detail !== undefined ? ` (${detail})` : '';
+      const beforeConfig = configReceived ? '' : '、config を受け取る前';
+      logSafe(`拡張との接続が終了: ${pidText}、${reason}${detailText}${beforeConfig}`);
       chain = chain.then(() => stopServer());
       void chain.then(() => resolveDone());
     },
   });
+
+  watchProcess(deps.processEvents);
+
+  /**
+   * 未処理の例外、シグナル、プロセスの終了をログに残す。
+   * 例外の名前・メッセージ・スタックは、ログにも stderr にも出さない。メッセージには、伏せ字にできない秘密
+   * (config 前・作り直す前のトークン、Authorization の値) やポストの本文が入りうるため。
+   * Node の既定の処理は stderr にスタックを出すので、uncaughtException を受けて、固定の文だけ残して終了コード 1 で終える。
+   * 未処理の拒否は unhandledRejection で直接受ける。NODE_OPTIONS の --unhandled-rejections=warn-with-error-code などでは
+   * uncaughtException に変わらず、受けなければ Node が拒否の理由を stderr に出すため
+   */
+  function watchProcess(events: HostProcess | undefined): void {
+    if (!events) return;
+    const exitOnUnhandled = (kind: 'uncaughtException' | 'unhandledRejection') => {
+      logSafe(`未処理の例外: ${pidText}、${kind}`);
+      events.exit(1);
+    };
+    events.on('uncaughtException', (_error: unknown, origin: string) => {
+      exitOnUnhandled(origin === 'unhandledRejection' ? 'unhandledRejection' : 'uncaughtException');
+    });
+    events.on('unhandledRejection', () => exitOnUnhandled('unhandledRejection'));
+    events.on('exit', (code: number) => {
+      logSafe(`ホストを終了: ${pidText}、終了コード ${code}`);
+    });
+    // シグナルにリスナーを付けると既定の終了が止まるため、接続を閉じて通常の終了の経路に乗せる。
+    // 2 回目のシグナルは既定の動作 (即時の終了) に任せる
+    const onSignal = (signal: string) => {
+      for (const name of EXIT_SIGNALS) events.off(name, onSignal);
+      // ログの書き込みで止まっても期限が残るよう、先に予定を入れる
+      armExitDeadline(events);
+      logSafe(`シグナルを受信: ${pidText}、${signal}`);
+      connection.close('requested');
+    };
+    for (const name of EXIT_SIGNALS) events.on(name, onSignal);
+  }
+
+  /**
+   * シグナルのあと、期限までに終わらなければ終える。通常の経路 (cli.ts の process.exit) が先なら、この予定は動かない。
+   * 解除はしない: done が解決したあとの flushStdout でも止まりうるため。unref で、それ自体は終了を遅らせない。
+   * Windows のパイプへの書き込みは同期で、相手が読まないと書き込みの途中でイベントループごと止まり、この予定も動かない
+   * (同期の書き込みの途中では、期限は効かない)。Windows で Chrome がホストをどう終えるか、シグナルが届くかは実機未確認
+   */
+  function armExitDeadline(events: HostProcess): void {
+    const timer = setTimeout(() => {
+      logSafe(`シグナルのあと期限内に終われないため終了: ${pidText}`);
+      events.exit(1);
+    }, deps.signalExitDeadlineMs ?? SIGNAL_EXIT_DEADLINE_MS);
+    timer.unref();
+  }
 
   /** 拡張からの RPC を、この接続を通して送る */
   const rpc: RpcCall = (method, params, options) => connection.rpc(method, params as never, options);
@@ -313,7 +399,7 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
       lastSeenToken = verifiedToken;
       sendStatus('listening', port, undefined, requestId, verifiedToken);
       startTailscaleRecheck(port);
-      logSafe(`待ち受けを開始: ${running.urls.join(', ')}`);
+      logSafe(`待ち受けを開始: ${pidText}、${running.urls.join(', ')}`);
     } catch (error) {
       // 起動後の処理 (runtime.json の保存など) が失敗したら、開いた listener を閉じてから通知する
       await stopServer();
@@ -326,16 +412,20 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
   async function handleMessage(message: ExtensionToHostMessage): Promise<void> {
     if (message.type === 'config') {
       const port = message.port;
+      // 拒否の理由は種類だけをログに残す (拡張から届いた値そのものは書かない)
       if (message.protocolVersion !== MCP_PROTOCOL_VERSION) {
         sendStatus('error', port, `プロトコルのバージョンが合いません: ${message.protocolVersion}`, message.requestId);
+        logSafe('config を拒否: プロトコルのバージョンが合わない');
         return;
       }
       if (!Number.isInteger(port) || port < MCP_MIN_PORT || port > MCP_MAX_PORT) {
         sendStatus('error', port, `ポート番号が範囲外です: ${port}`, message.requestId);
+        logSafe('config を拒否: ポート番号が範囲外');
         return;
       }
       if (!isValidMcpProfileId(message.profileId)) {
         sendStatus('error', port, 'プロファイル ID が必要です (形式が正しくありません)', message.requestId);
+        logSafe('config を拒否: プロファイル ID の形式が正しくない');
         return;
       }
       await startWith(port, message.tailscale === true, message.requestId, message.profileId);

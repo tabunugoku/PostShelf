@@ -1,8 +1,12 @@
 // 版: v86
 // cli.ts: 引数の振り分け (Native Messaging と各サブコマンド) と、エラー時の終了コード。
-import { describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MCP_EXTENSION_ID } from '../../src/shared/mcpprotocol.js';
 import { main, parseMode, redirectConsole, type CliDeps } from '../src/cli.js';
+import { createLogger } from '../src/config.js';
 
 /** 各処理を記録するだけの依存 */
 function fakeDeps() {
@@ -94,5 +98,66 @@ describe('main', () => {
     const code = await main(['node', 'postshelf-mcp.mjs', 'install'], deps);
     expect(code).toBe(1);
     expect(deps.reportError).toHaveBeenCalledWith(expect.stringContaining('配置に失敗'));
+  });
+
+  it('Native Messaging のホストが失敗したら、stderr に加えてログにも、pid と固定の文だけを残す', async () => {
+    const deps = fakeDeps();
+    deps.native = vi.fn(async () => {
+      throw new TypeError('起動に失敗');
+    });
+    const code = await main(['node', 'postshelf-mcp.mjs', '--parent-window=0'], deps);
+    expect(code).toBe(1);
+    expect(deps.reportError).toHaveBeenCalledWith(`ホストがエラーで終了: pid ${process.pid}`);
+    expect(deps.log).toHaveBeenCalledWith(`ホストがエラーで終了: pid ${process.pid}`);
+  });
+
+  describe('Native Messaging の失敗で、例外のメッセージを log.txt と stderr に写さない', () => {
+    let configDir: string;
+
+    beforeEach(() => {
+      configDir = mkdtempSync(join(tmpdir(), 'postshelf-mcp-cli-'));
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      rmSync(configDir, { recursive: true, force: true });
+    });
+
+    // 伏せ字にできるのは今のトークンだけなので、どれもメッセージごと出さないことで守る
+    it.each([
+      ['config を受け取る前のトークン', 'sample-token-before-config-0001'],
+      ['作り直す前の古いトークン', 'sample-token-rotated-away-0002'],
+      ['Authorization の値', 'Authorization: Bearer sample-token-header-0003'],
+      ['ポストの本文', '架空の本文: @sample_user のポスト'],
+    ])('%s', async (_label, secret) => {
+      const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      const logger = createLogger(configDir);
+      const deps: CliDeps = {
+        ...fakeDeps(),
+        log: (message) => logger(message),
+        reportError: (message) => {
+          process.stderr.write(`${message}\n`);
+        },
+        native: async () => {
+          throw new Error(`失敗: ${secret}`);
+        },
+      };
+      await main(['node', 'postshelf-mcp.mjs', '--parent-window=0'], deps);
+      const written = stderr.mock.calls.map((call) => String(call[0])).join('');
+      const logText = readFileSync(join(configDir, 'log.txt'), 'utf8');
+      expect(logText).toContain(`ホストがエラーで終了: pid ${process.pid}`);
+      expect(logText).not.toContain(secret);
+      expect(written).not.toContain(secret);
+      expect(written).not.toContain('Error');
+    });
+  });
+
+  it('install の失敗はログに残さない (Chrome から起動されたホストではないため)', async () => {
+    const deps = fakeDeps();
+    deps.install = vi.fn(async () => {
+      throw new Error('配置に失敗');
+    });
+    await main(['node', 'postshelf-mcp.mjs', 'install'], deps);
+    expect(deps.log).not.toHaveBeenCalled();
   });
 });

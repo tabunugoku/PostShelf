@@ -182,6 +182,25 @@ export interface RpcSendOptions {
   beforeSend?: () => boolean;
 }
 
+/**
+ * 接続が閉じたきっかけ。ログで終了の経路を見分けるため。
+ * stdin_end: stdin の終わり (Chrome の切断)、stdin_close / stdin_error: stdin の close・エラー、
+ * stdout_error: stdout への書き込みエラー、bad_frame: フレームの位置を失った、requested: ホスト自身が閉じた
+ */
+export type NativeCloseReason =
+  | 'stdin_end'
+  | 'stdin_close'
+  | 'stdin_error'
+  | 'stdout_error'
+  | 'bad_frame'
+  | 'requested';
+
+/** ストリームのエラーから、ログに出す短い識別子 (EPIPE などのコード) を取る。メッセージは出さない */
+function errorCode(error: unknown): string | undefined {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  return typeof code === 'string' ? code : undefined;
+}
+
 /** 同時に進行できる RPC の数の上限。超えた要求は送らずに即座に拒否する (拡張の応答待ちが積み上がらないように) */
 export const MAX_IN_FLIGHT_RPCS = 32;
 
@@ -195,8 +214,8 @@ export interface NativeConnectionOptions {
   };
   /** RPC 以外のメッセージ (config・rotate_token) を受ける */
   onMessage: (message: ExtensionToHostMessage) => void;
-  /** stdin が閉じた (Chrome が切断した) ときに 1 回だけ呼ぶ */
-  onClose: () => void;
+  /** stdin が閉じた (Chrome が切断した) ときに 1 回だけ呼ぶ。reason は閉じたきっかけ、detail はエラーのコードなど */
+  onClose: (reason: NativeCloseReason, detail?: string) => void;
   /** 無視したメッセージなどをログに出す関数 (stdout には書かない) */
   log?: (message: string) => void;
   timeoutMs?: number;
@@ -257,15 +276,15 @@ export class NativeConnection {
     this.maxChunkBudgetBytes = options.maxChunkBudgetBytes ?? MAX_CHUNK_BUDGET_BYTES;
     this.decoder = new FrameDecoder((reason) => this.options.log?.(reason));
     // stdout の書き込みエラー (相手が閉じた等) は、接続の切断として扱う
-    this.options.output.on?.('error', () => this.close());
+    this.options.output.on?.('error', (error?: unknown) => this.close('stdout_error', errorCode(error)));
   }
 
   /** 受信を始める。stdin の終了で onClose を呼ぶ */
   start(): void {
     this.options.input.on('data', (chunk: Buffer) => this.handleData(chunk));
-    this.options.input.on('end', () => this.close());
-    this.options.input.on('close', () => this.close());
-    this.options.input.on('error', () => this.close());
+    this.options.input.on('end', () => this.close('stdin_end'));
+    this.options.input.on('close', () => this.close('stdin_close'));
+    this.options.input.on('error', (error: unknown) => this.close('stdin_error', errorCode(error)));
   }
 
   /** 拡張へメッセージを送る。上限超えは送らずに例外にする */
@@ -350,7 +369,7 @@ export class NativeConnection {
   }
 
   /** 接続を閉じ、待っている RPC をすべて失敗させる。2 回目以降は何もしない */
-  close(): void {
+  close(reason: NativeCloseReason = 'requested', detail?: string): void {
     if (this.closed) return;
     this.closed = true;
     for (const id of [...this.pending.keys()]) {
@@ -360,7 +379,7 @@ export class NativeConnection {
     }
     this.chunks.clear();
     this.chunkBytesInUse = 0;
-    this.options.onClose();
+    this.options.onClose(reason, detail);
   }
 
   private handleData(chunk: Buffer): void {
@@ -369,7 +388,7 @@ export class NativeConnection {
       messages = this.decoder.push(chunk);
     } catch {
       // フレームの位置を失ったら、以降は信用できないので接続ごと閉じる
-      this.close();
+      this.close('bad_frame');
       return;
     }
     for (const raw of messages) this.handleRaw(raw);

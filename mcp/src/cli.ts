@@ -77,6 +77,7 @@ export function defaultDeps(scriptPath: string = fileURLToPath(import.meta.url))
         input: process.stdin,
         output: process.stdout,
         log: (message, secret) => logger(message, secret),
+        processEvents: process,
       }),
     stdio: (port) =>
       runStdioRelay({
@@ -129,6 +130,14 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         return 0;
     }
   } catch (error) {
+    if (mode === 'native') {
+      // 例外の名前とメッセージは出さない。config 前・作り直す前のトークンや、Authorization の値、ポストの本文が入りうるため
+      // (伏せ字にできるのは今のトークンだけ)。Chrome から起動されたときの stderr は利用者に見えないため、log.txt にも残す
+      const line = `ホストがエラーで終了: pid ${process.pid}`;
+      deps.reportError(line);
+      deps.log(line);
+      return 1;
+    }
     deps.reportError(`エラー: ${(error as Error).message}`);
     return 1;
   }
