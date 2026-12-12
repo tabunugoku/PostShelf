@@ -6,7 +6,10 @@
 import { canParent } from '../shared/folderTree';
 import { hasNativeMessagingPermission } from '../shared/permissions';
 import {
+  MCP_API_UNAVAILABLE_MESSAGE,
+  MCP_CONNECT_FAILED_MESSAGE,
   MCP_DEFAULT_PORT,
+  MCP_INCOMPATIBLE_HOST_MESSAGE,
   MCP_EXPORT_MAX_BYTES,
   MCP_HOST_NAME,
   MCP_PROTOCOL_VERSION,
@@ -68,7 +71,8 @@ export interface NativePort {
 }
 
 export interface McpBridgeDeps {
-  connectNative: (name: string) => NativePort;
+  /** ホストを起動する。起動中の service worker に API (chrome.runtime の Native Messaging) が無ければ undefined */
+  connectNative: (name: string) => NativePort | undefined;
   hasPermission: () => Promise<boolean>;
   getSettings: () => Promise<Settings>;
   onSettingsChanged: (cb: (s: Settings) => void) => () => void;
@@ -94,7 +98,9 @@ const defaultDeps: McpBridgeDeps = {
   // ホスト名は MCP_HOST_NAME の固定定数だけを直接渡す (checks.mjs の AST 検査で素通しラッパーを不要にする)
   connectNative: (name) => {
     if (name !== MCP_HOST_NAME) throw new Error('forbidden native host');
-    return chrome.runtime.connectNative(MCP_HOST_NAME) as unknown as NativePort;
+    // 権限があっても、起動中の service worker に API が生えていないことがある。そのときは呼ばずに undefined を返す。
+    // typeof や in での参照は checks.mjs の検査が禁じるので、直接の呼び出しの ?.() で確かめる
+    return chrome.runtime.connectNative?.(MCP_HOST_NAME) as unknown as NativePort | undefined;
   },
   hasPermission: hasNativeMessagingPermission,
   getSettings,
@@ -624,11 +630,18 @@ export class McpBridge {
       return;
     }
     this.status = { state: 'connecting', port: s.mcpPort, urls: [] };
-    let port: NativePort;
+    let port: NativePort | undefined;
     try {
       port = this.deps.connectNative(MCP_HOST_NAME);
     } catch {
-      this.status = { state: 'error', port: s.mcpPort, urls: [], errorMessage: 'connectNative failed' };
+      // 同期の例外は、ホストの未登録ではない (未登録は切断の理由で分かる)。登録の案内は出さない
+      this.status = { state: 'error', port: s.mcpPort, urls: [], errorMessage: MCP_CONNECT_FAILED_MESSAGE };
+      this.publish();
+      return;
+    }
+    if (!port) {
+      // API が無い。再接続の予定も回数も動かさず、API が戻ったあとの手動の接続で開けるようにする
+      this.status = { state: 'error', port: s.mcpPort, urls: [], errorMessage: MCP_API_UNAVAILABLE_MESSAGE };
       this.publish();
       return;
     }
@@ -862,7 +875,7 @@ export class McpBridge {
     if (forConfig && msg.state === 'listening' && msg.profileId !== this.profileId) {
       this.pendingConfigId = null;
       this.clearHelloTimer(session);
-      this.failSession(session, 'incompatible host');
+      this.failSession(session, MCP_INCOMPATIBLE_HOST_MESSAGE);
       return;
     }
     // 再接続の回数を戻すのは、ホストが待ち受けを始め (こちらの要求への応答か、要求の無い状態変化)、

@@ -1747,6 +1747,9 @@
   "mcpStatusConnected": {"message":"Connecté"},
   "mcpStatusDisconnected": {"message":"Arrêté"},
   "mcpStatusNotInstalled": {"message":"L’hôte n’est pas enregistré"},
+  "mcpStatusApiUnavailable": {"message":"La fonction de connexion à l’hôte est indisponible. Laissez l’intégration activée et rechargez PostShelf dans chrome://extensions."},
+  "mcpStatusConnectFailed": {"message":"Impossible d’établir la connexion à l’hôte. Cliquez sur « Reconnecter »."},
+  "mcpStatusIncompatible": {"message":"Impossible de vérifier la réponse de l’hôte. Installez la dernière version de l’hôte, puis rechargez PostShelf."},
   "mcpStatusPortInUse": {
     "message": "Le port $PORT$ est déjà utilisé par une autre application ou un autre profil Chrome",
     "placeholders": {

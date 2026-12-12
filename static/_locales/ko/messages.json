@@ -1747,6 +1747,9 @@
   "mcpStatusConnected": {"message":"연결됨"},
   "mcpStatusDisconnected": {"message":"중지됨"},
   "mcpStatusNotInstalled": {"message":"호스트가 등록되지 않음"},
+  "mcpStatusApiUnavailable": {"message":"호스트 연결 기능을 사용할 수 없습니다. 연동을 켜 둔 채 chrome://extensions에서 PostShelf를 새로고침하세요."},
+  "mcpStatusConnectFailed": {"message":"호스트 연결을 시작할 수 없습니다. ‘다시 연결’을 누르세요."},
+  "mcpStatusIncompatible": {"message":"호스트 응답을 확인할 수 없습니다. 호스트를 최신 버전으로 업데이트한 후 PostShelf를 새로고침하세요."},
   "mcpStatusPortInUse": {
     "message": "포트 $PORT$이(가) 다른 앱 또는 다른 Chrome 프로필에서 사용 중입니다",
     "placeholders": {

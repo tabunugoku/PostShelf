@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { t } from '../shared/strings';
-import { MCP_MAX_PORT, MCP_MIN_PORT, type McpBridgeStatus } from '../shared/mcpprotocol';
+import {
+  MCP_API_UNAVAILABLE_MESSAGE,
+  MCP_CONNECT_FAILED_MESSAGE,
+  MCP_INCOMPATIBLE_HOST_MESSAGE,
+  MCP_MAX_PORT,
+  MCP_MIN_PORT,
+  type McpBridgeStatus,
+} from '../shared/mcpprotocol';
 import { MCP_GUIDE_URL } from '../shared/links';
 import { getSettings, onSettingsChanged, updateSettings, type Settings } from '../shared/settings';
 import { reportStorageError } from './errorBus';
@@ -14,7 +21,9 @@ import { Confirm } from './ui';
 function localizeErrorDetail(detail: string | undefined, s?: McpBridgeStatus | null): string {
   const raw = detail?.trim() ?? '';
   if (raw === 'the current settings are not applied yet; try again shortly') return t('mcpStatusConnecting');
-  if (raw === 'connectNative failed' || raw === 'incompatible host') return t('mcpStatusNotInstalled');
+  if (raw === MCP_API_UNAVAILABLE_MESSAGE) return t('mcpStatusApiUnavailable');
+  if (raw === MCP_CONNECT_FAILED_MESSAGE) return t('mcpStatusConnectFailed');
+  if (raw === MCP_INCOMPATIBLE_HOST_MESSAGE) return t('mcpStatusIncompatible');
   if (raw === 'host_status timeout' || raw === 'rotate_token timeout' || raw === 'rotate_token failed' || raw === 'postMessage failed') {
     return t('mcpStatusDisconnected');
   }
@@ -30,11 +39,12 @@ function localizeErrorDetail(detail: string | undefined, s?: McpBridgeStatus | n
 /** npm 公開パッケージによる 1 コマンドのホスト登録コマンド */
 const MCP_INSTALL_COMMAND = 'npx postshelf-mcp install';
 
-/** ホスト未登録・接続失敗・非互換ホストなど、初回登録または再登録の案内を出すべき状態か */
+/**
+ * ホストの登録の案内を出すべき状態か。Chrome がホストを見つけられなかったとき (host_not_installed) だけ。
+ * API が無い・起動の例外・非互換では、登録しても直らないことがあるので出さない
+ */
 function needsHostSetup(s: McpBridgeStatus | null): boolean {
-  if (!s) return false;
-  if (s.state === 'host_not_installed') return true;
-  return s.state === 'error' && (s.errorMessage === 'connectNative failed' || s.errorMessage === 'incompatible host');
+  return s?.state === 'host_not_installed';
 }
 
 /** 接続の状態を、1 行の文言にする (ポート番号・エラーの詳細は、文言の引数で入れる) */

@@ -1747,6 +1747,9 @@
   "mcpStatusConnected": {"message":"已连接"},
   "mcpStatusDisconnected": {"message":"已停止"},
   "mcpStatusNotInstalled": {"message":"未注册宿主"},
+  "mcpStatusApiUnavailable": {"message":"无法使用主机连接功能。请保持集成开启，在 chrome://extensions 中重新加载 PostShelf。"},
+  "mcpStatusConnectFailed": {"message":"无法发起与主机的连接。请点击“重新连接”。"},
+  "mcpStatusIncompatible": {"message":"无法验证主机的响应。请将主机更新到最新版本，然后重新加载 PostShelf。"},
   "mcpStatusPortInUse": {
     "message": "端口 $PORT$ 已被其他应用或另一个 Chrome 配置文件占用",
     "placeholders": {
