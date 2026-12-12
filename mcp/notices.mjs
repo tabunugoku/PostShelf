@@ -4,16 +4,41 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const LICENSE_FILE = /^(licen[cs]e|copying)(\.(md|txt))?$/i;
+// 自前のコード (mcp/src と、拡張と共有する src/shared)。これ以外で node_modules の外にある入力は、取りこぼしを防ぐため止める
+const OWN_SOURCE = /^(?:\.\.\/)?src\//;
 
 /** metafile の入力パスから、同梱したパッケージのディレクトリを重複なく名前順で返す */
 export function bundledPackageDirs(inputPaths) {
   const dirs = new Set();
-  for (const path of inputPaths) {
+  const unknown = [];
+  for (const raw of inputPaths) {
+    const path = raw.replaceAll('\\', '/');
     // 入れ子の node_modules では、いちばん内側のパッケージを取る
-    const match = path.replaceAll('\\', '/').match(/^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//);
-    if (match) dirs.add(match[1]);
+    const match = path.match(/^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//);
+    if (match) {
+      dirs.add(match[1]);
+    } else if (!OWN_SOURCE.test(path)) {
+      unknown.push(path);
+    }
+  }
+  if (unknown.length > 0) {
+    throw new Error(`node_modules の外の入力の出どころが分かりません: ${unknown.join(', ')}`);
   }
   return [...dirs].sort();
+}
+
+/** package.json のライセンスを SPDX の文字列にする。古い形式 ({ type }・licenses の配列) も読み、読めなければ止める */
+export function licenseOf(pkg) {
+  const { license, licenses } = pkg;
+  if (typeof license === 'string' && license.trim()) return license.trim();
+  if (typeof license?.type === 'string' && license.type.trim()) return license.type.trim();
+  if (Array.isArray(licenses)) {
+    const types = licenses.map((l) => (typeof l === 'string' ? l : l?.type));
+    if (types.length > 0 && types.every((t) => typeof t === 'string' && t.trim())) {
+      return types.map((t) => t.trim()).join(' OR ');
+    }
+  }
+  throw new Error(`${pkg.name}@${pkg.version} の package.json からライセンスを読めません`);
 }
 
 /** 同梱したパッケージの名前・版・ライセンスと全文を、バンドル末尾に置くコメントにする */
@@ -28,7 +53,7 @@ export function thirdPartyNotices(inputPaths, root = '.') {
     if (text.includes('*/')) {
       throw new Error(`${pkg.name}@${pkg.version} のライセンス文に */ があり、コメントに入れられません`);
     }
-    return { name: pkg.name, version: pkg.version, license: String(pkg.license ?? 'UNKNOWN'), text };
+    return { name: pkg.name, version: pkg.version, license: licenseOf(pkg), text };
   });
   // 同じ名前・版が別の場所に入れ子で入っていても、通知は 1 回でよい
   const unique = [...new Map(packages.map((p) => [`${p.name}@${p.version}`, p])).values()];

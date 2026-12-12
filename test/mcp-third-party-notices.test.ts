@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { bundledPackageDirs, thirdPartyNotices } from '../mcp/notices.mjs';
+import { bundledPackageDirs, licenseOf, thirdPartyNotices } from '../mcp/notices.mjs';
 
 let root: string;
 
@@ -47,6 +47,33 @@ describe('MCP host third-party notices', () => {
       'node_modules/fast-uri',
       'node_modules/zod',
     ]);
+  });
+
+  it('stops on an input outside node_modules that is not our own source', () => {
+    expect(() => bundledPackageDirs(['src/cli.ts', 'vendor/sample-lib/index.js'])).toThrow(/vendor\/sample-lib/);
+    expect(() => bundledPackageDirs(['../../sample-linked/index.js'])).toThrow(/sample-linked/);
+  });
+
+  it('reads the SPDX string, the old { type } object and the old licenses array', () => {
+    expect(licenseOf({ name: 'a', version: '1.0.0', license: 'MIT' })).toBe('MIT');
+    expect(licenseOf({ name: 'a', version: '1.0.0', license: { type: 'ISC', url: 'https://example.com' } })).toBe(
+      'ISC',
+    );
+    expect(licenseOf({ name: 'a', version: '1.0.0', licenses: [{ type: 'MIT' }, { type: 'Apache-2.0' }] })).toBe(
+      'MIT OR Apache-2.0',
+    );
+  });
+
+  it('stops when the license in package.json cannot be read', () => {
+    for (const pkg of [
+      { name: 'sample-pkg', version: '1.0.0' },
+      { name: 'sample-pkg', version: '1.0.0', license: '' },
+      { name: 'sample-pkg', version: '1.0.0', license: { url: 'https://example.com' } },
+      { name: 'sample-pkg', version: '1.0.0', licenses: [] },
+      { name: 'sample-pkg', version: '1.0.0', licenses: [{ type: 'MIT' }, {}] },
+    ]) {
+      expect(() => licenseOf(pkg), JSON.stringify(pkg)).toThrow(/sample-pkg@1\.0\.0/);
+    }
   });
 
   it('lists every package with its license and reproduces each license text in one block comment', () => {
