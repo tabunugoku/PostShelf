@@ -10,6 +10,7 @@ const steps = [
   ['mcp', 'npm run typecheck'],
   ['mcp', 'npm test'],
   ['mcp', 'npm run build'],
+  ['mcp', 'npm run check:notices'],
 ];
 
 for (const [cwd, cmd] of steps) {

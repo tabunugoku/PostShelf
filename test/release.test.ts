@@ -241,7 +241,9 @@ describe('v13-C-3: release checks', () => {
     const publish = 'npm publish --provenance --access public --ignore-scripts';
     expect(workflow.indexOf(publish)).toBeGreaterThan(workflow.indexOf('run: npm run release:check'));
     const releaseCheck = read('scripts/release-check.mjs');
-    expect(releaseCheck).toContain("['npm run typecheck', 'npm test', 'npm run build']) run(cmd, 'mcp')");
+    expect(releaseCheck).toContain(
+      "['npm run typecheck', 'npm test', 'npm run build', 'npm run check:notices']) run(cmd, 'mcp')",
+    );
   });
   it('CI and the tag workflow also build and test mcp/, check dist/ in CI, cache both lockfiles, and attach the host file', () => {
     for (const wf of ['.github/workflows/ci.yml', '.github/workflows/release.yml']) {
@@ -250,11 +252,16 @@ describe('v13-C-3: release checks', () => {
       expect(text, wf).toContain('mcp/package-lock.json');
     }
     expect(read('.github/workflows/ci.yml')).toContain('npm run check:dist');
+    // 配布するホストのファイルそのものに第三者の通知があるかは、build のあとの check:notices で確かめる
+    expect(read('.github/workflows/ci.yml')).toMatch(/run: npm run build\n[\s\S]*run: npm run check:notices/);
+    expect(read('scripts/verify.mjs')).toContain("['mcp', 'npm run build'],\n  ['mcp', 'npm run check:notices'],");
     const rel = read('.github/workflows/release.yml');
     expect(rel).toContain('mcp/dist/postshelf-mcp.mjs');
     expect(rel).toContain('mcp/package.json');
     const mcpPkg = JSON.parse(read('mcp/package.json'));
-    expect(mcpPkg.scripts.prepublishOnly).toBe('npm run typecheck && npm test && npm run build');
+    expect(mcpPkg.scripts.prepublishOnly).toBe(
+      'npm run typecheck && npm test && npm run build && npm run check:notices',
+    );
     expect(mcpPkg.name).toBe('postshelf-mcp');
     expect(mcpPkg.version).toBe(pkg.version);
     expect(read('mcp/src/host.ts')).toContain(`const SERVER_VERSION = '${pkg.version}';`);

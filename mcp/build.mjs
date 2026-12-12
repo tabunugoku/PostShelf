@@ -4,27 +4,15 @@
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { build } from 'esbuild';
+import { BUILD_OPTIONS, OUTFILE } from './build-options.mjs';
 import { thirdPartyNotices } from './notices.mjs';
 
-const outfile = 'dist/postshelf-mcp.mjs';
-
-const result = await build({
-  entryPoints: ['src/cli.ts'],
-  bundle: true,
-  platform: 'node',
-  target: 'node20',
-  format: 'esm',
-  banner: { js: '#!/usr/bin/env node' },
-  outfile,
-  metafile: true,
-  write: false,
-  logLevel: 'info',
-});
+const result = await build({ ...BUILD_OPTIONS, logLevel: 'info' });
 
 const [bundle] = result.outputFiles;
-mkdirSync(dirname(outfile), { recursive: true });
-writeFileSync(outfile, `${bundle.text}${thirdPartyNotices(Object.keys(result.metafile.inputs))}`);
+mkdirSync(dirname(OUTFILE), { recursive: true });
+writeFileSync(OUTFILE, `${bundle.text}${thirdPartyNotices(Object.keys(result.metafile.inputs))}`);
 
 if (process.platform !== 'win32') {
-  chmodSync(outfile, 0o755);
+  chmodSync(OUTFILE, 0o755);
 }
