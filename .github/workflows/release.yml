@@ -1,20 +1,48 @@
 name: Release
 
-# タグ v* を push したときだけ動く。release:check を通し、タグと manifest の version が一致することを確かめてから、
+# タグ v* の push と、npm の公開し直し (workflow_dispatch) で動く。release:check を通し、タグと manifest の version が一致することを確かめてから、
 # docs/releases/<タグ>.md を本文にして、zip を GitHub Release に添付する (zip の直下に manifest.json があり、展開したフォルダをそのまま「読み込む」ことができる)
 on:
   push:
     tags:
       - 'v*'
+  # npm の公開だけが失敗したとき、同じタグで公開し直す (Actions の画面の Run workflow から、タグを指定して起動する)。
+  # GitHub Release がすでにあれば作り直さず、添付済みのホストのファイルと同じものだけを npm に出す
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish again, e.g. v2.0.1'
+        required: true
+        type: string
 
 permissions:
   contents: write
   id-token: write
 
+# 同じタグの push と公開し直しが重なっても、順に 1 つずつ動かす
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     steps:
+      # 手で入れたタグ名を、シェルに渡す前に形だけ確かめる
+      - name: Check the tag name
+        run: |
+          if ! printf '%s' "${RELEASE_TAG}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "タグ ${RELEASE_TAG} は v<major>.<minor>.<patch> の形ではありません" >&2
+            exit 1
+          fi
+          if [ "${GITHUB_EVENT_NAME}" = 'workflow_dispatch' ] && [ "${GITHUB_REF}" != 'refs/heads/main' ]; then
+            echo "公開し直しは main から起動してください (${GITHUB_REF})" >&2
+            exit 1
+          fi
+      # 手で起動したときも、起動したコミットを checkout する (npm の provenance に記録されるコミットと、ビルドしたソースをそろえる)。
+      # タグのソースと同じかは、下で添付済みの postshelf-mcp.mjs とのバイト比較で確かめる
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
@@ -33,32 +61,47 @@ jobs:
         run: |
           manifest_version=$(node -p "require('./static/manifest.json').version")
           mcp_version=$(node -p "require('./mcp/package.json').version")
-          if [ "${GITHUB_REF_NAME}" != "v${manifest_version}" ]; then
-            echo "タグ ${GITHUB_REF_NAME} が manifest の version (v${manifest_version}) と一致しません" >&2
+          if [ "${RELEASE_TAG}" != "v${manifest_version}" ]; then
+            echo "タグ ${RELEASE_TAG} が manifest の version (v${manifest_version}) と一致しません" >&2
             exit 1
           fi
-          if [ "${GITHUB_REF_NAME}" != "v${mcp_version}" ]; then
-            echo "タグ ${GITHUB_REF_NAME} が mcp/package.json の version (v${mcp_version}) と一致しません" >&2
+          if [ "${RELEASE_TAG}" != "v${mcp_version}" ]; then
+            echo "タグ ${RELEASE_TAG} が mcp/package.json の version (v${mcp_version}) と一致しません" >&2
             exit 1
           fi
       - run: npm run release:check
       - name: Check that the release notes exist
-        run: test -s "docs/releases/${GITHUB_REF_NAME}.md"
+        run: test -s "docs/releases/${RELEASE_TAG}.md"
       - name: Create the GitHub Release with the zip
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          gh release create "${GITHUB_REF_NAME}" "release/postshelf-${version}.zip" mcp/dist/postshelf-mcp.mjs \
+          version="${RELEASE_TAG#v}"
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            # 公開し直すときは Release を作り直さない。npm に出すファイルが、添付済みのものと 1 バイトも違わないことだけ確かめる
+            gh release download "${RELEASE_TAG}" --pattern postshelf-mcp.mjs --dir "${RUNNER_TEMP}/released"
+            cmp mcp/dist/postshelf-mcp.mjs "${RUNNER_TEMP}/released/postshelf-mcp.mjs"
+            # npm のパッケージに入るほかのファイルも、タグのものと同じでなければ止める (main がタグから進んだときの混入を防ぐ)
+            git fetch --depth=1 origin "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+            git diff --exit-code "refs/tags/${RELEASE_TAG}" HEAD -- mcp/package.json mcp/README.md mcp/LICENSE
+            echo "GitHub Release ${RELEASE_TAG} already exists and its postshelf-mcp.mjs matches this build."
+            exit 0
+          fi
+          # 手で起動したときは公開し直すだけ。タグ以外のコミットから Release を作らない
+          if [ "${GITHUB_EVENT_NAME}" = 'workflow_dispatch' ]; then
+            echo "GitHub Release ${RELEASE_TAG} がありません。新しい版はタグの push で公開してください" >&2
+            exit 1
+          fi
+          gh release create "${RELEASE_TAG}" "release/postshelf-${version}.zip" mcp/dist/postshelf-mcp.mjs \
             --title "PostShelf ${version}" \
-            --notes-file "docs/releases/${GITHUB_REF_NAME}.md" \
+            --notes-file "docs/releases/${RELEASE_TAG}.md" \
             --verify-tag
       - name: Publish postshelf-mcp to npm
         working-directory: mcp
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           if npm view "postshelf-mcp@${version}" version >/dev/null 2>&1; then
             echo "postshelf-mcp@${version} is already published on npm; skipping publish."
             exit 0
