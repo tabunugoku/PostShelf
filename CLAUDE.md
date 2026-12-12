@@ -23,7 +23,7 @@ v2〜v86 は実装済みで、バージョン 2.0.0 を公開済み (`docs/relea
 
 ## 技術スタック
 - アイコンは Tabler Icons (outline) をローカル同梱 (CDN 禁止: MV3 の CSP とプライバシーのため)
-- テスト: vitest + jsdom。x.com の DOM は `test/fixtures/*.html` に固定して検証
+- テスト: Vitest の `node` と `jsdom` を使う。新規のテストは原則 `.test.ts` (Node)、DOM が必要なら `.dom.test.ts` または `.test.tsx` (jsdom) にする。既存の例外は `vitest.config.ts` の `jsdomTests` を参照。環境別に実行するときは `npm test -- --project node` または `npm test -- --project jsdom`。x.com の DOM は `test/fixtures/*.html` に固定して検証
 - 権限は最小: `storage`, `unlimitedStorage`, `sidePanel`、host `https://x.com/*` `https://twitter.com/*`。画像キャッシュ用の `https://pbs.twimg.com/*` と、AI エージェント連携 (MCP) 用の `nativeMessaging` は、利用者が許可したときだけ使う任意の権限。`tabs` の権限は使わない。リモートコード/外部通信は禁止 (例外は「守ること」の更新の確認だけ。`npm run release:check` が検査する)
 
 ## データモデル (`src/shared/models.ts`)
@@ -59,7 +59,8 @@ v2〜v86 は実装済みで、バージョン 2.0.0 を公開済み (`docs/relea
 - **無駄を足さない**: 使われないコード・コメントアウトした古いコード・「念のため」の分岐は残さない。既存の関数でできることは、新しく作らず、それを使う。既存のコードを整形し直すだけの変更は、機能の変更と同じコミットに入れない (読みづらくなるので、触った部分だけ整える)
 - **文言**: ユーザーに見える文字は、直書きせず `t()` 経由 (上の「守ること」を参照)。コメント・ログ・テスト名は対象外
 - **テスト**: ファイル名は、確かめる機能が分かる英語の名前にする (例: `test/autocollect-dialog-on-x.test.tsx`)。版の番号 (`v72` など) はファイル名に付けず、ファイルの先頭のコメント `// 版: v72` に書く。テストの名前 (`it('...')`) は、何を確かめるかが分かる短い文にする。1 つの `it` に、確かめることを詰め込みすぎない。テストの中の説明のコメントも日本語。テストデータは架空のもの (上の「守ること」を参照)
-- **確認**: push の前に、`npm run verify` (ルートと `mcp/` の `typecheck`・`test`・`build` と `check:dist` を一括実行) を通す (ローカルに Node がなければ、CI の結果で確かめる)
+- **確認**: 依存はルートで `npm ci` と `npm ci --prefix mcp` を実行して入れる。push の前に `npm run verify` で Biome、ルートと `mcp/` の `typecheck`・`test`・`build` と `check:dist` を通す (ローカルに Node がなければ、CI の結果で確かめる)
+- **Biome**: `npm run lint` で拡張、MCP、テスト、ビルド用スクリプトの重複キーや到達不能な処理などを検出する。テストに限り `.only` も検出する。整形は対象ファイルを指定して行い、既存コードは一括整形しない
 
 ## 進め方
 - 1 項目 1 コミット。各コミットで `npm run verify` が通る状態を保つ。main へのマージは、ユーザーが指示したときだけ
@@ -73,7 +74,25 @@ v2〜v86 は実装済みで、バージョン 2.0.0 を公開済み (`docs/relea
 |---|---|---|---|
 | L1 (小規模・定型・文書) | 単発バグ修正、文書更新、小規模テスト | Orchestrator 単体 (計画→実行 2 フェーズ、子 worktree なし) | セルフレビュー ＋ `npm run verify` |
 | L2 (中規模・独立並列) | 独立 UI 部品、独立テスト追加、並走改修 | Orca 子 worktree (`--worktree new-child`) で並列 (定型は Haiku、複雑ロジックは上位モデル) | 統括の差分点検 (`constraints-reviewer` 観点) |
-| L3 (高リスク・設計) | 設計変更、並行制御 (`storage.ts`)、セキュリティ境界 (`mcpbridge.ts` / `mcp/`)、サイト/UI 刷新 | 上位モデルで実装 (これらの箇所に Haiku は使わない) | 異種モデルによる敵対的レビュー (2026-12-26 までは GPT-6.2 Sol `--model gpt-6.2-sol`、契約終了後は実装側とモデル系列を交差させた別ワーカー) |
+| L3 (高リスク・設計) | 設計変更、並行制御 (`storage.ts`)、セキュリティ境界 (`mcpbridge.ts` / `mcp/`)、サイト/UI 刷新 | 上位モデルで実装 (これらの箇所に Haiku は使わない) | 実装と異なる系列の別ワーカーが敵対的レビューを行う |
+
+### ワーカーの選び方
+
+2026-12-26 までは L3 のレビューを GPT-6.2 Sol (`--agent codex --model gpt-6.2-sol`) に依頼する。
+2026-12-27 以降は次の組み合わせを使う。
+
+| 担当 | Orca の起動オプション |
+|---|---|
+| L2 の定型作業 | `--agent claude --model claude-haiku-5-5` |
+| L2 の複雑な処理 | `--agent claude --model claude-sonnet-5-5` |
+| L3 の実装 | `--agent claude --model claude-opus-5-5` |
+| L3 で Gemini 系または GPT 系が実装した場合のレビュー | `--agent claude --model claude-opus-5-5` |
+| L3 で Claude 系が実装した場合のレビュー | `--agent antigravity --model gemini-4-neon` |
+
+起動前に `orca agent models --agent <agent> --environment local` で指定した ID が一覧にあるか確かめる。
+指定のモデルが使えない場合は、同じ系列の同等以上のモデルを選ぶ。L3 で実装とレビューを別系列に分けられない場合は、レビュー未完了と明記して統括に戻す。
+
+### レビューと統合
 
 - **レビュー収束ゲート**: 敵対的レビューは原則最大 2 ラウンドとし、指摘を Blocker (仕様違反・データ消失・権限逸脱) と Follow-up (改善・範囲外ケース) に分ける。セキュリティ・AST 検査タスクでは着工前に脅威モデル (対象範囲と範囲外) を明文化する
 - **UI・文言タスク**: 関連スキルと実ブラウザ確認を最初からワーカーの spec に含める
