@@ -15,8 +15,6 @@ import { SIGNAL_EXIT_DEADLINE_MS } from '../src/host.js';
 import { waitFor } from './helpers.js';
 
 const CLI_ENTRY = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
-/** stdout のパイプと、親の読み取りのバッファを確実に超えるだけの応答を出させる数 */
-const REJECTED_CONFIGS = 4000;
 const PROFILE_ID = '00000000-0000-4000-8000-000000000001';
 
 let workDir: string;
@@ -47,14 +45,6 @@ async function bundleCli(): Promise<string> {
   return outfile;
 }
 
-/** log.txt の中で、行の頭が prefix の行の数 */
-function countLines(logFile: string, prefix: string): number {
-  if (!existsSync(logFile)) return 0;
-  return readFileSync(logFile, 'utf8')
-    .split('\n')
-    .filter((line) => line.includes(` ${prefix}`)).length;
-}
-
 describe.skipIf(process.platform === 'win32')('シグナルのあとの終了 (実プロセス)', () => {
   it('stdout が詰まっていても、SIGTERM から期限内に終わる', async () => {
     const script = await bundleCli();
@@ -68,23 +58,23 @@ describe.skipIf(process.platform === 'win32')('シグナルのあとの終了 (�
     const exited = new Promise<number | null>((resolve) => child?.once('exit', (code) => resolve(code)));
     // 拡張が stdout を読まなくなった状態にする。拒否される config の応答で、パイプを埋める
     child.stdout?.pause();
-    const frames = [];
-    for (let i = 0; i < REJECTED_CONFIGS; i++) {
-      frames.push(
-        encodeFrame({
-          type: 'config',
-          requestId: `cfg-${i}`,
-          profileId: PROFILE_ID,
-          protocolVersion: 0,
-          port: 17322,
-          tailscale: false,
-        }),
-      );
-    }
-    child.stdin?.write(Buffer.concat(frames));
+    // 小さい応答を大量に送ると送信待ちの件数制限に達し、拒否のログまで進まない。
+    // 応答にそのまま入る requestId を使い、1 MiB の上限内でパイプより大きい応答を 1 件だけ作る。
+    const frame = encodeFrame({
+      type: 'config',
+      requestId: 'x'.repeat(900 * 1024),
+      profileId: PROFILE_ID,
+      protocolVersion: 0,
+      port: 17322,
+      tailscale: false,
+    });
+    child.stdin?.write(frame);
     const logFile = join(home, '.postshelf-mcp', 'log.txt');
-    // すべての config を処理し終えた (応答が stdout に積まれた) のを、ログの拒否の行で待つ
-    await waitFor(() => (countLines(logFile, 'config を拒否') >= REJECTED_CONFIGS ? true : undefined), 15_000);
+    // 拒否のログは stdout への書き込みを開始したあとに残る
+    await waitFor(() => {
+      if (!existsSync(logFile)) return undefined;
+      return readFileSync(logFile, 'utf8').includes('config を拒否') || undefined;
+    }, 15_000);
     const signaledAt = Date.now();
     child.kill('SIGTERM');
     const code = await exited;
