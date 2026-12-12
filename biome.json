@@ -9,6 +9,7 @@
       "mcp/test/**/*.ts",
       "build.mjs",
       "mcp/build.mjs",
+      "mcp/notices.mjs",
       "vitest.config.ts",
       "mcp/vitest.config.ts"
     ]
