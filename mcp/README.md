@@ -21,7 +21,7 @@ Chrome runs a copy of the host registered for your OS user account. Updating the
 3. Register the new host under the same OS account as before. Choose one method.
    - Run `npx postshelf-mcp@latest install` to get the latest version from npm.
    - Download the new `postshelf-mcp.mjs` from [GitHub Releases](https://github.com/tabunugoku/PostShelf/releases) and run `node postshelf-mcp.mjs install` in the download directory.
-4. Turn integration back on and grant permission if Chrome prompts you. Once the status reads **Connected**, reconnect your agent and verify that the read-only `list_accounts` call succeeds.
+4. Turn integration back on and grant permission if Chrome prompts you. If the status keeps showing a connection error instead of **Connected**, quit Chrome completely and start it again. Once the status reads **Connected**, reconnect your agent and verify that the read-only `list_accounts` call succeeds.
 
 ## Connecting AI agents (just ask in plain prose)
 
