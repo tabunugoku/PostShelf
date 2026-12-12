@@ -86,6 +86,10 @@ function setup() {
 const retryTimers = <T extends { ms: number }>(timers: T[]): T[] =>
   timers.filter((t) => t.ms !== MCP_CONNECT_TIMEOUT_MS && t.ms !== MCP_RETRY_RESET_MS);
 
+/** host_status を待つタイマー (config を送ったときに入る) */
+const helloTimers = <T extends { ms: number }>(timers: T[]): T[] =>
+  timers.filter((t) => t.ms === MCP_CONNECT_TIMEOUT_MS);
+
 /** 回数を戻すタイマー (待ち受けを受けたときに入る) */
 const resetTimers = <T extends { ms: number }>(timers: T[]): T[] => timers.filter((t) => t.ms === MCP_RETRY_RESET_MS);
 
@@ -309,13 +313,13 @@ describe('待ち受け直後に切れるホストの再接続', () => {
     expect(bridge.getStatus().state).toBe('disabled');
   });
 
-  it('上限で止まったあとも、管理画面の接続でつなぎ直せ、次の切断では再接続を予約する', async () => {
+  it('上限で止まったあとも、「つなぎ直す」でつなぎ直せ、次の切断では再接続を予約する', async () => {
     await updateSettings({ mcpBridge: true });
     const { deps, ports, timers } = setup();
     const bridge = new McpBridge(deps);
     await bridge.start();
     await exhaustRetries(ports, timers);
-    await bridge.connect();
+    await bridge.connect(true);
     await flush();
     expect(deps.connectNative).toHaveBeenCalledTimes(2 + MCP_MAX_RECONNECTS);
     expect(ports.at(-1)!.configs()).toHaveLength(1);
@@ -339,6 +343,51 @@ describe('待ち受け直後に切れるホストの再接続', () => {
     ports.at(-1)!.drop();
     await flush();
     expect(retryTimers(timers).at(-1)!.ms).toBe(1000);
+  });
+
+  it('上限で止まったあと、管理画面を開いたときの自動接続ではホストを起動せず、上限も解除しない', async () => {
+    await updateSettings({ mcpBridge: true });
+    const { deps, ports, timers } = setup();
+    const bridge = new McpBridge(deps);
+    await bridge.start();
+    await exhaustRetries(ports, timers);
+    // 画面を何度開いても、強制でない接続ではつながない
+    await bridge.connect();
+    await bridge.connect();
+    await flush();
+    expect(deps.connectNative).toHaveBeenCalledTimes(1 + MCP_MAX_RECONNECTS);
+    expect(bridge.getStatus().state).toBe('error');
+    // 「つなぎ直す」の明示操作なら、つなぐ
+    await bridge.connect(true);
+    await flush();
+    expect(deps.connectNative).toHaveBeenCalledTimes(2 + MCP_MAX_RECONNECTS);
+  });
+
+  it('自動の再接続を待つ間に管理画面を開いても、すぐにはつながず、予定どおり上限で止まる', async () => {
+    await updateSettings({ mcpBridge: true });
+    const { deps, ports, timers } = setup();
+    const bridge = new McpBridge(deps);
+    await bridge.start();
+    for (let i = 0; i < MCP_MAX_RECONNECTS; i++) {
+      // host_status の待ち切れ: 状態は error のまま、再接続の予定が入る (管理画面は error を見て接続を送る)
+      helloTimers(timers).at(-1)!.fn();
+      await flush();
+      expect(bridge.getStatus().state).toBe('error');
+      const before = (deps.connectNative as ReturnType<typeof vi.fn>).mock.calls.length;
+      await bridge.connect();
+      await flush();
+      expect(deps.connectNative).toHaveBeenCalledTimes(before);
+      retryTimers(timers).at(-1)!.fn();
+      await flush();
+    }
+    helloTimers(timers).at(-1)!.fn();
+    await flush();
+    await bridge.connect();
+    await flush();
+    expect(retryTimers(timers).map((t) => t.ms)).toEqual([1000, 2000, 4000]);
+    expect(deps.connectNative).toHaveBeenCalledTimes(1 + MCP_MAX_RECONNECTS);
+    expect(bridge.getStatus().state).toBe('error');
+    expect(ports).toHaveLength(1 + MCP_MAX_RECONNECTS);
   });
 
   it('上限で止まったあとも、ポートの変更でつなぎ直せる', async () => {

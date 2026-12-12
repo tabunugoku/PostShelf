@@ -394,7 +394,7 @@ export class McpBridge {
   private readonly deps: McpBridgeDeps;
   private session: Session | null = null;
   private status: McpBridgeStatus = { state: 'disabled', port: MCP_DEFAULT_PORT, urls: [] };
-  /** 再接続の回数。待ち受けが一定の時間続いたとき (stableTimer) と、利用者の操作 (接続・設定の変更) で 0 に戻す */
+  /** 再接続の回数。待ち受けが一定の時間続いたとき (stableTimer) と、利用者の操作 (つなぎ直す・設定の変更) で 0 に戻す */
   private retries = 0;
   /** 再接続の予定。接続は 1 つなので、予定も 1 つだけ持つ */
   private retryTimer: unknown = null;
@@ -445,10 +445,14 @@ export class McpBridge {
         const s = await this.deps.getSettings();
         if (s.mcpBridge && settingsKey(s) === this.appliedKey) return;
       }
+      // 強制でない接続 (管理画面・サイドパネルを開いたときの自動接続) は、自動の再接続を妨げず、上限も解除しない。
+      // 予定があればそれに任せ、上限で止まったあとは「つなぎ直す」(強制) か設定の変更を待つ。
+      // 開くたびにホストを起動し直すと、待ち受け直後に終わるホストの起動に上限が無くなるため
+      if (!force && !this.session && (this.retryTimer !== null || this.retries >= MCP_MAX_RECONNECTS)) return;
       // 強制のとき (つなぎ直すの明示クリック) と、使えない状態のときは、古いポートを閉じてから作り直す
       if (force || (this.session && !usable)) this.close('disabled');
-      // 利用者の操作では、上限に達したあとでも、もう一度つなげるようにする
-      this.retries = 0;
+      // 「つなぎ直す」の明示操作では、上限に達したあとでも、もう一度つなげるようにする
+      if (force) this.retries = 0;
       await this.openLocked();
     }));
   }

@@ -637,7 +637,8 @@ describe('再接続と接続の制御 (指摘 4・5)', () => {
     await connectListening(bridge, ports);
     ports[0].drop();
     await flush();
-    await bridge.connect();
+    // 「つなぎ直す」は強制の接続。強制でない接続 (画面を開いたとき) は、再接続の予定に任せる
+    await bridge.connect(true);
     expect(deps.clearTimer).toHaveBeenCalled();
     expect(deps.connectNative).toHaveBeenCalledTimes(2);
   });
