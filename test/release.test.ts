@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { crc32, extensionIdFromKey, idFromDoc, listZip, makeZip } from '../scripts/lib.mjs';
+import { bundledNotices } from '../scripts/notices.mjs';
 import {
   ALLOWED_NATIVE_HOST, ALLOWED_NETWORK_URLS, LOCALES, OPTIONAL_HOST_PERMISSIONS, OPTIONAL_PERMISSIONS,
   REQUIRED_HOST_PERMISSIONS, REQUIRED_PERMISSIONS, checkCssFontsInZip, checkKeyId, checkLocales,
@@ -199,14 +200,19 @@ describe('v13-C-3: release checks', () => {
     }
     expect((await makeZip(entries)).equals(zip)).toBe(true); // 同じ入力から同じ zip
   });
-  it('THIRD_PARTY_NOTICES.md names the bundled parts with their versions and license text, and the build copies it', () => {
-    const n = read('THIRD_PARTY_NOTICES.md');
-    expect(n).toContain('Preact');
-    expect(n).toContain('Tabler Icons');
-    expect(n).toContain(JSON.parse(read('node_modules/preact/package.json')).version);
-    expect(n).toContain(JSON.parse(read('node_modules/@tabler/icons-webfont/package.json')).version);
-    expect(n.match(/Permission is hereby granted/g)).toHaveLength(2);
-    expect(read('build.mjs')).toContain('THIRD_PARTY_NOTICES.md');
+  it('bundled notices use the locked versions in the corresponding rows', () => {
+    const notices = bundledNotices();
+    const { packages } = JSON.parse(read('package-lock.json'));
+    const preact = packages['node_modules/preact'].version;
+    const tabler = packages['node_modules/@tabler/icons-webfont'].version;
+    expect(notices).toContain(`| Preact | ${preact} | MIT |`);
+    expect(notices).toContain(`| Tabler Icons (webfont, outline) | ${tabler} | MIT |`);
+    expect(notices).not.toContain('package-lock.json');
+  });
+  it.each(['preact', '@tabler/icons-webfont'])('bundled notices include the current license of %s', (name) => {
+    const normalize = (text: string) => text.trim().replace(/\s+/g, ' ');
+    const license = read(`node_modules/${name}/LICENSE`);
+    expect(normalize(bundledNotices())).toContain(normalize(license));
   });
   it('every release note puts English first and folds the Japanese original', () => {
     const files = readdirSync(resolve(process.cwd(), 'docs/releases')).filter((f) => f.endsWith('.md'));

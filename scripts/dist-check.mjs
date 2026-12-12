@@ -1,5 +1,6 @@
 // npm run check:dist — ビルド直後の dist/ と src/ を機械的に検査する (CI でも実行する)
 import { readFileSync } from 'node:fs';
+import { bundledNotices } from './notices.mjs';
 import {
   LOCALES,
   checkKeyId,
@@ -17,6 +18,10 @@ const distManifest = readJson('dist/manifest.json');
 const locales = Object.fromEntries(LOCALES.map((l) => [l, readJson(`static/_locales/${l}/messages.json`)]));
 
 const results = [
+  [
+    '配布物の第三者ライセンス表記が同梱した版と一致',
+    readFileSync('dist/THIRD_PARTY_NOTICES.md', 'utf8') === bundledNotices() ? [] : ['THIRD_PARTY_NOTICES.md が不一致'],
+  ],
   ['version が package.json と一致', checkVersion(manifest, pkg)],
   [
     'permissions / host_permissions / 任意の権限が現在の一覧と同じ',
