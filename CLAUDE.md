@@ -74,7 +74,25 @@ v2〜v86 は実装済みで、バージョン 2.0.0 を公開済み (`docs/relea
 |---|---|---|---|
 | L1 (小規模・定型・文書) | 単発バグ修正、文書更新、小規模テスト | Orchestrator 単体 (計画→実行 2 フェーズ、子 worktree なし) | セルフレビュー ＋ `npm run verify` |
 | L2 (中規模・独立並列) | 独立 UI 部品、独立テスト追加、並走改修 | Orca 子 worktree (`--worktree new-child`) で並列 (定型は Haiku、複雑ロジックは上位モデル) | 統括の差分点検 (`constraints-reviewer` 観点) |
-| L3 (高リスク・設計) | 設計変更、並行制御 (`storage.ts`)、セキュリティ境界 (`mcpbridge.ts` / `mcp/`)、サイト/UI 刷新 | 上位モデルで実装 (これらの箇所に Haiku は使わない) | 異種モデルによる敵対的レビュー (2026-12-26 までは GPT-6.2 Sol `--model gpt-6.2-sol`、契約終了後は実装側とモデル系列を交差させた別ワーカー) |
+| L3 (高リスク・設計) | 設計変更、並行制御 (`storage.ts`)、セキュリティ境界 (`mcpbridge.ts` / `mcp/`)、サイト/UI 刷新 | 上位モデルで実装 (これらの箇所に Haiku は使わない) | 実装と異なる系列の別ワーカーが敵対的レビューを行う |
+
+### ワーカーの選び方
+
+2026-12-26 までは L3 のレビューを GPT-6.2 Sol (`--agent codex --model gpt-6.2-sol`) に依頼する。
+2026-12-27 以降は次の組み合わせを使う。
+
+| 担当 | Orca の起動オプション |
+|---|---|
+| L2 の定型作業 | `--agent claude --model claude-haiku-5-5` |
+| L2 の複雑な処理 | `--agent claude --model claude-sonnet-5-5` |
+| L3 の実装 | `--agent claude --model claude-opus-5-5` |
+| L3 で Gemini 系または GPT 系が実装した場合のレビュー | `--agent claude --model claude-opus-5-5` |
+| L3 で Claude 系が実装した場合のレビュー | `--agent antigravity --model gemini-4-neon` |
+
+起動前に `orca agent models --agent <agent> --environment local` で指定した ID が一覧にあるか確かめる。
+指定のモデルが使えない場合は、同じ系列の同等以上のモデルを選ぶ。L3 で実装とレビューを別系列に分けられない場合は、レビュー未完了と明記して統括に戻す。
+
+### レビューと統合
 
 - **レビュー収束ゲート**: 敵対的レビューは原則最大 2 ラウンドとし、指摘を Blocker (仕様違反・データ消失・権限逸脱) と Follow-up (改善・範囲外ケース) に分ける。セキュリティ・AST 検査タスクでは着工前に脅威モデル (対象範囲と範囲外) を明文化する
 - **UI・文言タスク**: 関連スキルと実ブラウザ確認を最初からワーカーの spec に含める
