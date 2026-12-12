@@ -335,6 +335,13 @@ export type McpConnectionState =
   | 'port_in_use'
   | 'error';
 
+/** errorMessage の内部コード: 起動中の service worker に Native Messaging の API が無い (ホストの未登録とは別) */
+export const MCP_API_UNAVAILABLE_MESSAGE = 'native messaging api unavailable';
+/** errorMessage の内部コード: ホストの起動で同期の例外が出た (ホストの未登録とは別) */
+export const MCP_CONNECT_FAILED_MESSAGE = 'connectNative failed';
+/** errorMessage の内部コード: ホストが profileId をエコーしない (旧版などの非互換) */
+export const MCP_INCOMPATIBLE_HOST_MESSAGE = 'incompatible host';
+
 /** 管理画面に表示する接続状態 (token は service worker のメモリにのみ保持し、storage には保存しない) */
 export interface McpBridgeStatus {
   state: McpConnectionState;

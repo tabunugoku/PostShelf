@@ -1747,6 +1747,9 @@
   "mcpStatusConnected": {"message":"Connected"},
   "mcpStatusDisconnected": {"message":"Stopped"},
   "mcpStatusNotInstalled": {"message":"Host is not registered"},
+  "mcpStatusApiUnavailable": {"message":"The host connection feature is unavailable. Leave integration on and reload PostShelf at chrome://extensions."},
+  "mcpStatusConnectFailed": {"message":"Could not start a connection to the host. Select “Reconnect”."},
+  "mcpStatusIncompatible": {"message":"Could not verify the host’s response. Update the host to the latest version, then reload PostShelf."},
   "mcpStatusPortInUse": {
     "message": "Port $PORT$ is already in use by another app or Chrome profile",
     "placeholders": {

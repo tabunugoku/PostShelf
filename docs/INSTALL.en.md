@@ -20,12 +20,11 @@ PostShelf is not distributed on the Chrome Web Store. You use it by loading an u
 
 ## 2. Updating (the same steps every time)
 
-**If you also update the AI agent integration (MCP) host**, disconnect your agent from PostShelf first.
-In each Chrome profile that uses it, turn off "Enable AI agent integration" in PostShelf Settings.
-The host is not part of the extension zip, so update it separately after step 5.
+The extension zip does not include the MCP host. If you update both, register the host first.
 
 1. **Back up**: open the PostShelf manager → Settings → "Data" → "Export" and save the JSON file. (Just in case. Please always do this.)
 2. Get the new zip (step 1 above).
+   - **If you also update the MCP host**, leave integration on and [update the MCP host](#updating-the-mcp-host) now.
 3. Unzip it **over the same folder**, overwriting the files. Do not use a different folder.
 4. Open `chrome://extensions` and press "Reload" (↻) on PostShelf.
 5. Open the manager. A notice "PostShelf was updated (x.y.z)" appears at the top, and the version is shown under Settings → "Data".
@@ -36,14 +35,16 @@ Do not do either of these two things.
 
 ### Updating the MCP host
 
+Disconnect your agent from PostShelf. Leave "Enable AI agent integration" on in PostShelf Settings.
 Register the host again under the same OS user account as before. Choose one method.
 
 - To update from npm, run `npx postshelf-mcp@latest install`.
 - Download the new `postshelf-mcp.mjs` from [GitHub Releases](https://github.com/tabunugoku/PostShelf/releases) and run `node postshelf-mcp.mjs install` in the folder where you saved it.
 
-Turn "Enable AI agent integration" back on and grant permission if Chrome asks.
-If the status does not change to "Connected" and keeps showing a connection error, quit Chrome completely and start it again.
-Once the status reads "Connected", reconnect your agent to PostShelf and check that the read-only `list_accounts` call succeeds.
+If you are also updating the extension, follow steps 3–5 above. For a host-only update, follow just step 4.
+In either case, reload PostShelf in each Chrome profile that uses the integration and check that Settings shows "Connected".
+Reconnect your agent to PostShelf and verify that the read-only `list_accounts` call succeeds.
+If a connection error persists, quit Chrome completely and start it again.
 
 ## 3. Switching to the fixed-ID version (one time only)
 

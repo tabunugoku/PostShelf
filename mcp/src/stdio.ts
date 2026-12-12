@@ -7,6 +7,7 @@ import { MCP_MAX_PORT, MCP_MIN_PORT } from '../../src/shared/mcpprotocol.js';
 import { CHALLENGE_HEADER, challengeProof, PROOF_HEADER } from './challenge.js';
 import { listRuntimes, readConfig, type RuntimeInfo } from './config.js';
 import { MCP_PATH } from './http.js';
+import { errorCodeSuffix } from './native.js';
 
 /** 未接続のときにエージェントへ返す案内 (PostShelf を開いた Chrome で連携をオンにする) */
 export const NOT_CONNECTED_MESSAGE = 'PostShelf を開いた Chrome で、AI エージェント連携をオンにしてください';
@@ -470,8 +471,8 @@ export async function runStdioRelay(deps: StdioDeps): Promise<void> {
       if (isSkippableFailure(error)) {
         return isRequest ? rpcErrorLine(requestId, -32000, NOT_CONNECTED_MESSAGE) : undefined;
       }
-      const code = (error as NodeJS.ErrnoException).code;
-      deps.log(`中継に失敗: ${code ?? (error as Error).message}`);
+      // メッセージは出さない。依存ライブラリや応答の値が入りうるため。コードも許可した一覧のものだけ
+      deps.log(`中継に失敗${errorCodeSuffix(error)}`);
       return isRequest ? rpcErrorLine(requestId, -32000, 'PostShelf のホストへの中継に失敗しました') : undefined;
     }
   };

@@ -9,7 +9,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { rotateToken } from '../src/config.js';
 import { runNativeHost } from '../src/host.js';
-import { checkRequest, normalizeHostHeader, remoteAllowance, sanitizeLogText, startHttpServer, tokenMatches } from '../src/http.js';
+import { checkRequest, normalizeHostHeader, remoteAllowance, startHttpServer, tokenMatches } from '../src/http.js';
 import { FakeExtension, freePort, rawRequest, waitFor } from './helpers.js';
 
 const TOKEN = 'b'.repeat(64);
@@ -251,10 +251,6 @@ describe('request-target と記録の安全', () => {
       { token: TOKEN, allowedHosts: new Set(['127.0.0.1:17322']), isAllowedRemote: () => true },
     );
     expect(denial?.status).toBe(400);
-  });
-
-  it('ログに出す文字列から制御文字を消す', () => {
-    expect(sanitizeLogText('/mcp\r\nFAKE LOG LINE')).not.toMatch(/[\r\n]/);
   });
 });
 

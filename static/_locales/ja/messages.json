@@ -1747,6 +1747,9 @@
   "mcpStatusConnected": {"message":"つながっています"},
   "mcpStatusDisconnected": {"message":"停止中"},
   "mcpStatusNotInstalled": {"message":"ホストが登録されていません"},
+  "mcpStatusApiUnavailable": {"message":"ホストに接続する機能が使えません。連携をオンにしたまま、chrome://extensions で PostShelf を再読み込みしてください。"},
+  "mcpStatusConnectFailed": {"message":"ホストへの接続を開始できませんでした。「つなぎ直す」を押してください。"},
+  "mcpStatusIncompatible": {"message":"ホストの応答を確認できませんでした。ホストを最新版に更新してから、PostShelf を再読み込みしてください。"},
   "mcpStatusPortInUse": {
     "message": "ポート $PORT$ は他のアプリまたは別の Chrome プロファイルで使用中です",
     "placeholders": {

@@ -1747,6 +1747,9 @@
   "mcpStatusConnected": {"message":"已連線"},
   "mcpStatusDisconnected": {"message":"已停止"},
   "mcpStatusNotInstalled": {"message":"未註冊主機"},
+  "mcpStatusApiUnavailable": {"message":"無法使用主機連線功能。請保持整合功能開啟，並在 chrome://extensions 重新載入 PostShelf。"},
+  "mcpStatusConnectFailed": {"message":"無法開始連線至主機。請按一下「重新連線」。"},
+  "mcpStatusIncompatible": {"message":"無法驗證主機的回應。請將主機更新至最新版本，再重新載入 PostShelf。"},
   "mcpStatusPortInUse": {
     "message": "連接埠 $PORT$ 已被其他應用程式或另一個 Chrome 設定檔佔用",
     "placeholders": {

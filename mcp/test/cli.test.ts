@@ -22,7 +22,7 @@ function fakeDeps() {
 }
 
 describe('console の振り分け', () => {
-  it('Native Messaging の間、console.log は stdout に出ずにログへ流れる', async () => {
+  it('Native Messaging の間、console.log は stdout に出ず、ログには内容を省いた固定の行だけを残す', async () => {
     const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const deps = fakeDeps();
     deps.native = vi.fn(async () => {
@@ -30,7 +30,8 @@ describe('console の振り分け', () => {
     });
     await main(['node', 'postshelf-mcp.mjs', '--parent-window=0'], deps);
     expect(stdout).not.toHaveBeenCalled();
-    expect(deps.log).toHaveBeenCalledWith('ライブラリの出力');
+    expect(deps.log).toHaveBeenCalledWith('console.log への出力 (内容は残さない)');
+    expect(deps.log).not.toHaveBeenCalledWith(expect.stringContaining('ライブラリの出力'));
     stdout.mockRestore();
   });
 
@@ -98,6 +99,16 @@ describe('main', () => {
     const code = await main(['node', 'postshelf-mcp.mjs', 'install'], deps);
     expect(code).toBe(1);
     expect(deps.reportError).toHaveBeenCalledWith(expect.stringContaining('配置に失敗'));
+  });
+
+  it('stdio の失敗は、メッセージを出さず固定の文と許可したコードだけを報告する', async () => {
+    const deps = fakeDeps();
+    deps.stdio = vi.fn(async () => {
+      throw Object.assign(new Error('失敗: sample-token-stdio-0005'), { code: 'ECONNRESET' });
+    });
+    const code = await main(['node', 'postshelf-mcp.mjs', 'stdio'], deps);
+    expect(code).toBe(1);
+    expect(deps.reportError).toHaveBeenCalledWith('エラー: 処理に失敗しました (ECONNRESET)');
   });
 
   it('Native Messaging のホストが失敗したら、stderr に加えてログにも、pid と固定の文だけを残す', async () => {

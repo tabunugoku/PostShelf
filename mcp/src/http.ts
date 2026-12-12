@@ -5,6 +5,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CHALLENGE_HEADER, challengeProof, isValidChallenge, PROOF_HEADER } from './challenge.js';
 import { canonicalIp, isAllowedClientAddress, isLoopbackAddress, isTailscaleAddress } from './tailscale.js';
+import { errorCodeSuffix } from './native.js';
 import type { RequestContext } from './tools.js';
 
 /** MCP の待ち受けパス。これ以外は 404 */
@@ -54,11 +55,6 @@ const BEARER_PATTERN = /^Bearer ([^\s]+)$/i;
 
 /** 入口の検査の結果。拒否の理由はログに出すが、トークンは含めない */
 type Denial = { status: 400 | 401 | 403 | 404 | 431; reason: string };
-
-/** ログに出す文字列から、改行などの制御文字を消す (要求の内容でログを偽装させないため) */
-export function sanitizeLogText(text: string): string {
-  return text.replace(/[\u0000-\u001f\u007f]/g, '?');
-}
 
 /** 拒否の応答本文。理由は返さず、ログにだけ残す */
 const DENIAL_TEXT: Record<Denial['status'] | 503, string> = {
@@ -257,7 +253,8 @@ export function checkRequest(
     return { status: 400, reason: '不正な request-target' };
   }
   if (pathname !== MCP_PATH) {
-    return { status: 404, reason: `未知のパス: ${pathname}` };
+    // パスはログに出さない (要求の内容をそのまま log.txt と stderr に残さないため)
+    return { status: 404, reason: '未知のパス' };
   }
   // 解釈が 1 通りになるよう、生の target がそのまま正規の形 (`/mcp` とクエリ) であることも求める
   if (!MCP_TARGET_PATTERN.test(target)) {
@@ -505,9 +502,9 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Runni
    * 入口で拒否する。本文は読まず、Connection: close で応答を終えて接続を閉じる
    * (読み残した本文が次の要求として解釈されないように)。
    */
-  const deny = (req: IncomingMessage, res: ServerResponse, denial: Denial, extraHeaders: Record<string, string>) => {
-    const target = `${sanitizeLogText(req.method ?? '')} ${sanitizeLogText(req.url ?? '')}`;
-    log(`拒否 (${denial.status}): ${denial.reason} [${target}]`);
+  const deny = (res: ServerResponse, denial: Denial, extraHeaders: Record<string, string>) => {
+    // 要求の URL とメソッドはログに出さない。クエリにトークンなどの秘密が入りうるため。理由は固定の文だけ
+    log(`拒否 (${denial.status}): ${denial.reason}`);
     sendText(res, denial.status, DENIAL_TEXT[denial.status], { connection: 'close', ...extraHeaders });
   };
 
@@ -547,7 +544,8 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Runni
   const dispatch = (req: IncomingMessage, res: ServerResponse, token: string): void => {
     socketTokens.set(req.socket, token);
     handleMcp(req, res, options.createMcpServer, options.getToken, limits).catch((error: unknown) => {
-      log(`MCP の処理に失敗: ${(error as Error).message}`);
+      // メッセージは出さない。SDK やツールの例外に、要求の内容や拡張から届いた値が入りうるため
+      log(`MCP の処理に失敗${errorCodeSuffix(error)}`);
       if (!res.headersSent) sendText(res, 500, 'Internal Server Error');
     });
   };
@@ -562,7 +560,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Runni
     const token = currentToken(req.socket);
     const denial = screen(req, token);
     if (denial) {
-      deny(req, res, denial, authHeaders(denial));
+      deny(res, denial, authHeaders(denial));
       return;
     }
     const challenge = challengeOf(req);
@@ -583,7 +581,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Runni
     // 処理の直前にもう一度トークンを読み、検査のあとに作り直されていたら通さない
     if (token === undefined || currentToken(req.socket) !== token) {
       const stale: Denial = { status: 401, reason: 'トークンが検査のあとに変わった、または読めない' };
-      deny(req, res, stale, authHeaders(stale));
+      deny(res, stale, authHeaders(stale));
       return;
     }
     // 証明以外の単独 GET /mcp (空の SSE ストリーム) は使わない。同時処理枠の占有を防ぐため、枠を取る前に 405 で返す
@@ -637,7 +635,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Runni
     server.on('checkExpectation', (req: IncomingMessage, res: ServerResponse) => {
       const denial = screen(req, currentToken(req.socket));
       if (denial) {
-        deny(req, res, denial, authHeaders(denial));
+        deny(res, denial, authHeaders(denial));
         return;
       }
       res.writeHead(417, { connection: 'close', 'content-length': '0' });
@@ -647,18 +645,18 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Runni
       // 100 Continue は認証を通す POST /mcp にだけ返す。GET や証明の要求には返さない (本文を送らせないため)
       if (req.method !== 'POST' || challengeOf(req) !== undefined) {
         const notContinue: Denial = { status: 401, reason: '100 Continue を返せない要求' };
-        deny(req, res, notContinue, authHeaders(notContinue));
+        deny(res, notContinue, authHeaders(notContinue));
         return;
       }
       const token = currentToken(req.socket);
       const denial = screen(req, token);
       if (denial) {
-        deny(req, res, denial, authHeaders(denial));
+        deny(res, denial, authHeaders(denial));
         return;
       }
       if (token === undefined || currentToken(req.socket) !== token) {
         const stale: Denial = { status: 401, reason: 'トークンが検査のあとに変わった、または読めない' };
-        deny(req, res, stale, authHeaders(stale));
+        deny(res, stale, authHeaders(stale));
         return;
       }
       if (!takeSlot(req, res)) {
@@ -703,7 +701,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Runni
         changed = true;
       } catch (error) {
         failed.push(address);
-        log(`Tailscale の IP への bind に失敗 (${address}): ${(error as Error).message}`);
+        log(`Tailscale の IP への bind に失敗 (${address})${errorCodeSuffix(error)}`);
       }
     }
     return {

@@ -5,6 +5,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { installChromeMock, loadMessages } from './chrome-mock';
 import { McpSection } from '../src/manager/McpSection';
 import { MCP_GUIDE_URL } from '../src/shared/links';
+import {
+  MCP_API_UNAVAILABLE_MESSAGE,
+  MCP_CONNECT_FAILED_MESSAGE,
+  MCP_INCOMPATIBLE_HOST_MESSAGE,
+} from '../src/shared/mcpprotocol';
+import { t } from '../src/shared/strings';
 import { getSettings, updateSettings } from '../src/shared/settings';
 
 const flush = () => act(() => new Promise<void>((r) => setTimeout(r, 20)));
@@ -145,14 +151,37 @@ describe('AI エージェント連携の設定 (v86)', () => {
     expect(copyBtn?.textContent).toBe(label('mcpCopied'));
   });
 
-  it('connectNative failed や incompatible host のエラー時もセットアップ案内と登録コマンドを出す', async () => {
+  it.each([
+    [MCP_API_UNAVAILABLE_MESSAGE, 'mcpStatusApiUnavailable'],
+    [MCP_CONNECT_FAILED_MESSAGE, 'mcpStatusConnectFailed'],
+    [MCP_INCOMPATIBLE_HOST_MESSAGE, 'mcpStatusIncompatible'],
+  ])('%s のときは、未登録の文言と登録の案内を出さず、専用の詳細を出す', async (errorMessage, key) => {
     await updateSettings({ mcpBridge: true });
-    const failed = { ok: true, status: { state: 'error', port: 17322, urls: [], errorMessage: 'connectNative failed' } };
+    const failed = { ok: true, status: { state: 'error', port: 17322, urls: [], errorMessage } };
     replies.mcpStatus = failed;
     replies.mcpConnect = failed;
     await mount();
-    expect($('.mcp-guide a[href]')?.getAttribute('href')).toBe(MCP_GUIDE_URL);
-    expect($('.mcp-guide code')?.textContent).toBe('npx postshelf-mcp install');
+    const text = document.body.textContent ?? '';
+    expect(text).toContain(t('mcpStatusError', t(key)));
+    expect(text).not.toContain(label('mcpStatusNotInstalled'));
+    expect(text).not.toContain(errorMessage);
+    expect($('.mcp-guide')).toBeNull();
+  });
+
+  it('API なしのあと「つなぎ直す」で強制の接続を依頼し、戻った状態を出す', async () => {
+    await updateSettings({ mcpBridge: true });
+    const unavailable = {
+      ok: true,
+      status: { state: 'error', port: 17322, urls: [], errorMessage: MCP_API_UNAVAILABLE_MESSAGE },
+    };
+    replies.mcpStatus = unavailable;
+    replies.mcpConnect = unavailable;
+    await mount();
+    replies.mcpConnect = { ok: true, status: { state: 'connecting', port: 17322, urls: [] } };
+    button(label('mcpReconnect'))!.click();
+    await flush();
+    expect(sent.some((m) => m.type === 'mcpConnect' && m.force === true)).toBe(true);
+    expect(document.body.textContent).toContain(label('mcpStatusConnecting'));
   });
 
   it('トークンは既定で隠し、表示と隠すを切り替える', async () => {
@@ -552,7 +581,7 @@ describe('作り直しの後の状態の取り直し (第 10 回レビュー)', 
 });
 
 describe('未翻訳のエラー詳細を承認済みキーで表示する (T7 Low 2)', () => {
-  it('connectNative failed や空の作り直し拒否でも英語の内部文言をそのまま出さない', async () => {
+  it('connectNative failed でも英語の内部文言をそのまま出さない', async () => {
     await updateSettings({ mcpBridge: true });
     replies.mcpStatus = {
       ok: true,
@@ -560,7 +589,7 @@ describe('未翻訳のエラー詳細を承認済みキーで表示する (T7 Lo
     };
     replies.mcpConnect = replies.mcpStatus;
     await mount();
-    expect(document.body.textContent).toContain(label('mcpStatusNotInstalled'));
+    expect(document.body.textContent).toContain(t('mcpStatusConnectFailed'));
     expect(document.body.textContent).not.toContain('connectNative failed');
   });
 

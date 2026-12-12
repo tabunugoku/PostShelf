@@ -21,7 +21,7 @@ import {
   type RuntimeInfo,
 } from './config.js';
 import { startHttpServer, PortInUseError, type HttpServerOptions, type RunningHttpServer } from './http.js';
-import { NativeConnection } from './native.js';
+import { errorCodeSuffix, NativeConnection } from './native.js';
 import { resolveTailscaleInfo, type TailscaleInfo } from './tailscale.js';
 import { registerTools, type RequestContext, type RpcCall } from './tools.js';
 
@@ -109,6 +109,9 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
     }
   };
   const logSafe = (message: string) => deps.log(message, currentToken());
+  // 失敗の行には、例外のメッセージを入れず、固定の文と許可したコードだけを書く。
+  // メッセージには、伏せ字にできない秘密 (config 前・作り直す前のトークン) や受信データが入りうるため
+  const logFailure = (what: string, error: unknown) => logSafe(`${what}${errorCodeSuffix(error)}`);
   // Chrome がホストを続けて起動し直すと、複数のプロセスの行が log.txt に混ざる。
   // 起動から終了までの行に pid を入れ、どのプロセスの行かをログだけで追えるようにする
   const pidText = `pid ${process.pid}`;
@@ -156,7 +159,7 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
       chain = chain
         .then(() => handleMessage(message))
         .catch((error: unknown) => {
-          logSafe(`メッセージの処理に失敗: ${(error as Error).message}`);
+          logFailure('メッセージの処理に失敗', error);
         });
     },
     onClose: (reason, detail) => {
@@ -306,7 +309,7 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
       chain = chain
         .then(() => recheckTailscale(port))
         .catch((error: unknown) => {
-          logSafe(`Tailscale の見直しに失敗: ${(error as Error).message}`);
+          logFailure('Tailscale の見直しに失敗', error);
         });
     }, deps.tailscaleRecheckMs ?? TAILSCALE_RECHECK_MS);
   }
@@ -349,7 +352,7 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
       try {
         removeRuntime(deps.configDir, process.pid);
       } catch (error) {
-        logSafe(`runtime.json の削除に失敗: ${(error as Error).message}`);
+        logFailure('runtime.json の削除に失敗', error);
       }
     }
   }
@@ -362,7 +365,7 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
       loadOrCreateConfig(deps.configDir, undefined, activeProfileId);
     } catch (error) {
       sendStatus('error', port, `設定 (トークン) を用意できませんでした: ${(error as Error).message}`, requestId);
-      logSafe(`設定の用意に失敗: ${(error as Error).message}`);
+      logFailure('設定の用意に失敗', error);
       return;
     }
     try {
@@ -405,7 +408,7 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
       await stopServer();
       const state: McpHostRuntimeState = error instanceof PortInUseError ? 'port_in_use' : 'error';
       sendStatus(state, port, (error as Error).message, requestId);
-      logSafe(`待ち受けに失敗: ${(error as Error).message}`);
+      logFailure(state === 'port_in_use' ? '待ち受けに失敗: ポートが使用中' : '待ち受けに失敗', error);
     }
   }
 
