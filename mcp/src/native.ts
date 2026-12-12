@@ -195,10 +195,54 @@ export type NativeCloseReason =
   | 'bad_frame'
   | 'requested';
 
-/** ストリームのエラーから、ログに出す短い識別子 (EPIPE などのコード) を取る。メッセージは出さない */
-function errorCode(error: unknown): string | undefined {
+/**
+ * ログ (log.txt と stderr) に出してよいエラーのコード。これ以外は出さない。
+ * code は依存ライブラリや受信データ (拡張の RpcFailure など) が任意の文字列を入れうるため、形ではなく一覧で絞る
+ */
+const LOGGABLE_ERROR_CODES: ReadonlySet<string> = new Set([
+  'EACCES',
+  'EADDRINUSE',
+  'EADDRNOTAVAIL',
+  'EAGAIN',
+  'EBADF',
+  'EBUSY',
+  'ECONNABORTED',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EEXIST',
+  'EHOSTUNREACH',
+  'EINVAL',
+  'EIO',
+  'EISDIR',
+  'ELOOP',
+  'EMFILE',
+  'ENETUNREACH',
+  'ENFILE',
+  'ENOENT',
+  'ENOSPC',
+  'ENOTCONN',
+  'ENOTDIR',
+  'EOF',
+  'EPERM',
+  'EPIPE',
+  'EROFS',
+  'ETIMEDOUT',
+  'ERR_STREAM_DESTROYED',
+  'ERR_STREAM_PREMATURE_CLOSE',
+  'ERR_STREAM_WRITE_AFTER_END',
+  'SOCKET_CHANGED',
+]);
+
+/** ログに出す、例外の短い識別子 (EPIPE などのコード)。一覧に無いコードと、メッセージ・名前は出さない */
+export function errorCodeForLog(error: unknown): string | undefined {
   const code = (error as { code?: unknown } | undefined)?.code;
-  return typeof code === 'string' ? code : undefined;
+  return typeof code === 'string' && LOGGABLE_ERROR_CODES.has(code) ? code : undefined;
+}
+
+/** ログの行の末尾に付ける、例外の識別子の注記。一覧に無ければ空 */
+export function errorCodeSuffix(error: unknown): string {
+  const code = errorCodeForLog(error);
+  return code !== undefined ? ` (${code})` : '';
 }
 
 /** 同時に進行できる RPC の数の上限。超えた要求は送らずに即座に拒否する (拡張の応答待ちが積み上がらないように) */
@@ -276,7 +320,7 @@ export class NativeConnection {
     this.maxChunkBudgetBytes = options.maxChunkBudgetBytes ?? MAX_CHUNK_BUDGET_BYTES;
     this.decoder = new FrameDecoder((reason) => this.options.log?.(reason));
     // stdout の書き込みエラー (相手が閉じた等) は、接続の切断として扱う
-    this.options.output.on?.('error', (error?: unknown) => this.close('stdout_error', errorCode(error)));
+    this.options.output.on?.('error', (error?: unknown) => this.close('stdout_error', errorCodeForLog(error)));
   }
 
   /** 受信を始める。stdin の終了で onClose を呼ぶ */
@@ -284,7 +328,7 @@ export class NativeConnection {
     this.options.input.on('data', (chunk: Buffer) => this.handleData(chunk));
     this.options.input.on('end', () => this.close('stdin_end'));
     this.options.input.on('close', () => this.close('stdin_close'));
-    this.options.input.on('error', (error: unknown) => this.close('stdin_error', errorCode(error)));
+    this.options.input.on('error', (error: unknown) => this.close('stdin_error', errorCodeForLog(error)));
   }
 
   /** 拡張へメッセージを送る。上限超えは送らずに例外にする */
@@ -409,7 +453,8 @@ export class NativeConnection {
         this.options.onMessage(raw as unknown as ExtensionToHostMessage);
       }
     } catch (error) {
-      this.options.log?.(`メッセージの処理に失敗: ${(error as Error).message}`);
+      // メッセージは出さない。受信したメッセージの値 (本文など) が入りうるため
+      this.options.log?.(`メッセージの処理に失敗${errorCodeSuffix(error)}`);
     }
   }
 

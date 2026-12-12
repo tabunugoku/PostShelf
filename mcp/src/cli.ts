@@ -1,10 +1,10 @@
 import { realpathSync } from 'node:fs';
-import { format } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { MCP_MAX_PORT, MCP_MIN_PORT } from '../../src/shared/mcpprotocol.js';
 import { defaultConfigDir, createLogger } from './config.js';
 import { defaultInstallEnv, install, uninstall, type InstallEnv } from './install.js';
 import { runNativeHost } from './host.js';
+import { errorCodeSuffix } from './native.js';
 import { runStdioRelay } from './stdio.js';
 
 /** サブコマンドの名前。これ以外の引数 (引数なし・Chrome が渡す origin・--parent-window など) は Native Messaging ホストになる */
@@ -13,6 +13,14 @@ export type Subcommand = (typeof SUBCOMMANDS)[number];
 
 /** 起動の形: サブコマンド、または Chrome から起動された Native Messaging ホスト */
 export type CliMode = Subcommand | 'native';
+
+/** 引数の誤りの案内。このファイルで書いた文だけを持ち、stdio の失敗でもメッセージをそのまま stderr に出す */
+export class CliUsageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CliUsageError';
+  }
+}
 
 /** 引数 (process.argv の 2 番目以降) から起動の形を決める */
 export function parseMode(args: string[]): CliMode {
@@ -28,13 +36,15 @@ export function parseStdioPort(args: string[], env: NodeJS.ProcessEnv): number |
   let raw: string | undefined;
   // 接続先を 2 通りに読めないよう、--port は 1 回だけ (`--port N` と `--port=N` の混在も含む)
   const portFlags = args.filter((arg) => arg === '--port' || arg.startsWith('--port='));
-  if (portFlags.length > 1) throw new Error('--port は 1 回だけ指定してください');
+  if (portFlags.length > 1) throw new CliUsageError('--port は 1 回だけ指定してください');
   const index = args.indexOf('--port');
   const inline = args.find((arg) => arg.startsWith('--port='));
   if (index >= 0) {
     // `--port` の後ろに値が無い (次が別のフラグ) のは、黙って無視せずエラーにする
     raw = args[index + 1];
-    if (raw === undefined || raw.startsWith('--')) throw new Error('--port の後ろにポート番号を指定してください');
+    if (raw === undefined || raw.startsWith('--')) {
+      throw new CliUsageError('--port の後ろにポート番号を指定してください');
+    }
   } else if (inline !== undefined) {
     raw = inline.slice('--port='.length);
   }
@@ -47,7 +57,8 @@ export function parseStdioPort(args: string[], env: NodeJS.ProcessEnv): number |
   // 数字だけの形に限る (Number の緩い変換で 17011.0 や 1e4 を通さないため)
   const port = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
   if (!Number.isInteger(port) || port < MCP_MIN_PORT || port > MCP_MAX_PORT) {
-    throw new Error(`ポート番号が正しくありません: ${raw}`);
+    // 値そのものは出さない (エージェントの設定から任意の文字列が渡りうるため)
+    throw new CliUsageError(`ポート番号が正しくありません (${MCP_MIN_PORT}〜${MCP_MAX_PORT} の整数)`);
   }
   return port;
 }
@@ -95,14 +106,15 @@ export function defaultDeps(scriptPath: string = fileURLToPath(import.meta.url))
 }
 
 /**
- * console の出力 (log・info・debug・warn・error) を sink へ流す。戻り値で元に戻す。
+ * console の出力 (log・info・debug・warn・error) を、内容を捨てて固定の 1 行だけ sink へ流す。戻り値で元に戻す。
  * 同梱ライブラリが console を使っても、stdout (Native Messaging・MCP の応答) を汚さないため。
+ * 内容は、受信した要求や例外 (トークン・本文) を含みうるので、log.txt にも stderr にも残さない
  */
 export function redirectConsole(sink: (message: string) => void): () => void {
   const methods = ['log', 'info', 'debug', 'warn', 'error'] as const;
   const originals = methods.map((method) => console[method]);
   for (const method of methods) {
-    console[method] = (...args: unknown[]) => sink(format(...args));
+    console[method] = () => sink(`console.${method} への出力 (内容は残さない)`);
   }
   return () => {
     methods.forEach((method, i) => {
@@ -138,9 +150,23 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
       deps.log(line);
       return 1;
     }
+    if (mode === 'stdio') {
+      deps.reportError(`エラー: ${describeStdioError(error)}`);
+      return 1;
+    }
+    // install・uninstall は利用者が手で実行し、受信データもトークンも扱わないため、原因 (パスなど) をそのまま見せる
     deps.reportError(`エラー: ${(error as Error).message}`);
     return 1;
   }
+}
+
+/**
+ * stdio の失敗を stderr に出す文にする。引数の誤りの案内 (CliUsageError) はそのまま、
+ * それ以外 (依存ライブラリ・中継の応答由来) は固定の文と許可したコードだけにする
+ */
+function describeStdioError(error: unknown): string {
+  if (error instanceof CliUsageError) return error.message;
+  return `処理に失敗しました${errorCodeSuffix(error)}`;
 }
 
 /** stdout を MCP の応答に使う間だけ、console をログへ流す */
@@ -177,8 +203,9 @@ if (isEntryPoint()) {
       await flushStdout();
       process.exit(code);
     },
-    async (error: unknown) => {
-      process.stderr.write(`致命的なエラー: ${(error as Error).message}\n`);
+    async () => {
+      // main は例外を返り値に変えるので、ここに来るのは想定外の失敗だけ。内容は出さない
+      process.stderr.write('致命的なエラーで終了しました\n');
       await flushStdout();
       process.exit(1);
     },
