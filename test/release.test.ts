@@ -226,6 +226,17 @@ describe('v13-C-3: release checks', () => {
     expect(wf).toContain('npm run release:check');
     expect(wf).toContain('postshelf-');
   });
+  it('the tag workflow installs mcp/ dependencies and delegates its checks to release:check once', () => {
+    const workflow = read('.github/workflows/release.yml');
+    const mcpSteps = workflow.split(/^ +- /m).filter((step) => step.includes('working-directory: mcp'));
+    expect(mcpSteps.some((step) => step.includes('run: npm ci'))).toBe(true);
+    expect(mcpSteps.join('\n')).not.toMatch(/\bnpm (?:run )?(?:typecheck|test|build)\b/);
+    expect(workflow.match(/run: npm run release:check\b/g)).toHaveLength(1);
+    const publish = 'npm publish --provenance --access public --ignore-scripts';
+    expect(workflow.indexOf(publish)).toBeGreaterThan(workflow.indexOf('run: npm run release:check'));
+    const releaseCheck = read('scripts/release-check.mjs');
+    expect(releaseCheck).toContain("['npm run typecheck', 'npm test', 'npm run build']) run(cmd, 'mcp')");
+  });
   it('CI and the tag workflow also build and test mcp/, check dist/ in CI, cache both lockfiles, and attach the host file', () => {
     for (const wf of ['.github/workflows/ci.yml', '.github/workflows/release.yml']) {
       const text = read(wf);
@@ -236,8 +247,8 @@ describe('v13-C-3: release checks', () => {
     const rel = read('.github/workflows/release.yml');
     expect(rel).toContain('mcp/dist/postshelf-mcp.mjs');
     expect(rel).toContain('mcp/package.json');
-    expect(rel).toContain('npm publish --provenance --access public');
     const mcpPkg = JSON.parse(read('mcp/package.json'));
+    expect(mcpPkg.scripts.prepublishOnly).toBe('npm run typecheck && npm test && npm run build');
     expect(mcpPkg.name).toBe('postshelf-mcp');
     expect(mcpPkg.version).toBe(pkg.version);
     expect(read('mcp/src/host.ts')).toContain(`const SERVER_VERSION = '${pkg.version}';`);
