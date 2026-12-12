@@ -176,15 +176,19 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
    * 例外の名前・メッセージ・スタックは、ログにも stderr にも出さない。メッセージには、伏せ字にできない秘密
    * (config 前・作り直す前のトークン、Authorization の値) やポストの本文が入りうるため。
    * Node の既定の処理は stderr にスタックを出すので、uncaughtException を受けて、固定の文だけ残して終了コード 1 で終える。
-   * 未処理の拒否も、既定の --unhandled-rejections=throw でここへ origin つきで届く
+   * 未処理の拒否は unhandledRejection で直接受ける。NODE_OPTIONS の --unhandled-rejections=warn-with-error-code などでは
+   * uncaughtException に変わらず、受けなければ Node が拒否の理由を stderr に出すため
    */
   function watchProcess(events: HostProcess | undefined): void {
     if (!events) return;
-    events.on('uncaughtException', (_error: unknown, origin: string) => {
-      const kind = origin === 'unhandledRejection' ? 'unhandledRejection' : 'uncaughtException';
+    const exitOnUnhandled = (kind: 'uncaughtException' | 'unhandledRejection') => {
       logSafe(`未処理の例外: ${pidText}、${kind}`);
       events.exit(1);
+    };
+    events.on('uncaughtException', (_error: unknown, origin: string) => {
+      exitOnUnhandled(origin === 'unhandledRejection' ? 'unhandledRejection' : 'uncaughtException');
     });
+    events.on('unhandledRejection', () => exitOnUnhandled('unhandledRejection'));
     events.on('exit', (code: number) => {
       logSafe(`ホストを終了: ${pidText}、終了コード ${code}`);
     });
