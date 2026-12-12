@@ -26,7 +26,7 @@
 5. **ワークフローが zip を作り npm へ公開する**: `.github/workflows/release.yml` が、タグと `static/manifest.json`・`mcp/package.json` の version の一致を確かめ、`release:check` と `mcp/` のテスト・ビルドを通してから、`postshelf-<version>.zip` と `postshelf-mcp.mjs` を GitHub Release に添付し、`postshelf-mcp` パッケージを npm へ自動公開 (`npm publish --provenance --access public`) します。
    - **npm 公開の事前設定 (初回のみ)**: npmjs.com 側で `postshelf-mcp` の Trusted Publishing (`tabunugoku/PostShelf` の `release.yml`) を設定するか、GitHub リポジトリの Secrets に `NPM_TOKEN` を設定してください (初回公開前にパッケージが無い場合は、1 回目だけ手元で `cd mcp && npm publish --access public` してから Trusted Publishing を紐づけます)。
    - **Trusted Publishing の期限**: npmjs.com で作った Trusted Publisher は、画面に出る期限までに一度この設定で公開しないと「Expired」になり、公開が `ENEEDAUTH` で失敗します。作り直すときは、Allowed actions の「Allow `npm publish`」にチェックを入れます。手元から公開しても、この検証は済みません。
-   - **npm の公開だけが失敗したとき**: GitHub の Actions で「Release」を開き、「Run workflow」で main を選び、`tag` に `v<version>` を入れて起動します。GitHub Release はすでにあるので作り直さず、main でビルドした `postshelf-mcp.mjs` が Release に添付済みのものと 1 バイトも違わないことを確かめてから、npm に公開します。違えば止まります。Release がまだない版には使えません (新しい版はタグの push で公開します)。
+   - **npm の公開だけが失敗したとき**: GitHub の Actions で「Release」を開き、「Run workflow」で main を選び、`tag` に `v<version>` を入れて起動します。GitHub Release はすでにあるので作り直さず、main でビルドした `postshelf-mcp.mjs` が Release に添付済みのものと 1 バイトも違わないことと、npm のパッケージに入る `mcp/package.json`・`README.md`・`LICENSE` がタグのものと同じことを確かめてから、npm に公開します。どちらかが違えば止まります。main 以外から起動しても止まります。Release がまだない版には使えません (新しい版はタグの push で公開します)。
 6. **zip を取得して、固定のフォルダに上書き**: Release から zip を保存し、`docs/INSTALL.md` の「2. 更新するとき」の手順で、同じフォルダに上書きして「再読み込み」を押す。更新の前に、設定の「データ」から必ずエクスポートします。
 
 手元で zip だけ作るときは `npm run build && npm run package` (`release/postshelf-<version>.zip`。`release/` は `.gitignore`)。

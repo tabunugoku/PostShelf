@@ -250,10 +250,17 @@ describe('v13-C-3: release checks', () => {
     expect(workflow).toContain('workflow_dispatch:');
     // 手で入れたタグ名は、式を直接シェルに埋めず、形を確かめた環境変数だけで使う
     expect(workflow).toMatch(/grep -Eq '\^v\[0-9\]\+\\\.\[0-9\]\+\\\.\[0-9\]\+\$'/);
-    expect(workflow).not.toMatch(/run: [^\n]*\$\{\{ *inputs\./);
+    const linesWithInputs = workflow.split('\n').filter((line) => line.includes('inputs.'));
+    expect(linesWithInputs.map((line) => line.trim().split(':')[0])).toEqual(['group', 'RELEASE_TAG']);
     expect(workflow).not.toContain('GITHUB_REF_NAME');
+    expect(workflow).toContain("[ \"${GITHUB_REF}\" != 'refs/heads/main' ]");
+    expect(workflow).toMatch(/concurrency:\n {2}group: release-/);
     const create = workflow.slice(workflow.indexOf('- name: Create the GitHub Release'));
     expect(create).toContain('cmp mcp/dist/postshelf-mcp.mjs');
+    // npm のパッケージに入る残りのファイルも、タグのものと同じか確かめる
+    expect(create).toContain(
+      'git diff --exit-code "refs/tags/${RELEASE_TAG}" HEAD -- mcp/package.json mcp/README.md mcp/LICENSE',
+    );
     expect(create.indexOf("= 'workflow_dispatch'")).toBeLessThan(create.indexOf('gh release create'));
     expect(create.indexOf('gh release view')).toBeLessThan(create.indexOf('gh release create'));
   });

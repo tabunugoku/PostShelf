@@ -19,6 +19,11 @@ permissions:
   contents: write
   id-token: write
 
+# 同じタグの push と公開し直しが重なっても、順に 1 つずつ動かす
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -30,6 +35,10 @@ jobs:
         run: |
           if ! printf '%s' "${RELEASE_TAG}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "タグ ${RELEASE_TAG} は v<major>.<minor>.<patch> の形ではありません" >&2
+            exit 1
+          fi
+          if [ "${GITHUB_EVENT_NAME}" = 'workflow_dispatch' ] && [ "${GITHUB_REF}" != 'refs/heads/main' ]; then
+            echo "公開し直しは main から起動してください (${GITHUB_REF})" >&2
             exit 1
           fi
       # 手で起動したときも、起動したコミットを checkout する (npm の provenance に記録されるコミットと、ビルドしたソースをそろえる)。
@@ -72,6 +81,9 @@ jobs:
             # 公開し直すときは Release を作り直さない。npm に出すファイルが、添付済みのものと 1 バイトも違わないことだけ確かめる
             gh release download "${RELEASE_TAG}" --pattern postshelf-mcp.mjs --dir "${RUNNER_TEMP}/released"
             cmp mcp/dist/postshelf-mcp.mjs "${RUNNER_TEMP}/released/postshelf-mcp.mjs"
+            # npm のパッケージに入るほかのファイルも、タグのものと同じでなければ止める (main がタグから進んだときの混入を防ぐ)
+            git fetch --depth=1 origin "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+            git diff --exit-code "refs/tags/${RELEASE_TAG}" HEAD -- mcp/package.json mcp/README.md mcp/LICENSE
             echo "GitHub Release ${RELEASE_TAG} already exists and its postshelf-mcp.mjs matches this build."
             exit 0
           fi
