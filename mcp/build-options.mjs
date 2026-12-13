@@ -9,6 +9,8 @@ export const BUILD_OPTIONS = {
   platform: 'node',
   target: 'node20',
   format: 'esm',
+  // 配布する単体ファイルの容量を減らすため minify する。ライセンス表記は esbuild の出力のあとに足すので、minify の影響を受けない
+  minify: true,
   banner: { js: '#!/usr/bin/env node' },
   outfile: OUTFILE,
   metafile: true,
