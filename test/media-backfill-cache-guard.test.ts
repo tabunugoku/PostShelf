@@ -51,7 +51,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('未確認 ID が残っていても 30 秒未満は再利用し、30 秒で読み直す', async () => {
+it('未保存のポストは確認済みとして数え、期限が過ぎても保存データを読み直さない', async () => {
   const read = vi.mocked(storage.getFillViews).mockResolvedValue(views());
   const watcher = new media.VisibleMediaBackfill();
   await watcher.update();
@@ -60,13 +60,37 @@ it('未確認 ID が残っていても 30 秒未満は再利用し、30 秒で�
   expect(read).toHaveBeenCalledTimes(1);
   await vi.advanceTimersByTimeAsync(1);
   await watcher.update();
-  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(1);
   watcher.invalidate();
   await watcher.update();
-  expect(read).toHaveBeenCalledTimes(3);
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
-it.each(['data', 'account', 'path'])('監視経由の %s の変更で 30 秒未満でも読み直す', async (change) => {
+it('画面の移動だけでは保存内容のキャッシュを捨てない', async () => {
+  const read = vi.mocked(storage.getFillViews).mockResolvedValue(views());
+  stop = media.installMediaBackfill();
+  await vi.advanceTimersByTimeAsync(300);
+  expect(read).toHaveBeenCalledTimes(1);
+  history.replaceState({}, '', '/search');
+  document.body.append(document.createElement('div'));
+  collect.pathListeners.forEach((listener) => listener());
+  await vi.advanceTimersByTimeAsync(300);
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it('裏のタブでは読み取りを見送り、見えるようになったときに実行する', async () => {
+  const read = vi.mocked(storage.getFillViews).mockResolvedValue(views());
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  stop = media.installMediaBackfill();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(read).not.toHaveBeenCalled();
+  visibility.mockReturnValue('visible');
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.advanceTimersByTimeAsync(300);
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it.each(['data', 'account'])('監視経由の %s の変更で 30 秒未満でも読み直す', async (change) => {
   const read = vi.mocked(storage.getFillViews).mockResolvedValue(views());
   stop = media.installMediaBackfill();
   await vi.advanceTimersByTimeAsync(300);
@@ -74,10 +98,6 @@ it.each(['data', 'account', 'path'])('監視経由の %s の変更で 30 秒未�
   if (change === 'data') await chrome.storage.local.set({ folders: [] });
   if (change === 'account') {
     account.setCurrentAccount({ id: 'sample_other', handle: 'sample_other', lastSeenAt: 0 });
-  }
-  if (change === 'path') {
-    history.replaceState({}, '', '/search');
-    collect.pathListeners.forEach((listener) => listener());
   }
   await vi.advanceTimersByTimeAsync(300);
   expect(read).toHaveBeenCalledTimes(2);

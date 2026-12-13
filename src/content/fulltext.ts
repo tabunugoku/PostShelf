@@ -4,6 +4,7 @@
  * あわせて、保存済みの主役のポストの欠けた項目 (アイコンなど) も補う (全文かどうかに関係なく)。
  * 読むのは、いま見ている画面の DOM だけ。保存されていないポストは保存しない。
  */
+import { bookmarkKey } from '../shared/models';
 import { fillMissing, refreshFullText } from '../shared/storage';
 import { getCurrentAccount } from './account';
 import { findArticle } from './messages';
@@ -13,6 +14,35 @@ import { watchBody } from './domwatch';
 const STATUS_PATH = /^\/[^/]+\/status\/(\d+)/;
 const checked = new Set<string>();
 const filled = new Set<string>();
+/** 確認済みの記録の上限。長く開いたタブで、見たポストの数だけ増え続けないようにする */
+export const MAX_REMEMBERED = 2000;
+
+/** 上限を超えるときは、いちばん古い記録から捨てて追加する (Set は挿入順) */
+function remember(set: Set<string>, key: string): void {
+  if (set.size >= MAX_REMEMBERED && !set.has(key)) {
+    const oldest = set.values().next().value;
+    if (oldest !== undefined) set.delete(oldest);
+  }
+  set.add(key);
+}
+
+/** 保存済みと確かめたポスト。確かめ直しで storage を読み続けないための記録 (保存の削除には追従しない) */
+const stored = new Set<string>();
+
+/** ローカルの保存データにそのポストがあるか。読めなかったときは、従来どおり service worker に任せるため true */
+async function isStored(accountId: string, tweetId: string): Promise<boolean> {
+  const key = bookmarkKey(accountId, tweetId);
+  if (stored.has(key)) return true;
+  try {
+    const storageKey = 'bm:' + key;
+    const data = await chrome.storage.local.get(storageKey);
+    if (!data?.[storageKey]) return false;
+    remember(stored, key);
+    return true;
+  } catch {
+    return true;
+  }
+}
 // 個別ページで補完する主役は 1 件。アカウント付き ID と保留の種類を記憶する。
 let pendingKey: string | null = null;
 
@@ -20,8 +50,9 @@ let pendingKey: string | null = null;
 async function fillFromPage(accountId: string, ex: Extracted): Promise<void> {
   const key = `${accountId}:${ex.tweetId}`;
   if (filled.has(key)) return;
+  if (!(await isStored(accountId, ex.tweetId))) return; // 保存していないポストは、service worker へ頼まない
   await fillMissing([{ tweetId: ex.tweetId, snapshot: fillSource(ex) }], accountId).catch(() => 0);
-  if (!hasPending(ex)) filled.add(key);
+  if (!hasPending(ex)) remember(filled, key);
 }
 
 /** いまのページが個別ページで、主役のポストが全文なら、保存済みの分を更新する。更新したら true */
@@ -47,7 +78,8 @@ export async function updateFromStatusPage(): Promise<boolean> {
   if (ex && !unchangedPending) await fillFromPage(account.id, ex);
   if (checked.has(key)) return false;
   if (!ex || ex.snapshot.truncated || !ex.snapshot.text) return false; // まだ読み込み中、または、このページでもたたまれている
-  checked.add(key);
+  if (!(await isStored(account.id, id))) return false; // 保存していないポストは、service worker へ頼まない
+  remember(checked, key);
   return refreshFullText(account.id, id, { text: ex.snapshot.text, segments: ex.snapshot.segments, ...(ex.snapshot.translated ? { translated: true } : {}) }).catch(() => false);
 }
 
@@ -56,6 +88,11 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 export function installFullTextWatcher(): () => void {
   const schedule = () => {
     clearTimeout(timer);
+    // 個別ページ以外では、タイマーを張らない (タイムラインの変化のたびに起こさないため)
+    if (!STATUS_PATH.test(location.pathname)) {
+      timer = undefined;
+      return;
+    }
     timer = setTimeout(() => void updateFromStatusPage(), 1200);
   };
   const unwatch = watchBody(schedule);

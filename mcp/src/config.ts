@@ -52,8 +52,6 @@ export interface RuntimeInfo {
 const CONFIG_FILE = 'config.json';
 /** 設定を作るときの排他ロック。複数のプロセスが同時に作って、互いのトークンを上書きしないため */
 const CONFIG_LOCK_FILE = 'config.lock';
-/** 古いロックの回収を 1 プロセスだけに限る排他ファイル */
-const CONFIG_REAP_LOCK_FILE = 'config.lock.reap';
 /** この時間より古いロックは、途中で落ちたプロセスの残骸として消す (ms) */
 const CONFIG_LOCK_STALE_MS = 10_000;
 /** 中身が空や壊れたままのロックを、途中で落ちた残骸として消すまでの時間 (ms) */
@@ -216,7 +214,7 @@ function tryUnlink(path: string): void {
 }
 
 /** JSON を原子的に置き換える。失敗したら一時ファイルを消す */
-function writeFileAtomic(dir: string, file: string, content: unknown): void {
+function writeFileAtomic(file: string, content: unknown): void {
   const tmp = writeTemp(file, content);
   try {
     renameSync(tmp, file);
@@ -241,7 +239,7 @@ export function readConfig(dir: string, profileId?: string): HostConfig | undefi
 
 /** 設定 (トークン) を書く (既存のファイルは原子的に置き換える)。作成と同じロックの中で書く */
 export function writeConfig(dir: string, config: HostConfig, profileId?: string): void {
-  withConfigLock(dir, () => writeFileAtomic(dir, configFilePath(dir, profileId), config), CONFIG_LOCK_WAIT_MS, profileId);
+  withConfigLock(dir, () => writeFileAtomic(configFilePath(dir, profileId), config), CONFIG_LOCK_WAIT_MS, profileId);
 }
 
 /** 同期的に待つ (ロックの取得を待つ間だけ使う。イベントループは使わない) */
@@ -271,7 +269,7 @@ function readLockInfo(lock: string): LockInfo | undefined {
  * pid のプロセスが生きているか。確認できない権限 (EPERM) は生きているものとして扱う。
  * 存在しない (ESRCH) ときだけ false を返す。
  */
-function isProcessAlive(pid: number): boolean {
+export function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -491,7 +489,7 @@ export function loadOrCreateConfig(dir: string, lockWaitMs: number = CONFIG_LOCK
       const again = readConfig(dir, profileId);
       if (again) return again;
       const created: HostConfig = { token: generateToken(), createdAt: new Date().toISOString() };
-      writeFileAtomic(dir, configFilePath(dir, profileId), created);
+      writeFileAtomic(configFilePath(dir, profileId), created);
       return created;
     },
     lockWaitMs,
@@ -555,7 +553,7 @@ export function listRuntimes(dir: string): RuntimeInfo[] {
 
 /** 実行時情報を書く (pid ごとのファイル) */
 export function writeRuntime(dir: string, info: RuntimeInfo): void {
-  writeFileAtomic(dir, runtimeFilePath(dir, info.pid), info);
+  writeFileAtomic(runtimeFilePath(dir, info.pid), info);
 }
 
 /** 自分の pid の実行時情報を消す。他のホストのファイルには触らない */

@@ -20,19 +20,23 @@ const pixels = (value: string) => Number.parseFloat(value) || 0;
 /** 描画されている行だけを測る。余白・字下げ・開閉の矢印・アイコン・名前・件数を数え、重なって出る ⋯ メニューは除く */
 export function fitSidebarWidth(sidebar: HTMLElement, viewport: number): number {
   const side = getComputedStyle(sidebar);
-  let longest = 0;
+  const rows: HTMLElement[] = [];
   for (const row of sidebar.querySelectorAll<HTMLElement>('.fr[data-folder-id]')) {
+    if (row.hidden || getComputedStyle(row).display === 'none') continue;
+    rows.push(row);
+  }
+  // 行を内容の幅にしてから測る。そうしないと、件数の margin-left:auto が、余っている幅 (= いまのサイドバーの幅) の分に解決され、
+  // ダブルクリックのたびに少しずつ広がってしまう。書き込みを先に全行へ済ませ、そのあと読み取るだけにして、強制リフローを 1 回にする
+  const rowWidths = rows.map((row) => row.style.width);
+  for (const row of rows) row.style.width = 'max-content';
+  let longest = 0;
+  for (const row of rows) {
     const style = getComputedStyle(row);
-    if (row.hidden || style.display === 'none') continue;
     const children = [...row.children].filter((child): child is HTMLElement => {
       if (!(child instanceof HTMLElement)) return false;
       const css = getComputedStyle(child);
       return css.display !== 'none' && css.position !== 'absolute' && css.position !== 'fixed';
     });
-    // 行を内容の幅にしてから測る。そうしないと、件数の margin-left:auto が、余っている幅 (= いまのサイドバーの幅) の分に解決され、
-    // ダブルクリックのたびに少しずつ広がってしまう
-    const rowWidth = row.style.width;
-    row.style.width = 'max-content';
     const content = children.reduce((sum, child) => {
       const css = getComputedStyle(child);
       // 名前は省略されて隠れている分も含めた、本来の幅で測る
@@ -41,11 +45,13 @@ export function fitSidebarWidth(sidebar: HTMLElement, viewport: number): number 
         : Math.max(child.getBoundingClientRect().width, child.scrollWidth, pixels(css.width), pixels(css.minWidth));
       return sum + measured + pixels(css.marginLeft) + pixels(css.marginRight);
     }, 0);
-    row.style.width = rowWidth;
     const gaps = Math.max(0, children.length - 1) * pixels(style.columnGap || style.gap);
     const padding = pixels(style.paddingLeft) + pixels(style.paddingRight) + pixels(style.borderLeftWidth) + pixels(style.borderRightWidth);
     longest = Math.max(longest, content + gaps + padding);
   }
+  rows.forEach((row, i) => {
+    row.style.width = rowWidths[i];
+  });
   const sidePadding = pixels(side.paddingLeft) + pixels(side.paddingRight) + pixels(side.borderLeftWidth) + pixels(side.borderRightWidth);
   return clampSidebarWidth(Math.ceil(longest + sidePadding) + 2, viewport);
 }
@@ -61,6 +67,8 @@ export function SidebarResize({ sidebar }: { sidebar: RefObject<HTMLElement> }) 
   /** 最後に保存された (読み込んだ) 幅 */
   const saved = useRef(DEFAULT_SIDEBAR_WIDTH);
   const live = useRef(true);
+  /** pointermove の描画を間引く requestAnimationFrame の ID */
+  const frame = useRef(0);
   const width = clampSidebarWidth(preference, viewport);
   const bounds = sidebarBounds(viewport);
 
@@ -89,7 +97,13 @@ export function SidebarResize({ sidebar }: { sidebar: RefObject<HTMLElement> }) 
     void getSettings().then(sync).catch(reportStorageError);
     const off = onSettingsChanged(sync);
     const resize = () => setViewport(window.innerWidth);
+    const stopFrame = () => {
+      if (!frame.current) return;
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+    };
     const cancel = () => {
+      stopFrame();
       if (!drag.current) return;
       setPreference(drag.current.width);
       drag.current = null;
@@ -99,10 +113,16 @@ export function SidebarResize({ sidebar }: { sidebar: RefObject<HTMLElement> }) 
       if (!drag.current || e.pointerId !== drag.current.pointerId) return;
       e.preventDefault();
       drag.current.current = clampSidebarWidth(drag.current.width + e.clientX - drag.current.x, window.innerWidth);
-      setPreference(drag.current.current);
+      // 幅の計算は毎回行い、再描画だけ 1 フレームに 1 回にする
+      if (frame.current) return;
+      frame.current = requestAnimationFrame(() => {
+        frame.current = 0;
+        if (drag.current) setPreference(drag.current.current);
+      });
     };
     const end = (e: PointerEvent) => {
       if (!drag.current || e.pointerId !== drag.current.pointerId) return;
+      stopFrame();
       const next = drag.current.current;
       drag.current = null;
       setDragging(false);
@@ -122,6 +142,7 @@ export function SidebarResize({ sidebar }: { sidebar: RefObject<HTMLElement> }) 
     document.addEventListener('keydown', key);
     return () => {
       live.current = false;
+      stopFrame();
       off();
       window.removeEventListener('resize', resize);
       document.removeEventListener('pointermove', move);

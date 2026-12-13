@@ -50,7 +50,8 @@ it('再描画では件数と七日の境界を保ち、保存データと祖先�
     await chrome.storage.local.set({ 'bm:me:1': bookmark });
   });
   await flush();
-  expect(count).toHaveBeenCalled();
+  // 同じ内容の読み直しでは全件を数え直さず、時刻に依存する「直近 7 日」だけを数え直す
+  expect(count).not.toHaveBeenCalled();
   expect(recentCount()).toBe('0');
   count.mockClear();
   await act(async () => { await updateSettings({ showInAncestors: false }); });

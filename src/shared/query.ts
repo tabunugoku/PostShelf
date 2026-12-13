@@ -15,7 +15,16 @@ export interface Filters {
   handle?: string;
 }
 
-const posted = (b: Bookmark) => (b.snapshot.createdAt ? Date.parse(b.snapshot.createdAt) : 0) || 0;
+/** 投稿日時 (ms) の解析結果。createdAt が同じなら、同じオブジェクトに対して再び解析しない */
+const postedCache = new WeakMap<Bookmark, { raw: string | undefined; ms: number }>();
+const posted = (b: Bookmark): number => {
+  const raw = b.snapshot.createdAt;
+  const hit = postedCache.get(b);
+  if (hit && hit.raw === raw) return hit.ms;
+  const ms = (raw ? Date.parse(raw) : 0) || 0;
+  postedCache.set(b, { raw, ms });
+  return ms;
+};
 
 /**
  * 画像のポストか。動画のポストは、X が動画のサムネイルを画像として表示するので、保存時に media にそのサムネイルが入る。
@@ -26,10 +35,15 @@ export const hasImage = (b: Bookmark): boolean => b.snapshot.hasVideo !== true &
 
 /** 保存データに hasVideo / hasLink が無い (v6 以前に保存した) ポストは未判定として false 扱い = 絞り込みに出ない */
 export function matchesFilters(b: Bookmark, f: Filters): boolean {
+  return matchesFiltersWith(b, f, f.handle?.toLowerCase());
+}
+
+/** matchesFilters の本体。件数の多い走査で、ハンドルの小文字化を 1 回にするため、小文字にした値を受け取る */
+function matchesFiltersWith(b: Bookmark, f: Filters, lowerHandle: string | undefined): boolean {
   if (f.image && !hasImage(b)) return false;
   if (f.video && b.snapshot.hasVideo !== true) return false;
   if (f.link && b.snapshot.hasLink !== true) return false;
-  if (f.handle && b.snapshot.handle.toLowerCase() !== f.handle.toLowerCase()) return false;
+  if (f.handle && b.snapshot.handle.toLowerCase() !== lowerHandle) return false;
   return true;
 }
 
@@ -57,22 +71,74 @@ export function inView(
 export { foldText };
 
 /**
- * ポストごとの、正規化済みの検索対象 (本文・投稿者・ハンドル)。キーは accountId:tweetId。
- * 読み込みのたびに snapshot のオブジェクトは作り直される (自動取り込み中は 20 件ごと) ので、オブジェクトではなく ID で持ち、
- * 本文・投稿者・ハンドルを個別に照合し、同じなら再計算しない。変わったポストだけ作り直す。
+ * 投稿者名の正規化結果。同じ投稿者のポストが多いので、重複した正規化を省く。
+ * メモリが増えすぎないよう、上限に達したら全体を捨てて作り直す。
  */
-const FOLD_CACHE_MAX = 20000;
-const foldedPost = new Map<string, { text: string; author: string; handle: string; folded: string }>();
-const foldedOf = (b: Bookmark): string => {
-  const s = b.snapshot;
-  const key = `${b.accountId}:${b.tweetId}`;
-  const hit = foldedPost.get(key);
-  if (hit && hit.text === s.text && hit.author === s.author && hit.handle === s.handle) return hit.folded;
-  const folded = [s.text, s.author, s.handle].map(foldText).join('\u0000'); // 欄をまたぐ一致を避ける区切り
-  if (foldedPost.size >= FOLD_CACHE_MAX && !hit) foldedPost.clear(); // メモリが増えすぎないよう、上限を超えたら全体を捨てて作り直す
-  foldedPost.set(key, { text: s.text, author: s.author, handle: s.handle, folded });
+const AUTHOR_CACHE_MAX = 4096;
+const foldedAuthors = new Map<string, string>();
+const foldAuthor = (author: string): string => {
+  const hit = foldedAuthors.get(author);
+  if (hit !== undefined) return hit;
+  const folded = foldText(author);
+  if (foldedAuthors.size >= AUTHOR_CACHE_MAX) foldedAuthors.clear();
+  foldedAuthors.set(author, folded);
   return folded;
 };
+
+/**
+ * ポストごとの、正規化済みの検索対象 (本文・投稿者・ハンドル)。キーは Bookmark のオブジェクト。
+ * 本文・投稿者・ハンドルを個別に照合し、同じなら再計算しない。変わったポストだけ作り直す。
+ * WeakMap なので、読み込み直して使われなくなったオブジェクトの分は自動で解放され、件数の上限は要らない。
+ */
+const foldedPost = new WeakMap<Bookmark, { text: string; author: string; handle: string; folded: string }>();
+const foldedOf = (b: Bookmark): string => {
+  const s = b.snapshot;
+  const hit = foldedPost.get(b);
+  if (hit && hit.text === s.text && hit.author === s.author && hit.handle === s.handle) return hit.folded;
+  // 欄をまたぐ一致を避ける区切りを入れる
+  const folded = `${foldText(s.text)}\u0000${foldAuthor(s.author)}\u0000${foldText(s.handle)}`;
+  foldedPost.set(b, { text: s.text, author: s.author, handle: s.handle, folded });
+  return folded;
+};
+
+const savedAtOf = (b: Bookmark): number => b.savedAt;
+
+/** 並べ替えの結果。all の配列ごとに、直近の並べ替えキーの 1 件だけ持つ */
+interface SortedCache {
+  sort: SortKey;
+  /** 作ったときの all の中身。配列やポストが書き換えられていないか照合する */
+  source: Bookmark[];
+  /** sorted と同じ順の並べ替えの値。savedAt / 投稿日時が書き換えられていないか照合する */
+  keys: number[];
+  sorted: Bookmark[];
+}
+const sortedCache = new WeakMap<Bookmark[], SortedCache>();
+
+/** 並べ替えの値。投稿日時順は日時が欠けていれば 0 */
+const sortKeyOf = (sort: SortKey): ((b: Bookmark) => number) =>
+  sort === 'postedDesc' || sort === 'postedAsc' ? posted : savedAtOf;
+
+/** all を sort で並べ替えた配列。同じ all と sort なら、中身が変わっていない限り前回の結果を使い回す (安定ソート) */
+function sortedAll(all: Bookmark[], sort: SortKey): Bookmark[] {
+  const keyOf = sortKeyOf(sort);
+  const hit = sortedCache.get(all);
+  if (hit && hit.sort === sort && hit.source.length === all.length && hit.sorted.length === all.length) {
+    let intact = true;
+    for (let i = 0; i < all.length; i++) {
+      if (hit.source[i] !== all[i] || keyOf(hit.sorted[i]) !== hit.keys[i]) {
+        intact = false;
+        break;
+      }
+    }
+    if (intact) return hit.sorted;
+  }
+  const direction = sort === 'savedDesc' || sort === 'postedDesc' ? -1 : 1;
+  const entries = all.map((bookmark) => ({ bookmark, key: keyOf(bookmark) }));
+  entries.sort((a, b) => direction * (a.key - b.key));
+  const sorted = entries.map((e) => e.bookmark);
+  sortedCache.set(all, { sort, source: all.slice(), keys: entries.map((e) => e.key), sorted });
+  return sorted;
+}
 
 /** ビュー (フォルダ / すべて / 直近 7 日) で絞り込み → 検索 (本文/投稿者/ハンドル) → 絞り込みチップ (AND) → 並べ替え */
 export function queryBookmarks(
@@ -87,24 +153,16 @@ export function queryBookmarks(
   },
 ): Bookmark[] {
   const q = foldText(opts.search.trim());
-  const out = all.filter((b) => {
-    if (!inView(b, opts.folderId, opts.now, opts.descendantsOf)) return false;
-    if (opts.filters && !matchesFilters(b, opts.filters)) return false;
-    if (!q) return true;
-    return foldedOf(b).includes(q);
-  });
-  if (opts.sort === 'postedDesc' || opts.sort === 'postedAsc') {
-    const direction = opts.sort === 'postedDesc' ? -1 : 1;
-    return out
-      .map((bookmark) => ({ bookmark, postedAt: posted(bookmark) }))
-      .sort((a, b) => direction * (a.postedAt - b.postedAt))
-      .map(({ bookmark }) => bookmark);
+  const lowerHandle = opts.filters?.handle?.toLowerCase();
+  // 並べ替えてから絞り込む。安定ソートの部分列は、絞り込んでから並べ替えた結果と同じ順 (同値は all の順)
+  const out: Bookmark[] = [];
+  for (const b of sortedAll(all, opts.sort)) {
+    if (!inView(b, opts.folderId, opts.now, opts.descendantsOf)) continue;
+    if (opts.filters && !matchesFiltersWith(b, opts.filters, lowerHandle)) continue;
+    if (q && !foldedOf(b).includes(q)) continue;
+    out.push(b);
   }
-  const cmp = {
-    savedDesc: (a: Bookmark, b: Bookmark) => b.savedAt - a.savedAt,
-    savedAsc: (a: Bookmark, b: Bookmark) => a.savedAt - b.savedAt,
-  };
-  return out.sort(cmp[opts.sort]);
+  return out;
 }
 
 /** 一覧と同じ所属判定で、検索・フィルターをかける前の件数を数える */
@@ -114,7 +172,11 @@ export function countFolder(
   now = Date.now(),
   descendantsOf?: DescendantsOf,
 ): number {
-  return all.filter((b) => inView(b, folderId, now, descendantsOf)).length;
+  let count = 0;
+  for (let i = 0; i < all.length; i++) {
+    if (inView(all[i], folderId, now, descendantsOf)) count++;
+  }
+  return count;
 }
 
 /** 全ポストを一度走査し、「直近 7 日」以外の各ビューの件数を一覧と同じ所属判定で数える */
@@ -123,11 +185,26 @@ export function countFolders(
   descendantsOf?: DescendantsOf,
 ): Map<string, number> {
   const counts = new Map<string, number>([[ALL_FOLDER_ID, all.length]]);
+  const bump = (id: string) => counts.set(id, (counts.get(id) ?? 0) + 1);
   for (const bookmark of all) {
-    for (const id of new Set(bookmark.folderIds)) {
+    const ids = bookmark.folderIds;
+    // 所属が 1 つなら、重複の除去も、ほかの所属先との照合も要らない
+    if (ids.length === 1) {
+      const id = ids[0];
       if (id === ALL_FOLDER_ID || id === RECENT_ID) continue;
-      // 時刻に依存する「直近 7 日」は除外済みなので、所属判定の時刻は固定する。
-      if (inView(bookmark, id, 0, descendantsOf)) counts.set(id, (counts.get(id) ?? 0) + 1);
+      const descendants = id === INBOX_ID ? undefined : descendantsOf?.get(id);
+      if (!descendants || !descendants.has(id)) bump(id);
+      continue;
+    }
+    for (const id of new Set(ids)) {
+      if (id === ALL_FOLDER_ID || id === RECENT_ID) continue;
+      // 時刻に依存する「直近 7 日」は除外済み。所属は id に含まれるので、inView と同じく、子孫のどれかを持てば数えない
+      if (id === INBOX_ID) {
+        bump(id);
+        continue;
+      }
+      const descendants = descendantsOf?.get(id);
+      if (!descendants || !ids.some((other) => descendants.has(other))) bump(id);
     }
   }
   return counts;

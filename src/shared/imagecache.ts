@@ -51,6 +51,8 @@ export interface ImageStore {
   put(tweetId: string, name: string, blob: Blob, meta?: PutMeta): Promise<void>;
   get(tweetId: string, name: string): Promise<Blob | null>;
   removePost(tweetId: string): Promise<void>;
+  /** 複数のポストの画像をまとめて消す (無い実装では、呼び出し側が removePost を順に呼ぶ) */
+  removePosts?(tweetIds: readonly string[]): Promise<void>;
   usage(): Promise<Usage>;
   list(): Promise<CacheMeta[]>;
   clear(): Promise<void>;
@@ -101,6 +103,10 @@ export class MemoryStore implements ImageStore {
   async removePost(tweetId: string): Promise<void> {
     for (const k of [...this.blobs.keys()]) if (k.startsWith(`${tweetId}/`)) this.blobs.delete(k);
   }
+  async removePosts(tweetIds: readonly string[]): Promise<void> {
+    const ids = new Set(tweetIds);
+    for (const [k, v] of [...this.blobs]) if (ids.has(v.meta.tweetId)) this.blobs.delete(k);
+  }
   async list(): Promise<CacheMeta[]> {
     return [...this.blobs.values()].map((v) => v.meta);
   }
@@ -140,10 +146,30 @@ export function openDb(factory: IDBFactory = indexedDB): Promise<IDBDatabase> {
   return req(r);
 }
 
-/** openDb の結果を使い回す。失敗したら reset で使い回しの値を空に戻し、次の呼び出しで開き直せるようにする */
-function openOnce(factory: IDBFactory | undefined, reset: () => void): Promise<IDBDatabase> {
-  const opened = openDb(factory);
-  opened.catch(reset);
+/**
+ * 開いた接続を IDBFactory ごとに 1 つだけ持ち、IdbStore・IdbIndex・ハンドルの保存で使い回す (呼び出しのたびに開いて閉じ忘れない)。
+ * テストで indexedDB が別の IDBFactory に差し替わったら、別の接続になる (古い IDBFactory の接続は WeakMap ごと捨てられる)。
+ * 開くのに失敗したとき、ブラウザに閉じられたとき (onclose)、別の版の DB が開かれるとき (onversionchange) は記録を消し、次の呼び出しで開き直す
+ */
+const sharedDbs = new WeakMap<IDBFactory, Promise<IDBDatabase>>();
+
+function sharedDb(factory: IDBFactory = indexedDB): Promise<IDBDatabase> {
+  const cached = sharedDbs.get(factory);
+  if (cached) return cached;
+  const forget = () => {
+    if (sharedDbs.get(factory) === opened) sharedDbs.delete(factory);
+  };
+  const opened: Promise<IDBDatabase> = openDb(factory).then((db) => {
+    db.onclose = forget;
+    db.onversionchange = () => {
+      forget();
+      // 開いたままだと、版の更新や削除 (deleteDatabase) を止めてしまうので閉じる
+      db.close();
+    };
+    return db;
+  });
+  opened.catch(forget);
+  sharedDbs.set(factory, opened);
   return opened;
 }
 
@@ -160,10 +186,9 @@ function blobToBuffer(blob: Blob): Promise<ArrayBuffer> {
 
 export class IdbStore implements ImageStore {
   readonly kind = 'idb' as const;
-  private db?: Promise<IDBDatabase>;
   constructor(private factory?: IDBFactory) {}
   private open() {
-    return (this.db ??= openOnce(this.factory, () => (this.db = undefined)));
+    return sharedDb(this.factory);
   }
   async put(tweetId: string, name: string, blob: Blob, meta: PutMeta = {}): Promise<void> {
     check(tweetId, name);
@@ -186,6 +211,20 @@ export class IdbStore implements ImageStore {
     const tx = db.transaction([S_BLOBS, S_META], 'readwrite');
     tx.objectStore(S_BLOBS).delete(range);
     tx.objectStore(S_META).delete(range);
+    await done(tx);
+  }
+  /** 複数のポストを 1 つのトランザクションで消す (途中で失敗したら、どれも消えない) */
+  async removePosts(tweetIds: readonly string[]): Promise<void> {
+    if (tweetIds.length === 0) return;
+    const db = await this.open();
+    const tx = db.transaction([S_BLOBS, S_META], 'readwrite');
+    const blobs = tx.objectStore(S_BLOBS);
+    const meta = tx.objectStore(S_META);
+    for (const tweetId of new Set(tweetIds)) {
+      const range = IDBKeyRange.bound(`${tweetId}/`, `${tweetId}/￿`);
+      blobs.delete(range);
+      meta.delete(range);
+    }
     await done(tx);
   }
   async list(): Promise<CacheMeta[]> {
@@ -258,10 +297,9 @@ export class MemoryIndex implements MetaIndex {
 }
 
 export class IdbIndex implements MetaIndex {
-  private db?: Promise<IDBDatabase>;
   constructor(private factory?: IDBFactory) {}
   private open() {
-    return (this.db ??= openOnce(this.factory, () => (this.db = undefined)));
+    return sharedDb(this.factory);
   }
   async all() {
     return (await req((await this.open()).transaction(S_DIRMETA).objectStore(S_DIRMETA).getAll())) as CacheMeta[];
@@ -292,12 +330,13 @@ export interface HandleStorage {
 }
 const idbHandles: HandleStorage = {
   async save(h) {
-    const tx = (await openDb()).transaction(S_HANDLES, 'readwrite');
+    const tx = (await sharedDb()).transaction(S_HANDLES, 'readwrite');
     tx.objectStore(S_HANDLES).put(h, 'dir');
     await done(tx);
   },
   async load() {
-    return ((await req((await openDb()).transaction(S_HANDLES).objectStore(S_HANDLES).get('dir'))) as DirHandleLike | undefined) ?? null;
+    const store = (await sharedDb()).transaction(S_HANDLES).objectStore(S_HANDLES);
+    return ((await req(store.get('dir'))) as DirHandleLike | undefined) ?? null;
   },
 };
 let handles: HandleStorage = idbHandles;

@@ -63,7 +63,10 @@ export function Triage(props: {
     };
   }, []);
   const [index, setIndex] = useState(0);
-  const [assigned, setAssigned] = useState<Record<string, string[]>>(() => Object.fromEntries(queue.map((b) => [b.tweetId, b.folderIds])));
+  // 仕分け先は毎打鍵で変わるので、全件コピーせず Map を直接書き換え、再描画だけ版の番号で起こす
+  const assignedMap = useRef(new Map<string, string[]>(queue.map((b) => [b.tweetId, b.folderIds])));
+  const [, bumpAssigned] = useState(0);
+  const assignedOf = (tweetId: string): string[] => assignedMap.current.get(tweetId) ?? [];
   const [sorted, setSorted] = useState<Set<string>>(new Set());
   const [finished, setFinished] = useState(false);
   const [more, setMore] = useState(false);
@@ -82,7 +85,7 @@ export function Triage(props: {
   latest.current = { index, finished, more, creating };
   const cur = queue[index];
   const multi = props.multi === true;
-  const savedIds = (b: Bookmark) => (assigned[b.tweetId] ?? []).filter(id => id !== INBOX_ID);
+  const savedIds = (b: Bookmark) => assignedOf(b.tweetId).filter(id => id !== INBOX_ID);
   const marks = cur && draft?.tweetId === cur.tweetId ? draft.ids : new Set(cur ? savedIds(cur) : []);
 
   useEffect(() => {
@@ -129,7 +132,8 @@ export function Triage(props: {
   }, [props.live, index, finished]);
 
   const mark = (b: Bookmark, ids: string[]) => {
-    setAssigned((a) => ({ ...a, [b.tweetId]: ids }));
+    assignedMap.current.set(b.tweetId, ids);
+    bumpAssigned((n) => n + 1);
     setSorted((s) => {
       const n = new Set(s);
       if (ids.some((id) => id !== INBOX_ID)) n.add(b.tweetId);
@@ -164,11 +168,11 @@ export function Triage(props: {
     }
     busy.current = true;
     const b = cur;
-    const has = (assigned[b.tweetId] ?? []).includes(folderId);
+    const has = assignedOf(b.tweetId).includes(folderId);
     try {
       if (has) await removeFromFolders([b.tweetId], [folderId]);
       else await addToFolders([b.tweetId], [folderId]);
-      const base = (assigned[b.tweetId] ?? []).filter((id) => id !== INBOX_ID);
+      const base = assignedOf(b.tweetId).filter((id) => id !== INBOX_ID);
       const ids =
         createdIds ?? (has ? withoutDescendants(base, [folderId], props.folders) : withAncestors([...base, folderId], props.folders));
       mark(b, ids.length ? ids : [INBOX_ID]);
@@ -319,7 +323,7 @@ export function Triage(props: {
                 folders={props.folders}
                 collapsed={tree.collapsed}
                 onToggle={tree.toggle}
-                selected={multi ? marks : new Set(assigned[cur.tweetId])}
+                selected={multi ? marks : new Set(assignedMap.current.get(cur.tweetId))}
                 onPick={(f) => void choose(f.id, false)}
               />
             <div class="triage-key-panel">
@@ -331,7 +335,7 @@ export function Triage(props: {
               </div>
             <div class="triage-folders">
               {keyed.map((f, i) => {
-                const on = !!f && (multi ? marks.has(f.id) : (assigned[cur.tweetId] ?? []).includes(f.id));
+                const on = !!f && (multi ? marks.has(f.id) : assignedOf(cur.tweetId).includes(f.id));
                 return (
                   <button
                     key={i}
@@ -360,7 +364,7 @@ export function Triage(props: {
                       <div onKeyDown={multi ? (e) => { if (e.key === 'Enter') onKey(e); } : undefined}>
                         <FolderPickerHost
                           folders={props.pickerFolders}
-                          selected={multi ? marks.size ? [...marks] : [INBOX_ID] : assigned[cur.tweetId] ?? []}
+                          selected={multi ? marks.size ? [...marks] : [INBOX_ID] : assignedOf(cur.tweetId)}
                           onChange={async (sel, source) => {
                             if (!cur || finished || busy.current) return source === 'created' ? false : undefined;
                             if (multi) {
@@ -369,7 +373,7 @@ export function Triage(props: {
                               return;
                             }
                             if (source === 'created') {
-                              const added = [...sel].filter(id => id !== INBOX_ID && !(assigned[cur.tweetId] ?? []).includes(id));
+                              const added = [...sel].filter(id => id !== INBOX_ID && !assignedOf(cur.tweetId).includes(id));
                               const folderId = added[added.length - 1];
                               if (!folderId || !await choose(folderId, false, [...sel])) return false;
                               setMore(false);
@@ -378,7 +382,7 @@ export function Triage(props: {
                             busy.current = true;
                             try {
                               const ids = [...sel];
-                              const before = assigned[cur.tweetId] ?? [];
+                              const before = assignedOf(cur.tweetId);
                               // 最後のチェックを外して戻る「未分類」は、新しい分類には数えない。
                               const added = ids.filter((id) => id !== INBOX_ID && !before.includes(id));
                               const saved = await setBookmarkFolders(cur.tweetId, ids, cur.snapshot, before);

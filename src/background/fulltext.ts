@@ -27,7 +27,7 @@ import {
   setFullTextTab,
   type FullTextKind, type FullTextRun, type FullTextStop, type FullTextPlan,
 } from '../shared/settings';
-import { fillMissing, getBookmarkOf, listAllTruncated, refreshFullText, type FillView } from '../shared/storage';
+import { fillMissing, getBookmarkOf, listTruncatedOf, refreshFullText, type FillView } from '../shared/storage';
 
 export const GAP_MIN_MS = 4000;
 export const GAP_MAX_MS = 8000;
@@ -261,7 +261,9 @@ export class FullTextQueue {
       const item = this.pending.shift(); // 取り出しは同期的に行う。他のワーカーと二重にならない。
       if (!item) break;
       const b = await this.d.lookup(item);
-      const recent = (await this.d.tries())[keyOf(item)];
+      // 飛ばすことが決まっている項目と、間隔を無視する手動の項目では、試した記録を読まない
+      const recent = b && !this.manual.has(keyOf(item)) ? (await this.d.tries())[keyOf(item)] : undefined;
+      // 記録を読む間に「いま取得する」で手動になったかもしれないので、読んだあとで確かめ直す
       const tooSoon = !this.manual.has(keyOf(item)) && recent !== undefined && this.d.now() - recent < RETRY_MS;
       if (this.aborted) break;
       if (!b || tooSoon) {
@@ -388,12 +390,15 @@ export class FullTextQueue {
 
 /** 起動時: 前回、閉じ忘れた裏のタブがあれば閉じる。動いていた記録 (running) が残っていれば止まった扱いにする */
 export async function cleanupAtStartup(d: FullTextDeps = defaultDeps()): Promise<void> {
-  const ids = await getFullTextTab().catch(() => []);
+  // 2 つの記録は別の領域 (session と local) なので、並べて読む
+  const [ids, run] = await Promise.all([
+    getFullTextTab().catch(() => []),
+    getFullTextRun().catch(() => null),
+  ]);
   await Promise.all(ids.map(async id => {
     await d.closeTab(id);
     await d.setTab(id, false).catch(() => {});
   }));
-  const run = await getFullTextRun().catch(() => null);
   if (run?.running) await d.saveRun({ ...run, running: false, updatedAt: d.now() }).catch(() => {});
 }
 
@@ -431,8 +436,8 @@ export async function cleanupLegacyTabs(tabs: LegacyTabs = chromeTabs): Promise<
 
 /** 手動 (「いま取得する」): 現在のアカウントの、全文を取れていないポストを最大 50 件 */
 export async function manualItems(accountId: string, cap = MANUAL_CAP): Promise<FullTextItem[]> {
-  return (await listAllTruncated())
-    .filter((b) => b.accountId === accountId)
+  // 対象のアカウントのポストだけを読む (他のアカウントの値は読まない)
+  return (await listTruncatedOf(accountId))
     .sort((a, b) => b.savedAt - a.savedAt)
     .slice(0, cap)
     .map((b) => ({ accountId: b.accountId, tweetId: b.tweetId }));

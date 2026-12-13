@@ -59,6 +59,7 @@ export function inspect(root: ParentNode = document, path: string = location.pat
     for (const a of articles) {
       const f = queryFirst(a, key);
       if (f && f.index < best) best = f.index;
+      if (best === 0) break; // 1 番目の候補で見つかれば、これ以上は結果が変わらない
     }
     if (best === Infinity) return 'missing' as const;
     return best > 0 ? ('fallback' as const) : ('ok' as const);
@@ -140,7 +141,7 @@ export function runHealthCheck(root: ParentNode = document, now = Date.now()): H
 
 /** DOM の変化から呼ぶ。前回の実行から 10 秒以内なら、10 秒経った時点で 1 回だけ実行する */
 export function scheduleHealthCheck(now = Date.now()): void {
-  if (timer) return;
+  if (timer || document.visibilityState === 'hidden') return; // 裏のタブは検査しない (見えるようになったときに検査する)
   const wait = lastRun === 0 ? 0 : Math.max(0, lastRun + THROTTLE_MS - now);
   timer = setTimeout(() => {
     timer = undefined;
@@ -152,8 +153,13 @@ export function scheduleHealthCheck(now = Date.now()): void {
 export function initHealth(): () => void {
   scheduleHealthCheck();
   const unwatch = watchBody(() => scheduleHealthCheck());
+  const onVisibility = () => {
+    if (document.visibilityState !== 'hidden') scheduleHealthCheck();
+  };
+  document.addEventListener('visibilitychange', onVisibility);
   return () => {
     unwatch();
+    document.removeEventListener('visibilitychange', onVisibility);
     clearTimeout(timer);
     timer = undefined;
   };

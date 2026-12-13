@@ -269,15 +269,43 @@ function requireIdArray(v: unknown): string[] {
   return ids;
 }
 
-/** UTF-8 にしたときのバイト数 (Native Messaging の上限は、文字数ではなくバイトで効く) */
-const utf8Bytes = (text: string): number => new TextEncoder().encode(text).byteLength;
+/**
+ * UTF-8 にしたときのバイト数が maxBytes を超えるか (Native Messaging の上限は、文字数ではなくバイトで効く)。
+ * TextEncoder で巨大な Uint8Array を作らず、UTF-16 の単位を走査して数える。対になっていないサロゲートは、
+ * TextEncoder と同じく U+FFFD (3 バイト) として数える。超えた時点で走査をやめる
+ */
+export function exceedsUtf8Bytes(text: string, maxBytes: number): boolean {
+  // 1 単位は 1〜3 バイト (代理対は 2 単位で 4 バイト) なので、文字数だけで決まる場合は走査しない
+  if (text.length * 3 <= maxBytes) return false;
+  if (text.length > maxBytes) return true;
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit < 0x80) {
+      bytes += 1;
+    } else if (unit < 0x800) {
+      bytes += 2;
+    } else if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i++;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+    if (bytes > maxBytes) return true;
+  }
+  return false;
+}
 
 /**
- * 文字列を、UTF-8 で max バイト以下のチャンクに分ける。文字 (コードポイント) の途中では割らない。
- * 空の文字列は、空のチャンク 1 つにする。
+ * 文字列を UTF-8 で max バイト以下に分けたときの、各チャンクの範囲 [start, end) を順に返す。文字 (コードポイント) の途中では割らない。
+ * 空の文字列は、空の範囲 1 つにする。チャンク数の計算・送信・splitByUtf8Bytes が同じ境界を使うよう、分け方はここだけで決める
  */
-export function splitByUtf8Bytes(text: string, maxBytes: number): string[] {
-  const chunks: string[] = [];
+function* utf8ChunkRanges(text: string, maxBytes: number): Generator<[number, number]> {
   let start = 0;
   let bytes = 0;
   let i = 0;
@@ -285,16 +313,33 @@ export function splitByUtf8Bytes(text: string, maxBytes: number): string[] {
     const cp = text.codePointAt(i) ?? 0;
     const size = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
     if (bytes + size > maxBytes) {
-      chunks.push(text.slice(start, i));
+      yield [start, i];
       start = i;
       bytes = 0;
     }
     bytes += size;
     i += cp > 0xffff ? 2 : 1;
   }
-  chunks.push(text.slice(start));
-  return chunks;
+  yield [start, text.length];
 }
+
+/**
+ * 文字列を、UTF-8 で max バイト以下のチャンクに分ける。文字 (コードポイント) の途中では割らない。
+ * 空の文字列は、空のチャンク 1 つにする。
+ */
+export function splitByUtf8Bytes(text: string, maxBytes: number): string[] {
+  return Array.from(utf8ChunkRanges(text, maxBytes), ([start, end]) => text.slice(start, end));
+}
+
+/** splitByUtf8Bytes と同じ分け方のチャンク数。チャンクの文字列は作らない */
+export function countUtf8Chunks(text: string, maxBytes: number): number {
+  let count = 0;
+  for (const _range of utf8ChunkRanges(text, maxBytes)) count++;
+  return count;
+}
+
+/** 新しく保存した順。同じ時刻は tweetId で決めて、ページ送りの途中で並びが変わらないようにする */
+const bySavedAtDesc = (a: Bookmark, b: Bookmark): number => b.savedAt - a.savedAt || a.tweetId.localeCompare(b.tweetId);
 
 /** search_posts の limit: 既定の値はそのまま、範囲 (1〜上限) の外は INVALID_PARAMS (黙って丸めない) */
 function normalizeLimit(v: unknown): number {
@@ -421,6 +466,8 @@ export class McpBridge {
   /** 最後に反映した設定の組。設定の変更通知のうち、接続に関係ない項目 (書き込み許可など) では動かないために使う */
   private appliedKey = '';
   private chain: Promise<unknown> = Promise.resolve();
+  /** run に積んだまま終わっていない処理の数。0 のときだけ、設定の通知を読み直しなしで見送れる */
+  private queued = 0;
 
   constructor(deps: Partial<McpBridgeDeps> = {}) {
     this.deps = { ...defaultDeps, ...deps };
@@ -429,8 +476,12 @@ export class McpBridge {
   /** 起動時・インストール時・ブラウザの起動時に呼ぶ。何回呼んでも、購読は 1 回だけ */
   start(): Promise<void> {
     if (!this.unsubscribe) {
-      // 通知の引数は古いスナップショットかもしれないので使わず、onSettings が最新の設定を読み直す
-      this.unsubscribe = this.deps.onSettingsChanged(() => void this.onSettings().catch(() => {}));
+      this.unsubscribe = this.deps.onSettingsChanged((s) => {
+        // 通知の引数は古いスナップショットかもしれない。接続の組が反映済みと同じで、
+        // 実行中・待ち中の処理も無いときだけ、ロックと読み直しを省く (それ以外は onSettings が最新の設定を読み直す)
+        if (s && settingsKey(s) === this.appliedKey && this.queued === 0) return;
+        void this.onSettings().catch(() => {});
+      });
     }
     if (!this.unsubscribePermission) {
       // 権限を外されたら、待たずに切る (権限がないのに、ホストとのやり取りを続けないため)
@@ -573,7 +624,10 @@ export class McpBridge {
    * 想定外の例外は、接続を閉じて error 状態にし、画面へ知らせる (未処理の拒否を残さない)。
    */
   private run<T>(fn: () => Promise<T>): Promise<T> {
-    const next = this.chain.then(fn, fn);
+    this.queued++;
+    const next = this.chain.then(fn, fn).finally(() => {
+      this.queued--;
+    });
     this.chain = next.catch((error: unknown) => {
       this.close('error');
       this.status = { ...this.status, errorMessage: 'unexpected error' };
@@ -618,7 +672,9 @@ export class McpBridge {
     const s = await this.deps.getSettings();
     this.appliedKey = settingsKey(s);
     if (!s.mcpBridge) {
-      this.close('disabled');
+      // 連携オフのまま起動したときなど、既に切れていて何も変わらないなら、画面へ知らせない (無駄なブロードキャストを省く)。
+      // 利用者の操作 (オフへの切り替え・切断) は onSettings・disconnect の close で、これまでどおり知らせる
+      if (!this.isIdleDisabled()) this.close('disabled');
       return;
     }
     if (!(await this.deps.hasPermission())) {
@@ -749,6 +805,23 @@ export class McpBridge {
     }
     this.status = { state, port: this.status.port, urls: [] };
     this.publish();
+  }
+
+  /**
+   * 接続も予定も無く、状態が既に「オフ」そのものか。close('disabled') が変えるものが何も無いときだけ true。
+   * status は close('disabled') が作る形 ({ state, port, urls: [] }) と同じかまで見る
+   */
+  private isIdleDisabled(): boolean {
+    const s = this.status;
+    return this.session === null
+      && this.retryTimer === null
+      && this.rotation === null
+      && this.lastRotateError === undefined
+      && this.pendingConfigId === null
+      && this.lastSentConfig === ''
+      && s.state === 'disabled'
+      && s.urls.length === 0
+      && Object.keys(s).every((k) => k === 'state' || k === 'port' || k === 'urls');
   }
 
   /** 接続を、こちらから失敗として閉じる (Chrome は、自分で disconnect したときに切断のイベントを出さない) */
@@ -1033,7 +1106,7 @@ export class McpBridge {
     let message: ExtensionToHostMessage;
     try {
       message = { type: 'rpc_response', id, ...body } as ExtensionToHostMessage;
-      if (utf8Bytes(JSON.stringify(message)) > MCP_RESPONSE_MAX_BYTES) {
+      if (exceedsUtf8Bytes(JSON.stringify(message), MCP_RESPONSE_MAX_BYTES)) {
         message = {
           type: 'rpc_response',
           id,
@@ -1118,8 +1191,12 @@ export class McpBridge {
 
   private async listFolderSummaries(accountId?: string): Promise<McpFolderSummary[]> {
     const folders = (await listFoldersOf(accountId)).filter((f) => f.id !== INBOX_ID);
+    // 数えるフォルダが無ければ、ブックマークは読まない
+    if (folders.length === 0) return [];
     const counts = new Map<string, number>();
     for (const b of await listAllBookmarks()) {
+      // 指定のアカウントのフォルダしか返さないので、他のアカウントのポストは数えない
+      if (accountId !== undefined && b.accountId !== accountId) continue;
       for (const id of b.folderIds) {
         const k = bookmarkKey(b.accountId, id);
         counts.set(k, (counts.get(k) ?? 0) + 1);
@@ -1140,21 +1217,32 @@ export class McpBridge {
     const limit = normalizeLimit(p.limit);
     const offset = parseCursor(p.cursor);
 
-    const matched = (await listAllBookmarks())
-      .filter((b) => accountId === undefined || b.accountId === accountId)
-      .filter((b) => folderId === undefined || b.folderIds.includes(folderId))
-      .filter((b) => query === undefined || b.snapshot.text.toLowerCase().includes(query))
-      .filter((b) => author === undefined || matchesAuthor(b, author))
-      .filter((b) => since === undefined || postTime(b) >= since)
-      .filter((b) => until === undefined || postTime(b) <= until)
-      .filter((b) => hasMedia === undefined || hasAnyMedia(b.snapshot) === hasMedia)
-      // 新しく保存した順。同じ時刻は tweetId で決めて、ページ送りの途中で並びが変わらないようにする
-      .sort((a, b) => b.savedAt - a.savedAt || a.tweetId.localeCompare(b.tweetId));
+    const hasDateRange = since !== undefined || until !== undefined;
+
+    // 要求ごとに保存から読み直す (要求をまたいでキャッシュすると、別の画面での削除などの変更通知より先に古いポストを返しうるため)。
+    // 条件は 1 回の走査でまとめて見て、中間の配列は一致したものの 1 つだけにする
+    const matched: Bookmark[] = [];
+    for (const b of await listAllBookmarks()) {
+      if (accountId !== undefined && b.accountId !== accountId) continue;
+      if (folderId !== undefined && !b.folderIds.includes(folderId)) continue;
+      if (query !== undefined && !b.snapshot.text.toLowerCase().includes(query)) continue;
+      if (author !== undefined && !matchesAuthor(b, author)) continue;
+      if (hasDateRange) {
+        // 投稿日時の解釈 (Date.parse) は、期間の条件があるときだけ、1 件につき 1 回
+        const time = postTime(b);
+        if (since !== undefined && !(time >= since)) continue;
+        if (until !== undefined && !(time <= until)) continue;
+      }
+      if (hasMedia !== undefined && hasAnyMedia(b.snapshot) !== hasMedia) continue;
+      matched.push(b);
+    }
+    matched.sort(bySavedAtDesc);
+    const total = matched.length;
     // 件数より後ろのカーソルは、ページ送りの途中の古い値として拒否する
-    if (offset > matched.length) throw invalid();
+    if (offset > total) throw invalid();
     const page = matched.slice(offset, offset + limit);
-    const nextCursor = offset + limit < matched.length ? String(offset + limit) : undefined;
-    return { posts: page.map(toPostSummary), total: matched.length, ...(nextCursor ? { nextCursor } : {}) };
+    const nextCursor = offset + limit < total ? String(offset + limit) : undefined;
+    return { posts: page.map(toPostSummary), total, ...(nextCursor ? { nextCursor } : {}) };
   }
 
   private async getPost(accountId: string, tweetId: string): Promise<McpPostDetail | null> {
@@ -1173,15 +1261,19 @@ export class McpBridge {
   private async sendExport(session: Session, id: string, ctx: RpcContext): Promise<{ chunked: true; total: number }> {
     const json = JSON.stringify(await exportData());
     const maxBytes = this.deps.exportMaxBytes ?? MCP_EXPORT_MAX_BYTES;
-    if (utf8Bytes(json) > maxBytes) {
+    if (exceedsUtf8Bytes(json, maxBytes)) {
       throw new RpcFailure('INTERNAL_ERROR', EXPORT_TOO_LARGE_MESSAGE);
     }
-    const chunks = splitByUtf8Bytes(json, MCP_EXPORT_CHUNK_BYTES);
-    for (const [index, data] of chunks.entries()) {
-      const message: ExtensionToHostMessage = { type: 'rpc_chunk', id, index, total: chunks.length, data };
+    // 全チャンクの配列は作らず、1 つずつ切り出して送る (送ったチャンクは次の await の間に手放せる)。
+    // total はどのチャンクにも載るので、同じ分け方 (utf8ChunkRanges) で先に数えておく
+    const total = countUtf8Chunks(json, MCP_EXPORT_CHUNK_BYTES);
+    let index = 0;
+    for (const [start, end] of utf8ChunkRanges(json, MCP_EXPORT_CHUNK_BYTES)) {
+      const message: ExtensionToHostMessage = { type: 'rpc_chunk', id, index, total, data: json.slice(start, end) };
       if (!(await this.sendGuarded(session, message, ctx))) break;
+      index++;
     }
-    return { chunked: true, total: chunks.length };
+    return { chunked: true, total };
   }
 
   private async createFolder(session: Session, p: Record<string, unknown>, ctx: RpcContext): Promise<McpFolderSummary> {

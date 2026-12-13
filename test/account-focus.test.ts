@@ -52,9 +52,8 @@ it('見えていてフォーカスのあるタブは画面のアカウントを�
   expect(await storage.getLastSeenAccount()).toMatchObject({ id: 'sample_a' });
 });
 
-it.each(['hidden', 'unfocused'] as const)('%s のタブは DOM が変わっても判定だけを進める', async (state) => {
-  visible = state === 'hidden' ? 'hidden' : 'visible';
-  focused = state !== 'unfocused';
+it('フォーカスのないタブは DOM が変わっても判定だけを進める', async () => {
+  focused = false;
   stop = initAccount();
   await vi.advanceTimersByTimeAsync(0);
   for (const handle of ['sample_b', 'sample_c', 'sample_b']) {
@@ -66,6 +65,22 @@ it.each(['hidden', 'unfocused'] as const)('%s のタブは DOM が変わって�
   expect(storage.noteAccount).not.toHaveBeenCalled();
   expect(await storage.getLastSeenAccount()).toBeNull();
   expect(data.accounts).toBeUndefined();
+});
+
+it('hidden のタブは定期の確認を予約せず、見えるようになったときに読む', async () => {
+  visible = 'hidden';
+  focused = false;
+  stop = initAccount();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(getCurrentAccount()).toBeNull();
+  showAccount('sample_b');
+  scheduleAccountCheck();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(getCurrentAccount()).toBeNull();
+  visible = 'visible';
+  document.dispatchEvent(new Event('visibilitychange'));
+  expect(getCurrentAccount()?.id).toBe('sample_b');
+  expect(storage.noteAccount).not.toHaveBeenCalled(); // フォーカスが無いので、記録はしない
 });
 
 it('フォーカスのない別アカウントのタブは最後に見たアカウントを上書きしない', async () => {
@@ -113,7 +128,7 @@ it.each(['hidden', 'unfocused'] as const)('%s のままの復帰イベントで�
   expect(getCurrentAccount()?.id).toBe('sample_a');
 });
 
-it('フォーカス復帰と予約済みの確認が重なっても同じ内容は 1 分以内に書き直さない', async () => {
+it('フォーカス復帰と予約済みの確認が重なっても同じ内容は 1 分以内に送り直さない', async () => {
   focused = false;
   stop = initAccount();
   await vi.advanceTimersByTimeAsync(0);
@@ -124,9 +139,37 @@ it('フォーカス復帰と予約済みの確認が重なっても同じ内容�
   const set = vi.spyOn(chrome.storage.local, 'set');
   await vi.advanceTimersByTimeAsync(2000);
   await settleNotes();
-  expect(storage.noteAccount).toHaveBeenCalledTimes(2);
+  expect(storage.noteAccount).toHaveBeenCalledTimes(1);
   expect(set).not.toHaveBeenCalled();
   expect(await storage.getLastSeenAccount()).toMatchObject({ id: 'sample_a' });
+});
+
+it('同じ内容でも 60 秒たてば送り直し、表示名が変われば 60 秒以内でも送る', async () => {
+  refreshAccount();
+  refreshAccount();
+  expect(storage.noteAccount).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(59_999);
+  refreshAccount();
+  expect(storage.noteAccount).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  refreshAccount();
+  expect(storage.noteAccount).toHaveBeenCalledTimes(2);
+  showAccount('sample_b');
+  refreshAccount();
+  expect(storage.noteAccount).toHaveBeenCalledTimes(3); // 切り替えは 60 秒を待たずに送る
+});
+
+it('visibilitychange と focus が続けて来ても読み取りは 1 回にまとめる', async () => {
+  stop = initAccount();
+  await vi.advanceTimersByTimeAsync(0);
+  document.dispatchEvent(new Event('visibilitychange'));
+  const first = getCurrentAccount()!.lastSeenAt;
+  await vi.advanceTimersByTimeAsync(10);
+  window.dispatchEvent(new Event('focus'));
+  expect(getCurrentAccount()!.lastSeenAt).toBe(first);
+  await vi.advanceTimersByTimeAsync(100);
+  window.dispatchEvent(new Event('focus'));
+  expect(getCurrentAccount()!.lastSeenAt).toBeGreaterThan(first);
 });
 
 it('フォーカスのあるタブ自身でアカウントを切り替えると次の確認で記録する', async () => {

@@ -227,16 +227,59 @@ export async function getSettings(): Promise<Settings> {
   return normalizeSettings({ ...stored, ...authoritative });
 }
 
+type StorageEvents = typeof chrome.storage.onChanged;
+
+/** 設定の変更の購読者と、それらが共有する 1 本の storage.onChanged のリスナー */
+interface SettingsChannel {
+  events: StorageEvents;
+  subscribers: Set<{ cb: (s: Settings) => void }>;
+  listener: (changes: Record<string, unknown>, area: string) => void;
+}
+/** storage.onChanged ごとの窓口。chrome が A → B → A と入れ替わっても、A のリスナーを二重に付けない */
+const settingsChannels = new WeakMap<StorageEvents, SettingsChannel>();
+
+/** chrome.storage.onChanged ごとに 1 つの購読の窓口を作る (テストなどで chrome が入れ替わったら、別の窓口を使う) */
+function settingsChannelOf(events: StorageEvents): SettingsChannel {
+  const existing = settingsChannels.get(events);
+  if (existing) return existing;
+  const subscribers: SettingsChannel['subscribers'] = new Set();
+  const listener = (changes: Record<string, unknown>, area: string) => {
+    if (area !== 'local' || !(KEY in changes || MCP_KEY in changes)) return;
+    // 通知の時点の購読者に配る。1 回の変更につき読み出しは 1 回だけにし、全員に同じ値を渡す
+    const targets = [...subscribers];
+    // 読み出しに失敗しても、未処理の拒否を残さず、次の変更で追いつく
+    void getSettings()
+      .then((s) => {
+        for (const target of targets) {
+          // 1 人の購読者の失敗 (async の拒否を含む) で、ほかの購読者への通知を止めず、未処理の拒否も残さない
+          try {
+            const result = target.cb(s) as unknown;
+            if (result instanceof Promise) result.catch(() => undefined);
+          } catch {
+            // 上と同じく、握りつぶして次の購読者へ進む
+          }
+        }
+      })
+      .catch(() => undefined);
+  };
+  const channel = { events, subscribers, listener };
+  settingsChannels.set(events, channel);
+  return channel;
+}
+
 /** 設定が変わったら呼ばれる (別タブ・manager からの変更も拾う)。`settings` と `mcpSettings` のどちらでも通知する。解除関数を返す */
 export function onSettingsChanged(cb: (s: Settings) => void): () => void {
-  const listener = (changes: Record<string, unknown>, area: string) => {
-    // 読み出しに失敗しても、未処理の拒否を残さず、次の変更で追いつく
-    if (area === 'local' && (KEY in changes || MCP_KEY in changes)) {
-      void getSettings().then(cb).catch(() => undefined);
-    }
+  const events = chrome.storage.onChanged;
+  if (!events) return () => {};
+  const channel = settingsChannelOf(events);
+  const entry = { cb };
+  // 最初の購読者でリスナーを付け、最後の購読者が抜けたら外す
+  if (channel.subscribers.size === 0) events.addListener(channel.listener as never);
+  channel.subscribers.add(entry);
+  return () => {
+    if (!channel.subscribers.delete(entry)) return;
+    if (channel.subscribers.size === 0) channel.events.removeListener(channel.listener as never);
   };
-  chrome.storage.onChanged?.addListener(listener as never);
-  return () => chrome.storage.onChanged?.removeListener(listener as never);
 }
 
 // 読み出し → 書き込みの途中で別の更新が入って、片方の変更が消えないよう、更新は 1 つずつ順に行う
@@ -344,28 +387,47 @@ const HINT_KEY = 'importHint';
 /** アカウントごとの記録 (v9)。旧形式 (アカウントなしの { pending, dismissed }) は読み飛ばす = 一時的な値なので次の観測で作り直される */
 type HintMap = Record<string, Partial<ImportHint>>;
 
-async function readHints(): Promise<HintMap> {
-  const res = await chrome.storage.local.get(HINT_KEY);
-  const raw = res[HINT_KEY];
+/** 保存値をアカウントごとの記録として読む。旧形式や不正な値は空 */
+function hintsOf(raw: unknown): HintMap {
   if (!raw || typeof raw !== 'object' || 'pending' in raw || 'dismissed' in raw) return {};
   return raw as HintMap;
 }
 
-export async function getImportHint(accountId: string): Promise<ImportHint> {
-  const h = (await readHints())[accountId] ?? {};
+async function readHints(): Promise<HintMap> {
+  return hintsOf((await chrome.storage.local.get(HINT_KEY))[HINT_KEY]);
+}
+
+/** 読み込み済みの記録から、1 つのアカウントの件数を取り出す */
+function hintOf(hints: HintMap, accountId: string): ImportHint {
+  const h = hints[accountId] ?? {};
   return { pending: Number(h.pending) || 0, dismissed: Number(h.dismissed) || 0 };
 }
 
-/** 観測した件数を記録する。件数が減ったら (取り込んだ等)、閉じた時点の件数も下げて、次の増加で再び案内できるようにする */
-export async function recordPending(accountId: string, pending: number): Promise<void> {
-  const h = await getImportHint(accountId);
-  if (h.pending === pending && h.dismissed <= pending) return;
-  await chrome.storage.local.set({ [HINT_KEY]: { ...(await readHints()), [accountId]: { pending, dismissed: Math.min(h.dismissed, pending) } } });
+export async function getImportHint(accountId: string): Promise<ImportHint> {
+  return hintOf(await readHints(), accountId);
 }
 
-export async function dismissImportHint(accountId: string): Promise<void> {
-  const h = await getImportHint(accountId);
-  await chrome.storage.local.set({ [HINT_KEY]: { ...(await readHints()), [accountId]: { ...h, dismissed: h.pending } } });
+/** 観測した件数を記録する。件数が減ったら (取り込んだ等)、閉じた時点の件数も下げて、次の増加で再び案内できるようにする */
+export function recordPending(accountId: string, pending: number): Promise<void> {
+  return updateHints(accountId, (h) => (
+    h.pending === pending && h.dismissed <= pending ? null : { pending, dismissed: Math.min(h.dismissed, pending) }
+  ));
+}
+
+export function dismissImportHint(accountId: string): Promise<void> {
+  return updateHints(accountId, (h) => ({ ...h, dismissed: h.pending }));
+}
+
+/**
+ * 1 つのアカウントの案内の記録を書き換える (null なら書かない)。記録は全アカウント分を 1 つのキーに丸ごと書くので、
+ * 読み出しから書き込みまでを設定と同じ排他の中で行い、その間に書かれた別のアカウントの記録を古い値で消さない
+ */
+function updateHints(accountId: string, next: (h: ImportHint) => ImportHint | null): Promise<void> {
+  return withSettingsLock(async () => {
+    const hints = await readHints();
+    const value = next(hintOf(hints, accountId));
+    if (value) await chrome.storage.local.set({ [HINT_KEY]: { ...hints, [accountId]: value } });
+  });
 }
 
 export const shouldShowImportHint = (h: ImportHint): boolean => h.pending > h.dismissed;
@@ -436,7 +498,10 @@ export async function resetSettings(): Promise<SettingsBackup> {
   return withSettingsLock(async () => {
     const saved = await chrome.storage.local.get([KEY, MCP_KEY, HINT_KEY]);
     const backup: SettingsBackup = { settings: saved[KEY], hints: saved[HINT_KEY], mcp: saved[MCP_KEY] };
-    const cleared = Object.fromEntries(Object.entries(await readHints()).map(([id, h]) => [id, { pending: Number(h.pending) || 0, dismissed: 0 }]));
+    // 記録はバックアップと同じ 1 回の読み出しから作る
+    const cleared = Object.fromEntries(
+      Object.entries(hintsOf(saved[HINT_KEY])).map(([id, h]) => [id, { pending: Number(h.pending) || 0, dismissed: 0 }]),
+    );
     await chrome.storage.local.set({
       [KEY]: { ...DEFAULT_SETTINGS },
       [MCP_KEY]: pickMcp(DEFAULT_SETTINGS),

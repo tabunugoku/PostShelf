@@ -392,6 +392,17 @@ export class AutoCollector {
     this.saved = null; // 取り込みの開始のときに、保存済みの ID を 1 回読む
   }
 
+  /**
+   * 終わった・止めた・閉じたあとに、作業用の大きな集合を手放す (長く開いたタブに残さない。次の開始は resetPass で作り直す)。
+   * seq は、最終保存 (flush) が末尾の 1 件だけに整理済みなので、ここでは触らない。
+   */
+  private releaseWork(): void {
+    this.seen = new Set();
+    this.vanishAttempts.clear();
+    this.saved = null;
+    this.recent = [];
+  }
+
   private guard(): CollectReason | null {
     const s = this.state!;
     if (!this.d.pageOk()) return 'page';
@@ -740,6 +751,7 @@ export class AutoCollector {
     if (['stopped', 'done'].includes(s.status)) return;
     await this.flush(true);
     this.positions.clear();
+    this.releaseWork();
     s.status = 'stopped';
     this.timedOut.clear();
     s.reason = 'user';
@@ -753,6 +765,7 @@ export class AutoCollector {
     this.token++;
     await this.flush(true);
     this.positions.clear();
+    this.releaseWork();
     s.status = 'done';
     this.timedOut.clear();
     s.reason = undefined;
@@ -764,6 +777,7 @@ export class AutoCollector {
   dismiss(): void {
     if (this.state && ['stopped', 'done'].includes(this.state.status)) {
       this.state = null;
+      this.releaseWork();
       this.emit(false);
       void this.d.clearRun().catch(() => {}); // 終わった状態は、保存してある記録も消す (管理画面で開き直しても出ない)
     }

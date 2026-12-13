@@ -10,7 +10,7 @@ import {
   type PatchBookmarkResult,
   type RemoveBookmarkResult,
 } from '../shared/storage';
-import { displayName, isBuiltinFolder } from '../shared/models';
+import { isBuiltinFolder } from '../shared/models';
 import { xTheme } from './theme';
 import { createFolderPicker, divider, iconButton } from '../shared/folderPicker';
 import { setNativeBookmark } from './native';
@@ -181,10 +181,17 @@ export function ensureIconCss(): void {
 }
 
 let stopTracking: (() => void) | undefined;
+/** 開いているポップオーバーの画面とキューの鍵。閉じるときにキューから画面への参照を切る */
+let activeView: { key: string; view: PopoverView } | undefined;
 
 function closePopovers(): void {
   stopTracking?.();
   stopTracking = undefined;
+  if (activeView) {
+    const queue = postQueues.get(activeView.key);
+    if (queue?.view === activeView.view) queue.view = undefined;
+    activeView = undefined;
+  }
   document.querySelectorAll(`.${POP_CLASS}`).forEach((p) => p.remove());
 }
 
@@ -402,6 +409,7 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
     },
   };
   if (existingQueue) existingQueue.view = view;
+  activeView = { key: queueKey, view };
 
   const initQueueState = (queue: PostQueue) => {
     queue.view = view;
@@ -412,6 +420,8 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   };
 
   const save = (delta?: { added: string[]; removed: string[] }) => {
+    // キューを作る前に確かめる。閉じたあとに残る postQueues の項目 (デタッチ済みの画面への参照) を作らないため
+    if (getCurrentAccount()?.id !== account?.id) return closePopovers(); // 開いている間にアカウントが切り替わった
     const queue = getPostQueue(queueKey);
     initQueueState(queue);
     // 削除が進行中・待機中の間は後続のチェック入力を受け付けない (削除後にポストを再作成させない)
@@ -419,7 +429,6 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
       rebuildSelection();
       return;
     }
-    if (getCurrentAccount()?.id !== account?.id) return closePopovers(); // 開いている間にアカウントが切り替わった
     const added = delta ? delta.added : [...selected].filter((id) => !chosen.has(id));
     const removed = delta ? delta.removed : [...chosen].filter((id) => !selected.has(id));
     chosen = new Set(selected);
@@ -461,10 +470,10 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   };
   showUnsave(isSaved);
   unsave.addEventListener('click', () => {
+    if (getCurrentAccount()?.id !== account?.id) return closePopovers(); // 開いたあとにアカウントが切り替わった: 新しいアカウントの保存を消さない
     const queue = getPostQueue(queueKey);
     initQueueState(queue);
     if (queue.removing) return;
-    if (getCurrentAccount()?.id !== account?.id) return closePopovers(); // 開いたあとにアカウントが切り替わった: 新しいアカウントの保存を消さない
     queue.removing = true;
     const removeOp: PostQueueOp = {
       kind: 'remove',
@@ -628,6 +637,24 @@ function trackPopover(pop: HTMLElement, article: Element, anchor: HTMLElement, t
   const placement = position(pop, anchor.getBoundingClientRect());
   let pendingFrame: number | null = null;
   let resizePending = false;
+  // 上部・下部の高さは、開いたときと、それらの大きさが変わったときだけ測る (スクロールの毎フレームで測り直さない)。
+  // ResizeObserver が無い環境では、従来どおり毎回測る。
+  let cachedMinimum: number | null = null;
+  const chromeObserver = typeof ResizeObserver === 'undefined'
+    ? undefined
+    : new ResizeObserver(() => {
+      cachedMinimum = null;
+    });
+  if (chromeObserver) {
+    for (const part of pop.querySelectorAll('.postshelf-account, [data-picker-header], [data-popover-footer]')) {
+      chromeObserver.observe(part);
+    }
+  }
+  const currentMinimum = () => {
+    if (!chromeObserver) return minimumHeight(pop);
+    cachedMinimum ??= minimumHeight(pop);
+    return cachedMinimum;
+  };
   const update = () => {
     pendingFrame = null;
     const recenter = resizePending;
@@ -646,7 +673,7 @@ function trackPopover(pop: HTMLElement, article: Element, anchor: HTMLElement, t
       return;
     }
     if (placement.side !== 'center') {
-      const threshold = Math.min(minimumHeight(pop), placement.naturalHeight);
+      const threshold = Math.min(currentMinimum(), placement.naturalHeight);
       if (availableHeight(placement.side, r, vh) < threshold) {
         closePopovers();
         return;
@@ -659,6 +686,7 @@ function trackPopover(pop: HTMLElement, article: Element, anchor: HTMLElement, t
   };
   const onResize = () => {
     // 同じフレームに scroll も来ても、中央メニューの再配置を取りこぼさない。
+    cachedMinimum = null; // 幅が変わると、上部・下部の折り返しで高さも変わる
     resizePending = true;
     schedule();
   };
@@ -667,16 +695,20 @@ function trackPopover(pop: HTMLElement, article: Element, anchor: HTMLElement, t
   stopTracking = () => {
     window.removeEventListener('scroll', schedule, true);
     window.removeEventListener('resize', onResize);
+    chromeObserver?.disconnect();
     if (pendingFrame !== null) window.cancelAnimationFrame(pendingFrame);
   };
 }
 
 export function installGlobalHandlers(): void {
   subscribeAccount(() => closePopovers()); // アカウントが切り替わったら閉じる (開き直すと新しいアカウントで開く)
+  // 開いているポップオーバーが無いときは、クリック・キー入力のたびに DOM を探さず即座に戻る
   document.addEventListener('click', (e) => {
+    if (!stopTracking) return;
     if (!(e.target as Element)?.closest?.(`.${POP_CLASS}`)) closePopovers();
   });
   document.addEventListener('keydown', (e) => {
+    if (!stopTracking) return;
     if (e.key === 'Escape') closePopovers();
   });
 }

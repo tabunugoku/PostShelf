@@ -35,8 +35,16 @@ const applyMode = (mode: ActionMode): Promise<void> => {
     throw error;
   });
 };
+// 読み出しと反映の途中に届いた起動イベント (コールド起動時の onInstalled / onStartup など) は、同じ処理を共有して重ねない。
+// 終わったあとの起動イベントは、同じ値でも必ず反映し直す (通知を経ずに変わった保存値や、ブラウザ側で失われた状態に備える)
+let applying: Promise<void> | undefined;
 const apply = () => {
-  void getSettings().then((s) => applyMode(s.actionMode)).catch(() => {});
+  applying ??= getSettings()
+    .then((s) => applyMode(s.actionMode))
+    .catch(() => {})
+    .finally(() => {
+      applying = undefined;
+    });
 };
 apply();
 chrome.runtime.onInstalled.addListener(apply);
@@ -79,6 +87,16 @@ function requestFullText(
 /** 管理画面から来る AI エージェント連携の制御メッセージ */
 const MCP_CONTROL_TYPES: readonly unknown[] = ['mcpStatus', 'mcpConnect', 'mcpDisconnect', 'mcpRotateToken'];
 
+let trustedPages: { pageUrls: string[]; selfOrigin: string } | undefined;
+/** 制御メッセージを受けてよいページの URL と自分のオリジン。拡張の ID は実行中に変わらないので、最初の 1 回だけ求める */
+function controlPages(): { pageUrls: string[]; selfOrigin: string } {
+  trustedPages ??= {
+    pageUrls: [chrome.runtime.getURL('manager.html'), chrome.runtime.getURL('sidepanel.html')],
+    selfOrigin: chrome.runtime.getURL('').replace(/\/$/, ''),
+  };
+  return trustedPages;
+}
+
 /** 管理画面の接続の制御。結果には、今の接続の状態 (トークンを含む) を付けて返す */
 async function handleMcpControl(type: string, force: boolean): Promise<Record<string, unknown>> {
   // force は、管理画面の「つなぎ直す」の明示クリックだけが付ける (既定は、つながっていれば何もしない)
@@ -94,8 +112,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const mcpType = msg?.type;
   if (MCP_CONTROL_TYPES.includes(mcpType)) {
     // 管理画面とサイドパネルからだけ受ける。それ以外には、トークンも接続の状態も返さない (src/background/mcpsender.ts)
-    const pageUrls = [chrome.runtime.getURL('manager.html'), chrome.runtime.getURL('sidepanel.html')];
-    const selfOrigin = chrome.runtime.getURL('').replace(/\/$/, '');
+    const { pageUrls, selfOrigin } = controlPages();
     if (!isTrustedControlSender(sender, chrome.runtime.id, pageUrls, selfOrigin)) {
       sendResponse({ ok: false, error: 'forbidden' });
       return false;

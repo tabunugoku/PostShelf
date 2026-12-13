@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { MCP_MAX_PORT, MCP_MIN_PORT } from '../../src/shared/mcpprotocol.js';
 import { CHALLENGE_HEADER, challengeProof, PROOF_HEADER } from './challenge.js';
-import { listRuntimes, readConfig, type RuntimeInfo } from './config.js';
+import { isProcessAlive, listRuntimes, readConfig, type RuntimeInfo } from './config.js';
 import { MCP_PATH } from './http.js';
 import { errorCodeSuffix } from './native.js';
 
@@ -165,7 +165,10 @@ function exchange(agent: Agent, port: number, ex: Exchange): Promise<RawResponse
         });
         res.on('error', (error) => finish(() => reject(error)));
         res.on('end', () => {
-          const body = Buffer.concat(chunks).toString('utf8');
+          // 上限超えで拒否したあとは、size が chunks の合計と一致しないので連結しない
+          if (settled) return;
+          // 合計の長さを渡し、連結の前に全体の長さを数え直させない
+          const body = Buffer.concat(chunks, size).toString('utf8');
           finish(() => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
         });
       },
@@ -265,15 +268,6 @@ export function isValidPort(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= MCP_MIN_PORT && value <= MCP_MAX_PORT;
 }
 
-/** pid が生きているか。権限が足りず確認できない (EPERM) 場合は、生きているものとして扱う */
-export function isProcessAliveDefault(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
 
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -377,7 +371,8 @@ export async function runStdioRelay(deps: StdioDeps): Promise<void> {
   const post = deps.postJson ?? postToLocalHost;
   const timeoutMs = deps.timeoutMs ?? RELAY_TIMEOUT_MS;
   const maxBodyBytes = deps.maxBodyBytes ?? MAX_RELAY_BODY_BYTES;
-  const isAlive = deps.isProcessAlive ?? isProcessAliveDefault;
+  // 既定の判定 (EPERM は生きているものとする) は、設定のロックの回収と共通の config.ts の関数を使う
+  const isAlive = deps.isProcessAlive ?? isProcessAlive;
   const isRefused = deps.isRefused ?? isPortRefusedDefault;
   const verifyProof = deps.verifyProof
     ?? ((port: number, instanceId: string, token: string) => probeHostProofDefault(port, instanceId, token, timeoutMs));

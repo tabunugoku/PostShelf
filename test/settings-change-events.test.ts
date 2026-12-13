@@ -7,13 +7,13 @@ let data: Record<string, unknown>;
 beforeEach(() => { data = installChromeMock(); });
 afterEach(() => vi.restoreAllMocks());
 
-it('設定の通知は購読者ごとに保存領域を読み直す', async () => {
+it('設定の通知は購読者が何人でも保存領域を 1 回だけ読み直して全員に配る', async () => {
   const callbacks = [vi.fn(), vi.fn(), vi.fn()];
   const unwatch = callbacks.map((cb) => onSettingsChanged(cb));
   const get = vi.spyOn(chrome.storage.local, 'get');
   await chrome.storage.local.set({ settings: { buttonMode: 'replace', sidebarWidth: 300 } });
-  await vi.waitFor(() => expect(callbacks[0]).toHaveBeenCalledTimes(1));
-  expect(get).toHaveBeenCalledTimes(3);
+  await vi.waitFor(() => expect(callbacks[2]).toHaveBeenCalledTimes(1));
+  expect(get).toHaveBeenCalledExactlyOnceWith(['settings', 'mcpSettings']);
   for (const cb of callbacks) {
     expect(cb).toHaveBeenCalledTimes(1);
     expect(cb).toHaveBeenCalledWith({ ...DEFAULT_SETTINGS, buttonMode: 'replace', sidebarWidth: 300 });

@@ -540,5 +540,7 @@ async function downloadJson(make: typeof exportData): Promise<void> {
   a.href = URL.createObjectURL(blob);
   a.download = `postshelf-${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
-  URL.revokeObjectURL(a.href);
+  // 同期で解放すると、大きなバックアップはダウンロードの読み込み前に URL が消えて欠けることがある。しばらく待ってから解放する
+  const href = a.href;
+  setTimeout(() => URL.revokeObjectURL(href), 60_000);
 }

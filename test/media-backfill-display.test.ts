@@ -62,6 +62,10 @@ it('checks a saved post once per display, reuses IDs for 30 seconds and resets o
   expect(r.savedIds).toHaveBeenCalledTimes(1);
   r.time(MEDIA_VIEWS_MAX_AGE_MS);
   await r.w.update();
+  // 画面の ID がすべて確認済み (未保存を含む) なので、期限が過ぎても読み直さない
+  expect(r.savedIds).toHaveBeenCalledTimes(1);
+  r.w.invalidate();
+  await r.w.update();
   expect(r.savedIds).toHaveBeenCalledTimes(2);
 });
 

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { watch, type FSWatcher } from 'node:fs';
 import type { Readable } from 'node:stream';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import {
   isValidMcpProfileId,
   MCP_MAX_PORT,
@@ -33,6 +34,18 @@ const SERVER_VERSION = '2.0.2';
  * ツール入力に含めてよい配列要素の総数の上限 (SDK が検査する)。add_to_folders の tweetIds 500 件と folderIds 100 件が通る値
  */
 const MAX_TOOL_INPUT_ELEMENTS = 2048;
+
+/**
+ * MCP サーバーが使う JSON Schema の検査器。McpServer は要求ごとに作るので、省略すると毎回 Ajv を作り直し、
+ * ajv-formats も登録し直す。プロセスで 1 つだけ作って共有する。
+ * SDK (1.32) のサーバーがこれを使うのはエリシテーション (elicitInput) だけで、このホストは使わないため、
+ * 共有しても検査済みのスキーマは溜まらない。stdio などホスト以外の起動で作らないよう、最初の要求で作る
+ */
+let sharedJsonSchemaValidator: AjvJsonSchemaValidator | undefined;
+const jsonSchemaValidator = (): AjvJsonSchemaValidator => {
+  sharedJsonSchemaValidator ??= new AjvJsonSchemaValidator();
+  return sharedJsonSchemaValidator;
+};
 
 /** Tailscale の状態を見直す間隔 (ms)。後から接続した Tailscale の IP を拾うため */
 const TAILSCALE_RECHECK_MS = 30_000;
@@ -226,7 +239,7 @@ export function runNativeHost(deps: HostDeps): Promise<void> {
   const createMcpServer = (context: RequestContext) => {
     const server = new McpServer(
       { name: SERVER_NAME, version: SERVER_VERSION },
-      { maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS },
+      { maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS, jsonSchemaValidator: jsonSchemaValidator() },
     );
     registerTools(server, rpc, context);
     return server;

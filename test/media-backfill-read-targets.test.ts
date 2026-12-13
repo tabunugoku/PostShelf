@@ -89,10 +89,11 @@ it('TTL と invalidate の読み直し条件を保つ', async () => {
     expect(context.fillViews).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(MEDIA_VIEWS_MAX_AGE_MS);
     await context.watcher.update();
-    expect(context.fillViews).toHaveBeenCalledTimes(2);
+    // 画面の ID がすべて確認済み (未保存を含む) なので、期限が過ぎても読み直さない
+    expect(context.fillViews).toHaveBeenCalledTimes(1);
     context.watcher.invalidate();
     await context.watcher.update();
-    expect(context.fillViews).toHaveBeenCalledTimes(3);
+    expect(context.fillViews).toHaveBeenCalledTimes(2);
   } finally {
     vi.useRealTimers();
   }

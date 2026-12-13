@@ -1,7 +1,7 @@
 import { initAccount } from './account';
 import { initButtons } from './buttons';
 import { initHealth } from './health';
-import { ensureCollectButton, pathListeners, scheduleCollectRefresh, watchCollectData, watchPath } from './collect';
+import { ensureCollectButton, isAutoPanelShown, pathListeners, scheduleCollectRefresh, watchCollectData, watchPath } from './collect';
 import { handleCollectCommand, installAutoCollect } from './autocollect';
 import { AutoCollectPanel } from './autocollectPanel';
 import { installMessageHandler } from './messages';
@@ -27,7 +27,12 @@ watchBody(() => {
 }, true);
 
 // ブックマークの自動取り込み (v15)。確認ダイアログで同意して始めたときだけ動く (src/content/autocollect.ts)
-const autoCollector = installAutoCollect((s) => panel.update(s));
+const autoCollector = installAutoCollect((s) => {
+  const wasShown = isAutoPanelShown();
+  panel.update(s);
+  // パネルの間は取り込みボタンの件数を数えていないので、閉じたら数え直す
+  if (wasShown && !isAutoPanelShown()) scheduleCollectRefresh();
+});
 const panel = new AutoCollectPanel(autoCollector, (hash) => void chrome.runtime?.sendMessage?.({ type: 'openManager', ...(hash ? { hash } : {}) }));
 pathListeners.add(() => {
   panel.update(autoCollector.state);

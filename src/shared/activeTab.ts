@@ -20,13 +20,29 @@ async function current(): Promise<ActivePost | null> {
 
 /** アクティブタブが x.com のポスト (/status/...) のときだけ値が入る。タブの切替・URL 変更に追従。解除関数を返す */
 export function watchActivePost(cb: (p: ActivePost | null) => void): () => void {
-  const update = () => void current().then(cb).catch(() => cb(null));
+  let delivered = false;
+  let last: ActivePost | null = null;
+  // 同じタブの同じポスト (または同じ「ポストではない」状態) は、続けて通知しない
+  const deliver = (p: ActivePost | null) => {
+    if (delivered && last?.tabId === p?.tabId && last?.tweetId === p?.tweetId) return;
+    delivered = true;
+    last = p;
+    cb(p);
+  };
+  const update = () => void current().then(deliver).catch(() => deliver(null));
+  // favicon・audible・読み込み途中などの変化と、裏のタブの変化では問い合わせない。
+  // 引数の無い呼び出し (テストの模擬など) は、これまでどおり問い合わせる
+  const onUpdated = (_tabId?: number, changeInfo?: { url?: string; status?: string }, tab?: { active?: boolean }) => {
+    if (tab && !tab.active) return;
+    if (changeInfo && changeInfo.url === undefined && changeInfo.status !== 'complete') return;
+    update();
+  };
   update();
   chrome.tabs?.onActivated?.addListener(update);
-  chrome.tabs?.onUpdated?.addListener(update);
+  chrome.tabs?.onUpdated?.addListener(onUpdated);
   return () => {
     chrome.tabs?.onActivated?.removeListener(update);
-    chrome.tabs?.onUpdated?.removeListener(update);
+    chrome.tabs?.onUpdated?.removeListener(onUpdated);
   };
 }
 

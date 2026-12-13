@@ -135,7 +135,7 @@ it('最初の通知が無いインライン要素でも挿入直後に 42px・26
   expect([btn.style.width, btn.style.height, btn.style.fontSize]).toEqual(['42px', '42px', '26px']);
 });
 
-it.each([true, false])('全件挿入して測定してから寸法を反映する (ResizeObserver: %s)', async (hasObserver) => {
+it.each([true, false])('挿入の前に全件を測定し、寸法を反映した状態で挿入する (ResizeObserver: %s)', async (hasObserver) => {
   notifyOnObserve = false;
   if (!hasObserver) vi.stubGlobal('ResizeObserver', undefined);
   const { injectButtons } = await import('../src/content/buttons');
@@ -150,16 +150,13 @@ it.each([true, false])('全件挿入して測定してから寸法を反映す�
     });
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     events.push('read');
-    const buttons = document.querySelectorAll<HTMLElement>('[data-postshelf-btn]');
-    expect(buttons).toHaveLength(2);
-    // 最後の測定まで、新規ボタンの寸法を書き換えない。
-    expect([...buttons].map((btn) => [btn.style.height, btn.style.fontSize]))
-      .toEqual([['34px', '19px'], ['34px', '19px']]);
+    // 測定が終わるまで、ボタンは 1 つも挿入しない (測定のたびに再計算を起こさないため)。
+    expect(document.querySelectorAll('[data-postshelf-btn]')).toHaveLength(0);
     const size = this.tagName === 'svg' ? 26 : 0;
     return { height: size, width: size } as DOMRect;
   });
   injectButtons();
-  expect(events).toEqual(['insert', 'insert', 'read', 'read', 'read', 'read']);
+  expect(events).toEqual(['read', 'read', 'read', 'read', 'insert', 'insert']);
   const buttons = articles.map((el) => el.querySelector<HTMLElement>('[data-postshelf-btn]')!);
   expect(buttons.map((btn) => [btn.style.width, btn.style.height, btn.style.fontSize]))
     .toEqual([['42px', '42px', '26px'], ['42px', '42px', '26px']]);

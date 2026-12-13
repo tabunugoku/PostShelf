@@ -6,15 +6,51 @@ export const MAX_FOLDER_DEPTH = 3;
 /** 組み込みフォルダ (すべて・未分類) ではない、ユーザーのフォルダか */
 const user = (id: string) => id !== ALL_FOLDER_ID && id !== INBOX_ID;
 
-/** 親子の関係は、同じアカウントの中だけで結ぶ。壊れた親の参照は、1 段目として扱う。祖先を、1 段目から順に返す */
-export function ancestors(folders: readonly Folder[], id: string): Folder[] {
-  const f = folders.find((f) => f.id === id);
+/** ID から、その ID のフォルダを (配列の順に) 引く表。ID が重複していても、配列で最初に条件に合うものを選べるようにする */
+type FolderIndex = ReadonlyMap<string, readonly Folder[]>;
+
+function indexFolders(folders: readonly Folder[]): FolderIndex {
+  const index = new Map<string, Folder[]>();
+  for (const f of folders) {
+    const list = index.get(f.id);
+    if (list) list.push(f);
+    else index.set(f.id, [f]);
+  }
+  return index;
+}
+
+const firstOf = (index: FolderIndex, id: string): Folder | undefined => index.get(id)?.[0];
+
+/** 同じアカウントの、ユーザーのフォルダ (親として辿れるもの) */
+const parentOf = (index: FolderIndex, id: string, accountId: string | undefined): Folder | undefined =>
+  index.get(id)?.find((p) => p.accountId === accountId && user(p.id));
+
+function ancestorsIn(index: FolderIndex, id: string): Folder[] {
+  const f = firstOf(index, id);
   if (!f) return [];
   const seen = new Set([id]);
   const out: Folder[] = [];
   let parent = f.parentId;
   while (parent && !seen.has(parent)) {
-    const p = folders.find((p) => p.id === parent && p.accountId === f.accountId && user(p.id));
+    const p = parentOf(index, parent, f.accountId);
+    if (!p) break;
+    seen.add(parent);
+    out.unshift(p);
+    parent = p.parentId;
+  }
+  return out;
+}
+
+/** 親子の関係は、同じアカウントの中だけで結ぶ。壊れた親の参照は、1 段目として扱う。祖先を、1 段目から順に返す */
+export function ancestors(folders: readonly Folder[], id: string): Folder[] {
+  // 単発の呼び出しで Map を作ると小さな配列でかえって遅いため、ここでは直接探索する (一括処理は ancestorsIn / Resolver を使う)
+  const f = folders.find((item) => item.id === id);
+  if (!f) return [];
+  const seen = new Set([id]);
+  const out: Folder[] = [];
+  let parent = f.parentId;
+  while (parent && !seen.has(parent)) {
+    const p = folders.find((item) => item.id === parent && item.accountId === f.accountId && user(item.id));
     if (!p) break;
     seen.add(parent);
     out.unshift(p);
@@ -26,10 +62,13 @@ export function ancestors(folders: readonly Folder[], id: string): Folder[] {
 /** フォルダの段数 (1 段目 = 1) */
 export const folderDepth = (folders: readonly Folder[], id: string): number => ancestors(folders, id).length + 1;
 
-/** 子・孫のフォルダすべて */
-export function descendants(folders: readonly Folder[], id: string): Folder[] {
-  return folders.filter((f) => f.id !== id && ancestors(folders, f.id).some((p) => p.id === id));
+function descendantsIn(folders: readonly Folder[], index: FolderIndex, id: string): Folder[] {
+  return folders.filter((f) => f.id !== id && ancestorsIn(index, f.id).some((p) => p.id === id));
 }
+
+/** 子・孫のフォルダすべて */
+export const descendants = (folders: readonly Folder[], id: string): Folder[] =>
+  descendantsIn(folders, indexFolders(folders), id);
 
 /** ancestors と同じ親の規則で、全フォルダの子孫 ID の対応表を作る */
 export function descendantsMap(folders: readonly Folder[]): ReadonlyMap<string, ReadonlySet<string>> {
@@ -60,17 +99,18 @@ export function canParent(
   parentId: string | null | undefined,
   accountId?: string,
 ): boolean {
-  const f = id ? folders.find((f) => f.id === id) : undefined;
+  const index = indexFolders(folders);
+  const depthOf = (target: string): number => ancestorsIn(index, target).length + 1;
+  const f = id ? firstOf(index, id) : undefined;
   if (id && (!f || !user(id))) return false;
   if (!parentId) return true;
-  const p = folders.find((f) => f.id === parentId);
+  const p = firstOf(index, parentId);
   if (!p || !user(p.id) || parentId === id || p.accountId !== (f?.accountId ?? accountId)) return false;
-  if (id && descendants(folders, id).some((f) => f.id === parentId)) return false;
+  const below = f ? descendantsIn(folders, index, f.id) : [];
+  if (below.some((c) => c.id === parentId)) return false;
   // 動かすフォルダ自身を含む、その下の段の数
-  const height = f
-    ? Math.max(folderDepth(folders, f.id), ...descendants(folders, f.id).map((c) => folderDepth(folders, c.id))) - folderDepth(folders, f.id) + 1
-    : 1;
-  return folderDepth(folders, parentId) + height <= MAX_FOLDER_DEPTH;
+  const height = f ? Math.max(depthOf(f.id), ...below.map((c) => depthOf(c.id))) - depthOf(f.id) + 1 : 1;
+  return depthOf(parentId) + height <= MAX_FOLDER_DEPTH;
 }
 
 export interface FolderRow {
@@ -83,15 +123,28 @@ export interface FolderRow {
 export function flattenFolders(folders: readonly Folder[], collapsed: ReadonlySet<string> = new Set()): FolderRow[] {
   const out: FolderRow[] = [];
   const visited = new Set<string>();
+  // 親の ID ごとの子の一覧 (配列の順)。同じアカウントの子だけを、歩くときに選ぶ
+  const childrenByParent = new Map<string, Folder[]>();
+  // 親が実在するかの判定用 (アカウントと ID の組)
+  const existing = new Set<string>();
+  for (const f of folders) {
+    existing.add(`${f.accountId}\u0000${f.id}`);
+    if (typeof f.parentId !== 'string') continue;
+    const list = childrenByParent.get(f.parentId);
+    if (list) list.push(f);
+    else childrenByParent.set(f.parentId, [f]);
+  }
   const walk = (f: Folder, depth: number) => {
     if (visited.has(f.id)) return;
     visited.add(f.id);
-    const children = folders.filter((c) => c.parentId === f.id && c.accountId === f.accountId).sort((a, b) => a.order - b.order);
+    const children = (childrenByParent.get(f.id) ?? [])
+      .filter((c) => c.accountId === f.accountId)
+      .sort((a, b) => a.order - b.order);
     out.push({ folder: f, depth, hasChildren: children.length > 0 });
     if (!collapsed.has(f.id)) children.forEach((c) => walk(c, depth + 1));
   };
   folders
-    .filter((f) => !f.parentId || !folders.some((p) => p.id === f.parentId && p.accountId === f.accountId))
+    .filter((f) => !f.parentId || !existing.has(`${f.accountId}\u0000${f.parentId}`))
     .sort((a, b) => a.order - b.order)
     .forEach((f) => walk(f, 1));
   return out;
@@ -106,7 +159,8 @@ export function withAncestors(ids: readonly string[], folders: readonly Folder[]
 
 /** 所属先に祖先を補う関数を作る。一括操作中は同じ木の祖先表を使い回す */
 export function withAncestorResolver(folders: readonly Folder[]): (ids: readonly string[]) => string[] {
-  const ancestorIds = new Map(folders.map((f) => [f.id, ancestors(folders, f.id).map((p) => p.id)]));
+  const index = indexFolders(folders);
+  const ancestorIds = new Map(folders.map((f) => [f.id, ancestorsIn(index, f.id).map((p) => p.id)]));
   return (ids) => {
     const real = [...new Set(ids.filter((id) => user(id)))];
     if (!real.length) return [INBOX_ID];
@@ -139,6 +193,7 @@ export const folderPath = (folders: readonly Folder[], id: string, separator = '
  * 親が無い・別アカウント・組み込み・4 段目以降のものは、parentId を外す。
  */
 export function sanitizeParents(folders: Folder[]): Folder[] {
+  const index = indexFolders(folders);
   return folders.map((f) => {
     const next = { ...f };
     let p = f;
@@ -146,7 +201,7 @@ export function sanitizeParents(folders: Folder[]): Folder[] {
     let depth = 1;
     let valid = user(f.id);
     while (p.parentId && valid) {
-      const parent = folders.find((c) => c.id === p.parentId && c.accountId === f.accountId);
+      const parent = index.get(p.parentId)?.find((c) => c.accountId === f.accountId);
       if (!parent || !user(parent.id) || seen.has(parent.id) || ++depth > MAX_FOLDER_DEPTH) {
         valid = false;
         break;
@@ -170,7 +225,8 @@ export function memberFoldersInTreeOrder(folders: readonly Folder[], ids: readon
 /** 所属先のうち、自分より下に別の所属先を持たないものだけ (いちばん下のフォルダ)。保存している所属は変えない */
 export function leafMemberFolders(folders: readonly Folder[], ids: readonly string[]): Folder[] {
   const ordered = memberFoldersInTreeOrder(folders, ids);
-  const parents = new Set(ordered.flatMap((f) => ancestors(folders, f.id).map((p) => p.id)));
+  const index = indexFolders(folders);
+  const parents = new Set(ordered.flatMap((f) => ancestorsIn(index, f.id).map((p) => p.id)));
   return ordered.filter((f) => !parents.has(f.id));
 }
 
@@ -224,10 +280,17 @@ export const withoutDeletedFolders = (ids: readonly string[], removedIds: Readon
  */
 export function leafMemberResolver(folders: readonly Folder[]): (ids: readonly string[]) => Folder[] {
   const treeOrder = flattenFolders(folders).map((row) => row.folder);
-  const ancestorIds = new Map(folders.map((f) => [f.id, ancestors(folders, f.id).map((p) => p.id)]));
+  // 木の順番は ID から引く。ポストごとに木全体を走査せず、所属先の数だけで解決する
+  const orderIndex = new Map(treeOrder.map((f, i) => [f.id, i]));
+  const index = indexFolders(folders);
+  const ancestorIds = new Map(folders.map((f) => [f.id, ancestorsIn(index, f.id).map((p) => p.id)]));
   return (ids) => {
-    const members = new Set(ids);
-    const ordered = treeOrder.filter((f) => members.has(f.id));
+    const positions = new Set<number>();
+    for (const id of ids) {
+      const position = orderIndex.get(id);
+      if (position !== undefined) positions.add(position);
+    }
+    const ordered = [...positions].sort((a, b) => a - b).map((position) => treeOrder[position]);
     const parents = new Set(ordered.flatMap((f) => ancestorIds.get(f.id) ?? []));
     return ordered.filter((f) => !parents.has(f.id));
   };

@@ -2,7 +2,7 @@ import { isBookmarksPath, queryAllFirst } from '../shared/selectors';
 import { t } from '../shared/strings';
 import { addCollected, getSavedIds, onDataChanged } from '../shared/storage';
 import { requestCache, requestFullTextBatch } from '../shared/cacheRequest';
-import { getSettings, onSettingsChanged, recordPending } from '../shared/settings';
+import { getSettings, onSettingsChanged, recordPending, type Settings } from '../shared/settings';
 import { closeAutoCollectDialog, openAutoCollectDialog } from './autocollectDialog';
 import { xTheme } from './theme';
 import { getCurrentAccount, subscribeAccount } from './account';
@@ -49,7 +49,7 @@ async function cachedSavedIds(account: string): Promise<Set<string>> {
 export async function refreshCollectButton(): Promise<void> {
   const sequence = ++refreshSequence;
   const btn = document.querySelector<HTMLButtonElement>('.postshelf-collect');
-  if (!btn || flashing) return;
+  if (!btn || flashing || isAutoPanelShown()) return;
   const account = getCurrentAccount();
   if (!account) {
     // アカウントを判定できないときは、どのアカウントのデータか分からないので取り込まない
@@ -67,7 +67,7 @@ export async function refreshCollectButton(): Promise<void> {
   const entry = savedCache;
   const savedIds = await reading;
   // より後の更新と、待機中のキャッシュ破棄・取り込み完了表示を優先する。
-  if (sequence !== refreshSequence || savedCache !== entry || flashing) return;
+  if (sequence !== refreshSequence || savedCache !== entry || flashing || isAutoPanelShown()) return;
   const n = [...visibleIds].filter((id) => !savedIds.has(id)).length;
   if (account.id !== getCurrentAccount()?.id) return;
   // manager の取り込み案内バナー用に、最後に観測した件数を残す (アカウントごと)
@@ -137,16 +137,23 @@ export function ensureCollectButton(): void {
 }
 
 /** 設定「自動取り込みを使う」がオフなら、開始のボタンを出さない */
-export async function refreshAutoButton(): Promise<void> {
+export async function refreshAutoButton(loaded?: Settings): Promise<void> {
   const auto = document.querySelector<HTMLElement>('.postshelf-autocollect');
   if (!auto) return;
-  const on = (await getSettings()).autoCollect.enabled && !!getCurrentAccount();
+  const settings = loaded ?? await getSettings();
+  const on = settings.autoCollect.enabled && !!getCurrentAccount();
   auto.style.display = on ? '' : 'none';
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 /** DOM の変化 (スクロールで増えたポスト) に合わせて件数を更新する。連続変化は 300ms にまとめる */
 export function scheduleCollectRefresh(): void {
+  // ブックマーク一覧以外では、取り込みボタンが残っていないかぎり、毎回の変化で何も探さない
+  if (!isBookmarksPage() && !document.querySelector('.postshelf-collect')) {
+    clearTimeout(timer);
+    timer = undefined;
+    return;
+  }
   ensureCollectButton();
   clearTimeout(timer);
   if (!document.querySelector('.postshelf-collect')) {
@@ -155,6 +162,9 @@ export function scheduleCollectRefresh(): void {
   }
   timer = setTimeout(() => void refreshCollectButton(), 300);
 }
+
+/** 自動取り込みの進捗パネルが出ている間は、取り込みボタンが隠れているので、件数を数え直さない */
+export const isAutoPanelShown = (): boolean => document.documentElement.hasAttribute('data-postshelf-panel');
 
 export const watchCollectData = (): (() => void) => {
   const offs = [
@@ -167,7 +177,7 @@ export const watchCollectData = (): (() => void) => {
       void refreshCollectButton();
       void refreshAutoButton().catch(() => {});
     }),
-    onSettingsChanged(() => void refreshAutoButton().catch(() => {})),
+    onSettingsChanged((settings) => void refreshAutoButton(settings).catch(() => {})),
   ];
   return () => offs.forEach((o) => o());
 };
@@ -188,10 +198,26 @@ export function watchPath(intervalMs = 500): () => void {
     scheduleCollectRefresh();
     pathListeners.forEach((l) => l());
   };
-  const id = setInterval(check, intervalMs);
+  let id: ReturnType<typeof setInterval> | undefined;
+  const start = () => {
+    if (id === undefined) id = setInterval(check, intervalMs);
+  };
+  const stop = () => {
+    clearInterval(id);
+    id = undefined;
+  };
+  // 裏のタブでは見張りを止め、見えるようになったときに即時に確かめて再開する
+  const onVisibility = () => {
+    if (document.visibilityState === 'hidden') return stop();
+    check();
+    start();
+  };
+  if (document.visibilityState !== 'hidden') start();
+  document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('popstate', check);
   return () => {
-    clearInterval(id);
+    stop();
+    document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('popstate', check);
   };
 }

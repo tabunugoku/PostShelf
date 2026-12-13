@@ -31,13 +31,16 @@ describe('日時の並べ替え', () => {
     expect(queryBookmarks(bookmarks, { folderId: 'all', search: '', sort })).toEqual(previousSort(bookmarks, sort));
   });
 
-  it('絞り込んだ日時だけを一度ずつ解析する', () => {
-    const all = [...bookmarks, { ...bookmarks[0], folderIds: ['other'] }];
+  it('日時を一度ずつ解析し、再検索では解析し直さない', () => {
+    // 並べ替えは全件に対して一度だけ行い、結果を使い回す。ほかのテストで解析済みの分が混ざらないよう、複製を使う
+    const all = [...bookmarks, { ...bookmarks[0], folderIds: ['other'] }].map((b) => ({ ...b, snapshot: { ...b.snapshot } }));
     const parse = vi.spyOn(Date, 'parse');
     try {
       queryBookmarks(all, { folderId: 'sample', search: '', sort: 'postedDesc' });
-      expect(parse).toHaveBeenCalledTimes(bookmarks.filter((b) => b.snapshot.createdAt).length);
+      expect(parse).toHaveBeenCalledTimes(all.filter((b) => b.snapshot.createdAt).length);
       parse.mockClear();
+      queryBookmarks(all, { folderId: 'other', search: '', sort: 'postedDesc' });
+      queryBookmarks(all, { folderId: 'sample', search: '', sort: 'postedAsc' });
       queryBookmarks(all, { folderId: 'sample', search: '', sort: 'savedDesc' });
       expect(parse).not.toHaveBeenCalled();
     } finally {

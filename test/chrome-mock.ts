@@ -2,8 +2,16 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 type Dict = Record<string, { message: string; placeholders?: Record<string, { content: string }> }>;
-export const loadMessages = (lang: string): Dict =>
-  JSON.parse(readFileSync(resolve(process.cwd(), `static/_locales/${lang}/messages.json`), 'utf8'));
+const messageCache = new Map<string, Dict>();
+export const loadMessages = (lang: string): Dict => {
+  const key = `${process.cwd()}:${lang}`;
+  let dict = messageCache.get(key);
+  if (!dict) {
+    dict = JSON.parse(readFileSync(resolve(process.cwd(), `static/_locales/${lang}/messages.json`), 'utf8')) as Dict;
+    messageCache.set(key, dict);
+  }
+  return dict;
+};
 
 /** chrome.i18n.getMessage 相当 ($name$ プレースホルダを $1.. で置換) */
 export function makeGetMessage(dict: Dict) {

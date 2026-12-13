@@ -10,7 +10,7 @@ import {
   leafMemberResolver,
 } from '../shared/folderTree';
 import { Icon } from '../shared/Icon';
-import { ALL_FOLDER_ID, INBOX_ID, UNKNOWN_ACCOUNT_ID, accountLabel, displayName, isBuiltinFolder, userFoldersOf, type Account, type Bookmark, type Folder } from '../shared/models';
+import { ALL_FOLDER_ID, INBOX_ID, UNKNOWN_ACCOUNT_ID, accountLabel, displayName, userFoldersOf, type Account, type Bookmark, type Folder } from '../shared/models';
 import {
   RECENT_ID,
   authorHandles,
@@ -43,7 +43,6 @@ import {
   addToFolders,
   changeBookmarkFolders,
   assignAccount,
-  deleteAccountData,
   getLastSeenAccount,
   listAccounts,
   loadManagerData,
@@ -131,6 +130,8 @@ const recentView = (): Folder => ({ id: RECENT_ID, name: t('recent7'), icon: 'ti
 /** 一覧に最初に描くポストの数と、末尾に近づいたときに増やす数 (ビューごと。サイドパネルは 30)。調整しやすいように定数にしてある */
 export const PAGE_SIZE: Record<ViewMode, number> = { post: 30, list: 60, grid: 60 };
 export const PAGE_SIZE_SIDEPANEL = 30;
+/** 「投稿者」メニューに並べる人数の上限。数万人いても、メニューを開いて固まらないようにする */
+const AUTHOR_MENU_LIMIT = 500;
 /** 末尾のこの件数手前まで来たら、↓ キーで先に増やす */
 const KEY_LOOKAHEAD = 5;
 /** 「すべて表示」で、描画 1 回ごとに増やす件数 */
@@ -202,6 +203,9 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
   useEffect(() => {
     void ensureMcpConnected().catch(() => undefined);
   }, []);
+  // 開始の取りこぼしを確かめるタイマー。画面が消えたら止める
+  const watchTimer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(watchTimer.current), []);
   const [showHow, setShowHow] = useState(false);
   const [bannerOn, setBannerOn] = useState(false);
   /** 更新した直後の最初の起動だけ出すお知らせ (更新後のバージョン) */
@@ -263,7 +267,11 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
   const ownWrites = useRef(0);
   const dataChangedDuringOwnWrite = useRef(false);
   const reloadSeq = useRef(0);
+  /** 保存の変更通知による読み直しの予約。直後に自分で読み直すなら、予約は取り消して 1 回で済ませる */
+  const eventReloadTimer = useRef<ReturnType<typeof setTimeout>>();
   const reload = async () => {
+    clearTimeout(eventReloadTimer.current);
+    eventReloadTimer.current = undefined;
     // 読み込み中に別の読み直しやアカウントの切替があったら、古い結果で画面を上書きしない
     const seq = ++reloadSeq.current;
     const startedView = viewRef.current;
@@ -354,7 +362,13 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
       }),
       onDataChanged(() => {
         if (ownWrites.current > 0) dataChangedDuringOwnWrite.current = true;
-        else void reload();
+        else if (eventReloadTimer.current === undefined) {
+          // 子の部品の保存は、通知のあとに onSaved などで読み直しが続く。次の周期まで待ち、重なったら 1 回にまとめる
+          eventReloadTimer.current = setTimeout(() => {
+            eventReloadTimer.current = undefined;
+            void reload().catch(() => {});
+          }, 0);
+        }
       }),
       onImportHintChanged(() => void loadHint()),
       // 同じ投稿・フォルダの取り込みでも、accounts の時刻だけの変更で七日の境目を進める。
@@ -365,7 +379,10 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
         void onLastSeen();
       }),
     ];
-    return () => offs.forEach((o) => o());
+    return () => {
+      clearTimeout(eventReloadTimer.current);
+      offs.forEach((o) => o());
+    };
   }, []);
 
   // スクロールしているのは画面全体 (window)。一覧と設定が同じスクロールを共有するので、画面・フォルダ・並べ替え・検索・絞り込みを替えたときに位置を決める。
@@ -480,10 +497,11 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
     return () => clearTimeout(id);
   }, [toast?.key]);
 
-  const storedInbox = folders.find((f) => f.id === INBOX_ID);
-  const userFolders = userFoldersOf(folders);
+  const storedInbox = useMemo(() => folders.find((f) => f.id === INBOX_ID), [folders]);
+  // 親の再描画のたびに参照が変わると、開いているフォルダ選択の DOM が作り直されるので、保存データが変わるまで使い回す
+  const userFolders = useMemo(() => userFoldersOf(folders), [folders]);
   const smartViews: Folder[] = [folders[0] ?? { id: ALL_FOLDER_ID, name: '', icon: 'ti-bookmarks', order: -1 }, inboxView(storedInbox), recentView()];
-  const treeRows = flattenFolders(userFolders, collapsed);
+  const treeRows = useMemo(() => flattenFolders(userFolders, collapsed), [userFolders, collapsed]);
   const toggleTree = (id:string) => {
     const next = new Set(collapsed); if(next.has(id))next.delete(id);else next.add(id);
     setCollapsed(next); void setCollapsedFolders([...next]).catch(reportStorageError);
@@ -497,8 +515,9 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
   const allViews = [...smartViews, ...userFolders];
   const curFolder = allViews.find((f) => f.id === current) ?? smartViews[0];
   /** バッジ・チップ・ピッカー用。「未分類」の見た目を統一する */
-  const folderOf = useCallback((id: string) => (id === INBOX_ID ? inboxView(storedInbox) : folders.find(f=>f.id===id)), [folders]); // 保存データが変わるまで同じ関数 (Card の memo のため)
-  const pickerFolders = [inboxView(storedInbox), ...userFolders];
+  const folderById = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
+  const folderOf = useCallback((id: string) => (id === INBOX_ID ? inboxView(storedInbox) : folderById.get(id)), [folderById, storedInbox]); // 保存データが変わるまで同じ関数 (Card の memo のため)
+  const pickerFolders = useMemo(() => [inboxView(storedInbox), ...userFolders], [storedInbox, userFolders]);
   const leafMembers = useMemo(() => leafMemberResolver(folders), [folders]);
 
   // オフのときだけ子孫表を作る。検索・並び順の変更では作り直さない。
@@ -516,12 +535,14 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
   );
   // 一覧の ID。shown が変わるときだけ作り直す。tabbableId は一覧の側で 1 回だけ決める (カードごとに全件を走査しない)
   const shownIds = useMemo(() => shown.map((b) => b.tweetId), [shown]);
-  const shownSet = useMemo(() => new Set(shownIds), [shownIds]);
   useEffect(() => {
+    // 未選択のときは、全件の Set を作らない (入力のたびに数万件を走査しないため)
+    if (selected.size === 0 && !anchor) return;
+    const shownSet = new Set(shownIds);
     // 削除済みポストの pruneSelection とは別に、検索・フィルタなどで隠れた選択を外す。
     setSelected(s => [...s].every(id => shownSet.has(id)) ? s : new Set([...s].filter(id => shownSet.has(id))));
     if (anchor && !shownSet.has(anchor)) setAnchor(null);
-  }, [shownSet]);
+  }, [shownIds]);
   // 段階表示: 描くのは shown の先頭から renderCount 件。選択・検索・件数の表示・全選択は、全件 (shown / shownIds) のまま
   const pageSize = surface === 'sidepanel' ? PAGE_SIZE_SIDEPANEL : PAGE_SIZE[view];
   const resetKey = `${curFolder.id}|${search}|${sort}|${filtersKey}|${view}|${pageSize}`;
@@ -535,25 +556,37 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
   // 始めたときの resetKey を覚え、フォルダ・検索・並べ替えなどが替わって resetKey が変わったら、続きはやめる
   const [expandKey, setExpandKey] = useState<string | null>(null);
   const expanding = expandKey === resetKey && remaining > 0;
-  const tabbableId = focusId && shownSet.has(focusId) && shownIds.indexOf(focusId) < renderCount ? focusId : shownIds[0];
+  const tabbableId = focusId && visible.some((b) => b.tweetId === focusId) ? focusId : shownIds[0];
   const viewName = curFolder.id === RECENT_ID ? curFolder.name : displayName(curFolder);
   // 左のメニューと見出しの件数は、保存データ・表示用の子孫表が変わるまで使い回す。
   // 「直近 7 日」だけはアカウントの通知でも破棄し、次に表示する時刻で数える。
   // 配列を使い回した読み直しでも、「直近 7 日」の時刻の境界は従来どおり更新する。
   const countCache = useMemo(
     () => countFolders(bookmarks, viewDescendants),
-    [bookmarks, viewDescendants, dataReadVersion],
+    [bookmarks, viewDescendants],
   );
+  // 読み直しの版が進んでも、一覧と子孫表が同じなら全件を数え直さず、時刻に依存する「直近 7 日」だけ捨てる
   const countRecentVersion = useRef(recentVersion);
-  if (countRecentVersion.current !== recentVersion) {
+  const countReadVersion = useRef(dataReadVersion);
+  if (countRecentVersion.current !== recentVersion || countReadVersion.current !== dataReadVersion) {
     countCache.delete(RECENT_ID);
     countRecentVersion.current = recentVersion;
+    countReadVersion.current = dataReadVersion;
   }
   const count = (id: string) => {
     if (id === RECENT_ID && !countCache.has(id)) countCache.set(id, countFolder(bookmarks, id, now));
     return countCache.get(id) ?? 0;
   };
-  const authors = useMemo(() => authorHandles(bookmarks), [bookmarks]);
+  // 投稿者の一覧は、メニューを開いているときだけ作る。多すぎると描画が固まるので上限を設け、絞り込み中の投稿者は必ず残す
+  const authorMenuOpen = menu === 'author';
+  const authors = useMemo(() => {
+    if (!authorMenuOpen) return [];
+    const all = authorHandles(bookmarks);
+    if (all.length <= AUTHOR_MENU_LIMIT) return all;
+    const top = all.slice(0, AUTHOR_MENU_LIMIT);
+    const picked = filters.handle ? all.find((a) => a.handle === filters.handle) : undefined;
+    return picked && !top.includes(picked) ? [...top, picked] : top;
+  }, [bookmarks, authorMenuOpen, filters.handle]);
   const previousAvatars = useRef<AvatarFallback>(new Map());
   const avatarFallback = useMemo(() => {
     const next = buildAvatarFallback(bookmarks, previousAvatars.current);
@@ -561,7 +594,8 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
     return next;
   }, [bookmarks]);
   /** 仕分けモードが「削除されたポストを飛ばす」ために見る ID。保存データが変わらない再描画では、同じ Set を渡す */
-  const liveIds = useMemo(() => new Set(bookmarks.map((b) => b.tweetId)), [bookmarks]);
+  const triageOpen = triage !== null;
+  const liveIds = useMemo(() => (triageOpen ? new Set(bookmarks.map((b) => b.tweetId)) : new Set<string>()), [bookmarks, triageOpen]);
   const viewerBookmark = viewer ? bookmarks.find((b) => b.tweetId === viewer.tweetId) : undefined;
   const assignSource = accounts.find((a) => a.account.id === assignFrom);
   const unknownCount = accounts.find((a) => a.account.id === UNKNOWN_ACCOUNT_ID)?.count ?? 0;
@@ -714,11 +748,15 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
       const order = userFolders.map(f=>f.id);
       // 中へ入れるときは、その親の子の末尾へ。そうでなければ、対象の前へ
       const ordered = inside ? [...order.filter((id) => id !== dragged), dragged] : moveBefore(order, dragged, target.id);
+      ownWrites.current++;
       try {
         await reorderFolders(ordered, { id: dragged, parentId });
+        dataChangedDuringOwnWrite.current = false;
         await reload();
       } catch {
         reportStorageError();
+      } finally {
+        await endOwnWrite();
       }
     }
   };
@@ -734,7 +772,12 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
   const folderDroppable = (f: Folder, types: readonly string[]) =>
     (types.includes(MIME_POSTS) && !virtual(f.id)) || (types.includes(MIME_FOLDER) && !virtual(f.id) && f.id !== INBOX_ID);
 
-  const bulkIds = [...selected];
+  const bulkIds = useMemo(() => [...selected], [selected]);
+  // BulkMenu の useMemo が毎回無効にならないよう、選択か一覧が変わるまで同じ配列を渡す
+  const selectedBookmarks = useMemo(
+    () => (selected.size ? bookmarks.filter((b) => selected.has(b.tweetId)) : []),
+    [bookmarks, selected],
+  );
 
   const editNode = (f: Folder) => {
     if (editing !== f.id) return null;
@@ -792,7 +835,8 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
           }
           e.preventDefault();
           if (e.dataTransfer) e.dataTransfer.dropEffect = kind === 'folder' || e.altKey ? 'move' : 'copy';
-          setDragOver({ id: f.id, kind, inside });
+          // dragover は 60 Hz で来る。同じ落とし先なら同じ参照を返して、画面全体を再描画しない
+          setDragOver((d) => (d && d.id === f.id && d.kind === kind && d.inside === inside ? d : { id: f.id, kind, inside }));
         }}
         onDragLeave={(e) => {
           if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;
@@ -1004,11 +1048,11 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
       <BulkMenu
         count={selected.size}
         folders={pickerFolders}
-        bookmarks={bookmarks.filter(b => selected.has(b.tweetId))}
+        bookmarks={selectedBookmarks}
         onConfirm={(addIds, removeIds) => run(changeBookmarkFolders(bulkIds, addIds, removeIds), undo => bulkFolderToast(undo, addIds, removeIds))}
         onDelete={() => setConfirmState({ kind: 'posts', ids: bulkIds })}
         onSelectAll={() => setSelected(new Set(shownIds))}
-        allSelected={selected.size === shownSet.size}
+        allSelected={selected.size === shownIds.length}
         onClear={clearSelection}
       />
     ) : null;
@@ -1180,7 +1224,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
   const rows = (
     <SearchContext.Provider value={search}>
     <AvatarContext.Provider value={avatarFallback}>
-    <div class={`rows view-${view}${compact ? ' compact' : ''}`} ref={listRef} onKeyDown={onListKeyDown} role="list">
+    <div class={`rows view-${view}${compact ? ' compact' : ''}${selected.size > 0 ? ' has-selection' : ''}`} ref={listRef} onKeyDown={onListKeyDown} role="list">
       {visible.map((b) => (
         <Card
           key={b.tweetId}
@@ -1330,27 +1374,42 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
             if (c.kind === 'posts') {
               await run(deleteBookmarks(c.ids), 'toastDeleted');
               void afterPostsRemoved(); // 対応する画像も消す (失敗してもポストの削除は成功。設定画面に整理が必要と出る)
-              setSelected((s) => new Set([...s].filter((id) => !c.ids.includes(id))));
+              const removed = new Set(c.ids);
+              setSelected((s) => new Set([...s].filter((id) => !removed.has(id))));
             } else if (c.kind === 'account') {
+              // 自分の書き込みの通知は、最後の読み直しにまとめる (1 操作で全件を 2 回読まない)
+              ownWrites.current++;
               try {
-                await deleteAccountDataAndCache(c.id);
-              } catch {
-                // 失敗したら通知を出し、画面は読み直して実際の状態に合わせる
-                reportStorageError();
-                await reload().catch(() => {});
-                return;
-              }
-              await afterAccountChange(c.id);
-            } else {
-              try {
-                await deleteFolder(c.id);
-                if (current === c.id || descendants(userFolders, c.id).some((f) => f.id === current)) {
-                  chooseView(ALL_FOLDER_ID);
+                try {
+                  await deleteAccountDataAndCache(c.id);
+                } catch {
+                  // 失敗したら通知を出し、画面は読み直して実際の状態に合わせる
+                  reportStorageError();
+                  dataChangedDuringOwnWrite.current = false;
+                  await reload().catch(() => {});
+                  return;
                 }
-              } catch {
-                reportStorageError();
+                dataChangedDuringOwnWrite.current = false;
+                await afterAccountChange(c.id);
+              } finally {
+                await endOwnWrite();
               }
-              await reload().catch(() => {});
+            } else {
+              ownWrites.current++;
+              try {
+                try {
+                  await deleteFolder(c.id);
+                  if (current === c.id || descendants(userFolders, c.id).some((f) => f.id === current)) {
+                    chooseView(ALL_FOLDER_ID);
+                  }
+                } catch {
+                  reportStorageError();
+                }
+                dataChangedDuringOwnWrite.current = false;
+                await reload().catch(() => {});
+              } finally {
+                await endOwnWrite();
+              }
             }
           }}
         />
@@ -1364,15 +1423,22 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
           onConfirm={async (to) => {
             const from = assignFrom;
             setAssignFrom(null);
+            ownWrites.current++;
             try {
-              const r = await assignAccount(from, to);
-              setToast({ key: Date.now(), message: t('accountAssignDone', r.moved + r.merged) });
-            } catch {
-              reportStorageError();
-              await reload().catch(() => {});
-              return;
+              try {
+                const r = await assignAccount(from, to);
+                setToast({ key: Date.now(), message: t('accountAssignDone', r.moved + r.merged) });
+              } catch {
+                reportStorageError();
+                dataChangedDuringOwnWrite.current = false;
+                await reload().catch(() => {});
+                return;
+              }
+              dataChangedDuringOwnWrite.current = false;
+              await afterAccountChange(from, to);
+            } finally {
+              await endOwnWrite();
             }
-            await afterAccountChange(from, to);
           }}
         />
       )}
@@ -1400,7 +1466,14 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
           }}
           onStart={(speed, cap) => {
             setAutoOpen(false);
-            if (lastSeen) void startAutoCollect({ accountId: lastSeen.id, speed, cap }).then((id) => void watchStart(id, () => setStartMissed(true))).catch(() => {});
+            if (lastSeen) {
+              void startAutoCollect({ accountId: lastSeen.id, speed, cap })
+                .then((id) => {
+                  clearTimeout(watchTimer.current);
+                  watchTimer.current = watchStart(id, () => setStartMissed(true));
+                })
+                .catch(() => {});
+            }
           }}
         />
       )}

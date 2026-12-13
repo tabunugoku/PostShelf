@@ -35,14 +35,25 @@ export const MAX_CHUNK_BUDGET_BYTES = MAX_ASSEMBLED_BYTES;
 
 /** Native Messaging の 1 フレームを作る。4 バイト UInt32LE の長さ + UTF-8 JSON */
 export function encodeFrame(message: unknown): Buffer {
-  const body = Buffer.from(JSON.stringify(message), 'utf8');
-  if (body.length > MCP_HOST_TO_EXT_MAX_BYTES) {
-    throw new Error(`拡張へのメッセージが上限 (${MCP_HOST_TO_EXT_MAX_BYTES} バイト) を超えました: ${body.length} バイト`);
+  const json = JSON.stringify(message);
+  // 先にバイト数を数えて上限を確かめ、1 つのバッファへ直接書く (本体だけのバッファを作ってコピーし直さない)
+  const length = Buffer.byteLength(json, 'utf8');
+  if (length > MCP_HOST_TO_EXT_MAX_BYTES) {
+    throw new Error(`拡張へのメッセージが上限 (${MCP_HOST_TO_EXT_MAX_BYTES} バイト) を超えました: ${length} バイト`);
   }
-  const frame = Buffer.alloc(4 + body.length);
-  frame.writeUInt32LE(body.length, 0);
-  body.copy(frame, 4);
+  // allocUnsafe でも、長さの 4 バイトと本体の length バイトで全体を書き切るので、未初期化の領域は残らない
+  const frame = Buffer.allocUnsafe(4 + length);
+  frame.writeUInt32LE(length, 0);
+  frame.write(json, 4, length, 'utf8');
   return frame;
+}
+
+/**
+ * 分割応答を組み立てた、検査済みの JSON の本文 (RpcSendOptions.rawJson のとき)。
+ * 書き出しのように、受け取った JSON をそのまま返す用途で、解釈した値を持ち続けることと文字列への戻しを省くために使う
+ */
+export class RawJsonText {
+  constructor(readonly text: string) {}
 }
 
 /**
@@ -75,7 +86,8 @@ export class FrameDecoder {
         if (length > EXT_TO_HOST_MAX_BYTES) {
           throw new Error(`拡張からのメッセージが大きすぎます: ${length} バイト`);
         }
-        this.body = Buffer.alloc(length);
+        // ゼロ埋めは省く: 本体は length バイトすべてを受け取るまで completeFrame で読まないので、未初期化の領域は読まれない
+        this.body = Buffer.allocUnsafe(length);
         this.bodyFilled = 0;
         this.headerFilled = 0;
       }
@@ -155,6 +167,8 @@ interface PendingRpc {
   timer: NodeJS.Timeout;
   /** chunked 応答のとき、全チャンク数 (rpc_response が届くまでは undefined) */
   expectedTotal?: number;
+  /** 分割応答を JSON として解釈せず、RawJsonText で返す */
+  rawJson: boolean;
 }
 
 /** 拡張から届いた、分割応答 (`rpc_chunk`) の途中経過 */
@@ -180,6 +194,13 @@ interface OutboxEntry {
 /** RPC の送信オプション。beforeSend は、拡張へ書く直前 (背圧で待った後も含む) に 1 回呼ぶ */
 export interface RpcSendOptions {
   beforeSend?: () => boolean;
+  /**
+   * 分割応答 (rpc_chunk) を、連結した文字列のまま RawJsonText で返す。
+   * JSON.parse で全体が正しい JSON かは確かめ (壊れていれば拒否する)、解釈した値は捨てる。
+   * 書き出しのように JSON 文字列をそのまま渡す用途で、数百 MB になりうる JSON.stringify での再変換を省く。
+   * 分割でない応答は、これまでどおり値で返す
+   */
+  rawJson?: boolean;
 }
 
 /**
@@ -285,6 +306,16 @@ function isValidChunkPosition(index: unknown, total: unknown): boolean {
     (index as number) >= 0 &&
     (index as number) < (total as number)
   );
+}
+
+/** 文字列全体が正しい JSON か (rawJson の分割応答の検査)。解釈した値は返さず、呼び出し側に残さない */
+function isValidJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isValidTotal(total: unknown): total is number {
@@ -401,7 +432,7 @@ export class NativeConnection {
         this.finish(id);
         reject(new RpcTimeoutError(method, this.timeoutMs));
       }, this.timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject, timer, rawJson: options.rawJson === true });
       try {
         const message = { type: 'rpc_request', id, method, params, deadlineMs } as HostToExtensionMessage;
         this.send(message, id, options.beforeSend);
@@ -558,8 +589,19 @@ export class NativeConnection {
       ordered.push(part);
     }
     this.finish(id);
+    const text = ordered.join('');
+    if (entry.rawJson) {
+      // 壊れた JSON を返さないよう、rawJson でも JSON.parse で全体を検査する。
+      // 解釈した値は持たずに捨て (すぐ GC できる)、JSON.stringify での作り直しはせず、受け取った文字列を返す
+      if (!isValidJson(text)) {
+        entry.reject(new Error('分割応答の JSON が壊れています'));
+        return;
+      }
+      entry.resolve(new RawJsonText(text));
+      return;
+    }
     try {
-      entry.resolve(JSON.parse(ordered.join('')));
+      entry.resolve(JSON.parse(text));
     } catch {
       entry.reject(new Error('分割応答の JSON が壊れています'));
     }

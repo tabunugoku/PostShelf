@@ -74,11 +74,12 @@ function parseValidSnapshot(v: unknown): Bookmark['snapshot'] | undefined {
   ) {
     return undefined;
   }
-  // segments / quote は任意項目。cleanSnapshot と同じく、上限超えや不正形ならその項目だけを落として本文の保存を続ける
+  // segments / quote は任意項目。cleanSnapshot と同じく、上限超えや不正形ならその項目だけを落として本文の保存を続ける。
+  // ここで 1 回だけ検証し、cleanSnapshot には渡さない (同じ検証を 2 回走らせない)
   const segments = v.segments === undefined ? undefined : parseValidSegments(v.segments);
   const quote = v.quote === undefined ? undefined : cleanQuote(v.quote);
   // 余分な未知プロパティや不正 URL を落とすため、ホワイトリストの項目だけを cleanSnapshot へ通す
-  return cleanSnapshot({
+  const { truncated, translated, ...head } = cleanSnapshot({
     text: v.text,
     author: v.author,
     handle: v.handle,
@@ -91,9 +92,15 @@ function parseValidSnapshot(v: unknown): Bookmark['snapshot'] | undefined {
     ...(v.hasLink !== undefined ? { hasLink: v.hasLink } : {}),
     ...(v.truncated !== undefined ? { truncated: v.truncated } : {}),
     ...(v.translated === true ? { translated: true } : {}),
-    ...(segments !== undefined ? { segments } : {}),
-    ...(quote !== undefined ? { quote } : {}),
   });
+  // 項目の並びは cleanSnapshot と同じにする。空の segments は cleanSnapshot と同じく保存しない
+  return {
+    ...head,
+    ...(segments !== undefined && segments.length > 0 ? { segments } : {}),
+    ...(truncated !== undefined ? { truncated } : {}),
+    ...(quote !== undefined ? { quote } : {}),
+    ...(translated === true ? { translated: true } : {}),
+  };
 }
 
 /** fillMissing の 1 要素の snapshot (FillView) を検証し、サニタイズ済みの正規化オブジェクトを返す (不正なら undefined) */

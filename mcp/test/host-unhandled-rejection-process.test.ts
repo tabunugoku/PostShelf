@@ -8,12 +8,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 const SRC_DIR = fileURLToPath(new URL('../src/', import.meta.url));
 const SECRET = 'Authorization: Bearer sample-token-rejection-0004';
 
+let bundleDir: string;
+let scriptPath: string;
 let workDir: string;
+
+beforeAll(async () => {
+  bundleDir = mkdtempSync(join(tmpdir(), 'postshelf-mcp-rejection-bundle-'));
+  scriptPath = await bundleFixture(bundleDir);
+}, 30_000);
+
+afterAll(() => {
+  rmSync(bundleDir, { recursive: true, force: true });
+});
 
 beforeEach(() => {
   workDir = mkdtempSync(join(tmpdir(), 'postshelf-mcp-rejection-'));
@@ -24,8 +35,8 @@ afterEach(() => {
 });
 
 /** 実際の process と createLogger でホストを動かし、処理しない拒否を 1 つ作るスクリプトをバンドルする */
-async function bundleFixture(): Promise<string> {
-  const outfile = join(workDir, 'fixture.mjs');
+async function bundleFixture(dir: string): Promise<string> {
+  const outfile = join(dir, 'fixture.mjs');
   const contents = [
     "import { PassThrough } from 'node:stream';",
     "import { createLogger } from './config.js';",
@@ -58,9 +69,8 @@ describe('未処理の拒否 (実プロセス)', () => {
   it.each(['warn-with-error-code', 'throw', 'strict', 'warn', 'none'])(
     '--unhandled-rejections=%s でも、理由を出さずに終了コード 1 で終わる',
     async (mode) => {
-      const script = await bundleFixture();
       const configDir = join(workDir, 'config');
-      const result = spawnSync(process.execPath, [script], {
+      const result = spawnSync(process.execPath, [scriptPath], {
         env: { ...process.env, NODE_OPTIONS: `--unhandled-rejections=${mode}`, FIXTURE_CONFIG_DIR: configDir },
         encoding: 'utf8',
         timeout: 15_000,

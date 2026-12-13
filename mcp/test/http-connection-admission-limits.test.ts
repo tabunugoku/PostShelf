@@ -29,7 +29,10 @@ function openIdle(port: number): { socket: Socket; closed: Promise<void> } {
   return { socket, closed };
 }
 
-async function startAt(port: number): Promise<void> {
+async function startAt(
+  port: number,
+  extra: { headersTimeoutMs?: number; connectionsCheckingIntervalMs?: number } = {},
+): Promise<void> {
   running.push(
     await startHttpServer({
       port,
@@ -38,6 +41,7 @@ async function startAt(port: number): Promise<void> {
       tailscaleIps: [],
       instanceId: 'inst-admission',
       createMcpServer: () => new McpServer({ name: 'test', version: '0' }),
+      ...extra,
     }),
   );
 }
@@ -59,15 +63,17 @@ describe('同じ接続元 IP の同時接続の上限', () => {
 
 describe('ヘッダーを読み切らない接続の期限', () => {
   it('ヘッダーの途中で止まった接続は、期限を超えると閉じられる', async () => {
+    expect(HEADERS_TIMEOUT_MS).toBe(10_000);
+    const timeoutMs = 300;
     const port = await freePort();
-    await startAt(port);
+    await startAt(port, { headersTimeoutMs: timeoutMs, connectionsCheckingIntervalMs: 50 });
     const { socket, closed } = openIdle(port);
     socket.write('GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n');
 
     const outcome = await Promise.race([
       closed.then(() => 'closed' as const),
-      new Promise<'open'>((resolve) => setTimeout(() => resolve('open'), HEADERS_TIMEOUT_MS + 3_000)),
+      new Promise<'open'>((resolve) => setTimeout(() => resolve('open'), timeoutMs + 2_000)),
     ]);
     expect(outcome).toBe('closed');
-  }, HEADERS_TIMEOUT_MS + 10_000);
+  }, 10_000);
 });

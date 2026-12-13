@@ -143,7 +143,7 @@ describe('v20-10: サイドパネルの複数選択', () => {
     expect($('.tools .bulk-btn').textContent).toContain('1 件選択中');
     expect($$('.bulk')).toHaveLength(0);
     expect(shape()).toEqual(before); // 上部の段の数は変わらない
-    expect([...$('.pbody').children].map((c) => c.className)).toEqual(mainBefore); // 一覧の前に、新しい段が入らない
+    expect([...$('.pbody').children].map((c) => c.className.replace(' has-selection', ''))).toEqual(mainBefore); // 一覧の前に、新しい段が入らない
     await click($('.bulk-btn'));
     expect($$('.menu-bulk .menu-item').map((i) => i.textContent!.trim())).toEqual(['フォルダを変更', '削除', 'すべて選択', '選択解除']);
     await click($$('.menu-bulk .menu-item').find((i) => i.textContent?.includes('選択解除'))!);

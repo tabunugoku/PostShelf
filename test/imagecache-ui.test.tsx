@@ -248,6 +248,8 @@ describe('settings UI: usage, capacity, quality', () => {
     });
     const removed: string[] = [];
     vi.spyOn(IdbStore.prototype, 'removePost').mockImplementation(async (id: string) => void removed.push(id));
+    // 容量の整理は、複数のポストを 1 回でまとめて消す
+    vi.spyOn(IdbStore.prototype, 'removePosts').mockImplementation(async (ids) => void removed.push(...ids));
     const s = new IdbStore();
     await s.put('1', '1', blob(10), { postSavedAt: 1 });
     await s.put('2', '1', blob(10), { postSavedAt: 2 });
@@ -400,6 +402,7 @@ describe('a failed settings save does not lose images', () => {
     });
     const removed: string[] = [];
     vi.spyOn(IdbStore.prototype, 'removePost').mockImplementation(async (id: string) => void removed.push(id));
+    vi.spyOn(IdbStore.prototype, 'removePosts').mockImplementation(async (ids) => void removed.push(...ids));
     const s = new IdbStore();
     await s.put('1', '1', blob(10), { postSavedAt: 1 });
     await s.put('2', '1', blob(10), { postSavedAt: 2 });

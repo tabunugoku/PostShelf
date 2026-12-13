@@ -23,10 +23,26 @@ function graphemes(s: string): string[] {
 
 const foldOne = (g: string): string => g.normalize('NFKC').toLowerCase();
 
-/** 正規化した文字列。ASCII だけの文字列は、小文字にするだけ (normalize を呼ばない) */
+/**
+ * 全体の NFKC と書記素ごとの NFKC で結果が変わり得る文字。ハングル字母・互換字母・丸付き/括弧付きハングルは、
+ * NFKC で字母 (U+1100 台) に変わり、隣の書記素と別々に処理したときだけ合成されない。
+ */
+const JAMO_SENSITIVE = /[\u1100-\u11FF\u3130-\u318F\u3200-\u32FF\uA960-\uA97F\uD7B0-\uD7FF\uFFA0-\uFFDF]/;
+
+/** 書記素ごとに正規化する (従来の処理)。全体で処理すると結果が変わり得る文字を含むときの正本 */
+const foldByGrapheme = (s: string): string => graphemes(s).map(foldOne).join('');
+
+/**
+ * 正規化した文字列。ASCII だけの文字列は、小文字にするだけ (normalize を呼ばない)。
+ * それ以外は、全体を 1 回 NFKC にして小文字にする。書記素ごとの処理と結果が変わり得る場合
+ * (ハングルの字母・互換字母、NFKC のあとに残るギリシャ文字の大文字シグマ = 語末形の判定が文脈で変わる) だけ、書記素ごとに処理する。
+ */
 export function foldText(s: string): string {
   if (ASCII.test(s)) return s.toLowerCase();
-  return graphemes(s).map(foldOne).join('');
+  if (JAMO_SENSITIVE.test(s)) return foldByGrapheme(s);
+  const nfkc = s.normalize('NFKC');
+  if (nfkc.includes('\u03A3')) return foldByGrapheme(s);
+  return nfkc.toLowerCase();
 }
 
 /**

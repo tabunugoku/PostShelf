@@ -90,6 +90,10 @@ export interface HttpServerOptions {
   responseTimeoutMs?: number;
   /** 本文を受け取る個別の期限 (ms)。省略時は BODY_READ_TIMEOUT_MS (テストで短くする) */
   bodyReadTimeoutMs?: number;
+  /** ヘッダーを読み切る期限 (ms)。省略時は HEADERS_TIMEOUT_MS (テストで短くする) */
+  headersTimeoutMs?: number;
+  /** ヘッダー期限を点検する間隔 (ms)。省略時は 1000 (テストで短くする) */
+  connectionsCheckingIntervalMs?: number;
   /** 拒否などをログに出す関数。トークンは渡さない */
   log?: (message: string) => void;
   /** テスト用: 接続ごとに、そのソケットを渡す (listener の数などを確かめるため。本番では使わない) */
@@ -278,7 +282,8 @@ async function readJsonBody(req: IncomingMessage, timeoutMs: number): Promise<un
       chunks.push(chunk as Buffer);
     }
     if (total === 0) return undefined;
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    // 合計の長さを渡し、連結の前に全体の長さを数え直させない
+    return JSON.parse(Buffer.concat(chunks, total).toString('utf8'));
   } finally {
     clearTimeout(timer);
   }
@@ -551,7 +556,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Runni
   };
 
   /** 同時処理の上限に達したときの拒否。本文は読まず、接続を閉じる */
-  const refuseBusy = (req: IncomingMessage, res: ServerResponse): void => {
+  const refuseBusy = (res: ServerResponse): void => {
     log(`拒否 (503): 同時処理の上限 ${MAX_IN_FLIGHT_REQUESTS} 件に達した`);
     sendText(res, 503, DENIAL_TEXT[503], { 'retry-after': '1', connection: 'close' });
   };
@@ -578,9 +583,13 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Runni
       sendText(res, 401, DENIAL_TEXT[401], { 'www-authenticate': 'Bearer', connection: 'close' });
       return;
     }
-    // 処理の直前にもう一度トークンを読み、検査のあとに作り直されていたら通さない
-    if (token === undefined || currentToken(req.socket) !== token) {
-      const stale: Denial = { status: 401, reason: 'トークンが検査のあとに変わった、または読めない' };
+    // 入口の検査から dispatch までは await を挟まない同期の処理なので、トークンは冒頭で 1 回読んだ値で決める
+    // (ここで読み直しても、同じ同期の区間の中なので、作り直しを見つけられる場面は増えない)。
+    // 作り直し (トークンの回転) は、await のあとの次の確認で止める: POST の本文を読み終えたあとの handleMcp の
+    // assertAuthorized、RPC を送る直前と結果を返す直前の tools.ts の assertAuthorized、送信待ちの間の beforeSend。
+    // config.json の監視と rotate_token は、旧トークンで認証した接続も invalidateConnections で閉じる
+    if (token === undefined) {
+      const stale: Denial = { status: 401, reason: 'トークンを読めない' };
       deny(res, stale, authHeaders(stale));
       return;
     }
@@ -591,7 +600,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Runni
     }
     // 同時処理の上限。超えたら本文を読まずに 503 で返す (処理が積み上がらないように)
     if (!takeSlot(req, res)) {
-      refuseBusy(req, res);
+      refuseBusy(res);
       return;
     }
     dispatch(req, res, token);
@@ -602,7 +611,11 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Runni
     // ヘッダーの大きさには上限を置く。個数は Node に切らせず (0 = 無効)、checkRequest で 431 にする
     // connectionsCheckingInterval: Node はヘッダーの期限を、この間隔の定期検査でしか見ない (既定 30 秒)。期限を正しく効かせるため短くする
     const server = createServer(
-      { maxHeaderSize: MAX_HEADER_SIZE_BYTES, headersTimeout: HEADERS_TIMEOUT_MS, connectionsCheckingInterval: 1_000 },
+      {
+        maxHeaderSize: MAX_HEADER_SIZE_BYTES,
+        headersTimeout: options.headersTimeoutMs ?? HEADERS_TIMEOUT_MS,
+        connectionsCheckingInterval: options.connectionsCheckingIntervalMs ?? 1_000,
+      },
       handleRequest,
     );
     server.maxHeadersCount = 0;
@@ -660,7 +673,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Runni
         return;
       }
       if (!takeSlot(req, res)) {
-        refuseBusy(req, res);
+        refuseBusy(res);
         return;
       }
       res.writeContinue();
