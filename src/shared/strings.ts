@@ -3,9 +3,20 @@ export function t(key: string, ...subs: (string | number)[]): string {
   return chrome.i18n.getMessage(key, subs.map(String)) || key;
 }
 
-/** 日付表示は UI 言語に従う */
+/** Intl.DateTimeFormat の生成は重い (1 回 1ms ほど) ので、ロケールごとに使い回す */
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/** 日付表示は UI 言語に従う。不正な日時は空文字にする (RangeError で画面を落とさない) */
 export function formatDate(iso: string): string {
-  return new Intl.DateTimeFormat(chrome.i18n.getUILanguage()).format(new Date(iso));
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const locale = chrome.i18n.getUILanguage();
+  let fmt = dateFormatters.get(locale);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale);
+    dateFormatters.set(locale, fmt);
+  }
+  return fmt.format(d);
 }
 
 /** 画面の言語 (chrome.i18n の UI 言語。例: ja、en-US)。取れなければ空 */
