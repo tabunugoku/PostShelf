@@ -90,6 +90,10 @@ export interface HttpServerOptions {
   responseTimeoutMs?: number;
   /** 本文を受け取る個別の期限 (ms)。省略時は BODY_READ_TIMEOUT_MS (テストで短くする) */
   bodyReadTimeoutMs?: number;
+  /** ヘッダーを読み切る期限 (ms)。省略時は HEADERS_TIMEOUT_MS (テストで短くする) */
+  headersTimeoutMs?: number;
+  /** ヘッダー期限を点検する間隔 (ms)。省略時は 1000 (テストで短くする) */
+  connectionsCheckingIntervalMs?: number;
   /** 拒否などをログに出す関数。トークンは渡さない */
   log?: (message: string) => void;
   /** テスト用: 接続ごとに、そのソケットを渡す (listener の数などを確かめるため。本番では使わない) */
@@ -602,7 +606,11 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Runni
     // ヘッダーの大きさには上限を置く。個数は Node に切らせず (0 = 無効)、checkRequest で 431 にする
     // connectionsCheckingInterval: Node はヘッダーの期限を、この間隔の定期検査でしか見ない (既定 30 秒)。期限を正しく効かせるため短くする
     const server = createServer(
-      { maxHeaderSize: MAX_HEADER_SIZE_BYTES, headersTimeout: HEADERS_TIMEOUT_MS, connectionsCheckingInterval: 1_000 },
+      {
+        maxHeaderSize: MAX_HEADER_SIZE_BYTES,
+        headersTimeout: options.headersTimeoutMs ?? HEADERS_TIMEOUT_MS,
+        connectionsCheckingInterval: options.connectionsCheckingIntervalMs ?? 1_000,
+      },
       handleRequest,
     );
     server.maxHeadersCount = 0;
