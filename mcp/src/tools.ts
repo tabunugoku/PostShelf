@@ -9,7 +9,7 @@ import {
   type McpRpcMap,
   type McpRpcMethod,
 } from '../../src/shared/mcpprotocol.js';
-import { type RpcSendOptions, RpcFailure } from './native.js';
+import { RawJsonText, type RpcSendOptions, RpcFailure } from './native.js';
 
 /** 拡張へ RPC を送る関数。戻り値は拡張の応答 (分割応答は組み立て済み) */
 export type RpcCall = <M extends McpRpcMethod>(
@@ -50,6 +50,35 @@ const accountId = mcpId;
 const folderId = string().refine(isValidMcpFolderId, 'フォルダ ID の形式が正しくありません (空の値は使えません)');
 /** ポストの tweetId。数字に限らず、保存キーを壊さない形式であればよい */
 const tweetId = mcpId;
+
+// ツールの入力スキーマ。HTTP の要求ごとに registerTools が呼ばれるので、作り直さずモジュールで 1 回だけ作る
+const listAccountsSchema = object({}).strict();
+const listFoldersSchema = object({ accountId: accountId.optional() }).strict();
+const searchPostsSchema = object({
+  accountId: accountId.optional(),
+  folderId: folderId.optional(),
+  query: string().max(200).optional(),
+  author: string().max(100).optional(),
+  since: string().max(64).optional(),
+  until: string().max(64).optional(),
+  hasMedia: boolean().optional(),
+  limit: number().int().min(1).max(MCP_SEARCH_MAX_LIMIT).optional(),
+  cursor: string().max(500).optional(),
+}).strict();
+const getPostSchema = object({ accountId, tweetId }).strict();
+const createFolderSchema = object({
+  accountId,
+  name: string().trim().min(1).max(100),
+  parentId: folderId.optional(),
+  icon: string().min(1).max(50).optional(),
+  color: string().min(1).max(20).optional(),
+}).strict();
+/** add_to_folders と remove_from_folders で共通 */
+const changeFoldersSchema = object({
+  accountId,
+  tweetIds: array(tweetId).min(1).max(MCP_WRITE_MAX_POSTS),
+  folderIds: array(folderId).min(1).max(100),
+}).strict();
 
 /** 拡張が返した値を、ツールの結果 (JSON テキスト) にする */
 function asText(value: unknown): CallToolResult {
@@ -173,10 +202,11 @@ export async function readExportText(rpc: RpcCall, context: RequestContext = NO_
     // ロックを取った直後にも、接続が切れていないか確かめる (RPC を送らない)
     if (context.isClientGone()) throw new Error('接続が切れたため、書き出しを行いません');
     context.assertAuthorized();
-    const data = await rpc('export_data', {}, { beforeSend: () => canStillSend(context) });
+    // 分割応答は、native.ts が JSON.parse で正しい JSON かを確かめた文字列のまま受け取る (JSON.stringify で作り直さない)
+    const data = await rpc('export_data', {}, { beforeSend: () => canStillSend(context), rawJson: true });
     // 結果を返す直前にもう一度確かめる (処理の間にトークンが作り直されていれば、データは返さない)
     context.assertAuthorized();
-    text = JSON.stringify(data);
+    text = data instanceof RawJsonText ? data.text : JSON.stringify(data);
   } catch (error) {
     release();
     throw error;
@@ -195,7 +225,7 @@ export function registerTools(server: McpServer, rpc: RpcCall, context: RequestC
     {
       title: 'アカウントの一覧',
       description: 'PostShelf に保存されているアカウント (id・ハンドル・表示名・件数) を返します。',
-      inputSchema: object({}).strict(),
+      inputSchema: listAccountsSchema,
     },
     () => callTool(rpc, 'list_accounts', {}, context),
   );
@@ -205,7 +235,7 @@ export function registerTools(server: McpServer, rpc: RpcCall, context: RequestC
     {
       title: 'フォルダの一覧',
       description: 'フォルダのツリー (id・名前・親 id・件数) を返します。accountId を省くと全アカウント分です。',
-      inputSchema: object({ accountId: accountId.optional() }).strict(),
+      inputSchema: listFoldersSchema,
     },
     (args) => callTool(rpc, 'list_folders', args, context),
   );
@@ -216,18 +246,7 @@ export function registerTools(server: McpServer, rpc: RpcCall, context: RequestC
       title: 'ポストの検索',
       description:
         '保存したポストを本文・投稿者・期間・フォルダ・画像の有無で絞って返します。1 回の件数は limit (最大 200) まで。続きは nextCursor を渡します。',
-      inputSchema: object({
-          accountId: accountId.optional(),
-          folderId: folderId.optional(),
-          query: string().max(200).optional(),
-          author: string().max(100).optional(),
-          since: string().max(64).optional(),
-          until: string().max(64).optional(),
-          hasMedia: boolean().optional(),
-          limit: number().int().min(1).max(MCP_SEARCH_MAX_LIMIT).optional(),
-          cursor: string().max(500).optional(),
-        })
-        .strict(),
+      inputSchema: searchPostsSchema,
     },
     (args) => callTool(rpc, 'search_posts', args, context),
   );
@@ -237,7 +256,7 @@ export function registerTools(server: McpServer, rpc: RpcCall, context: RequestC
     {
       title: 'ポスト 1 件の取得',
       description: 'アカウント id とポスト id (tweetId) を指定して、保存した 1 件の全項目 (引用元を含む) を返します。',
-      inputSchema: object({ accountId, tweetId }).strict(),
+      inputSchema: getPostSchema,
     },
     (args) => callTool(rpc, 'get_post', args, context),
   );
@@ -266,24 +285,10 @@ export function registerTools(server: McpServer, rpc: RpcCall, context: RequestC
     {
       title: 'フォルダの作成',
       description: 'フォルダを 1 つ作ります。parentId を付けると子フォルダになります (3 段まで)。',
-      inputSchema: object({
-          accountId,
-          name: string().trim().min(1).max(100),
-          parentId: folderId.optional(),
-          icon: string().min(1).max(50).optional(),
-          color: string().min(1).max(20).optional(),
-        })
-        .strict(),
+      inputSchema: createFolderSchema,
     },
     (args) => callTool(rpc, 'create_folder', args, context),
   );
-
-  const changeFoldersSchema = object({
-      accountId,
-      tweetIds: array(tweetId).min(1).max(MCP_WRITE_MAX_POSTS),
-      folderIds: array(folderId).min(1).max(100),
-    })
-    .strict();
 
   server.registerTool(
     'add_to_folders',
