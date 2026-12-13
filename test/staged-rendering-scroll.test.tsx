@@ -203,15 +203,17 @@ describe('v35-F: button nowrap is split', () => {
 describe('v35-G: the search normalization cache survives a reload', () => {
   const bm = (id: string, text: string): Bookmark => ({ accountId: 'me', tweetId: id, folderIds: ['inbox'], savedAt: 1, snapshot: { text, author: 'A', handle: '@a', media: [], url: `https://x.com/a/status/${id}` } });
   const q = (all: Bookmark[]) => queryBookmarks(all, { folderId: 'all', search: 'キスト', sort: 'savedDesc' });
-  it('a new snapshot object with the same content does not normalize again; a changed text does', () => {
+  it('the same bookmark object does not normalize again; a changed text does', () => {
     const norm = vi.spyOn(String.prototype, 'normalize');
-    q([bm('g1', 'テキストです')]);
+    const current = bm('g1', 'テキストです');
+    q([current]);
     const first = norm.mock.calls.length;
     expect(first).toBeGreaterThan(0);
-    q([bm('g1', 'テキストです')]); // 読み込み直しで作り直された、別のオブジェクト
+    q([current]); // 読み込み直しでも、中身が同じなら使い回されたオブジェクト (manager の reuseBookmarks)
     const second = norm.mock.calls.length - first;
     expect(second).toBeLessThanOrEqual(3); // 検索語の分だけ
-    q([bm('g1', 'テキストが変わりました')]);
+    current.snapshot.text = 'テキストが変わりました';
+    q([current]);
     expect(norm.mock.calls.length - first - second).toBeGreaterThan(second);
     norm.mockRestore();
   });

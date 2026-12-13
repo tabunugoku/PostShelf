@@ -61,8 +61,7 @@ it('子孫と祖先の木の走査は、ポストの件数が増えても増え�
   const remove = withoutDescendantsResolver(['child', 'other'], tree);
   const include = withAncestorResolver(tree);
   expect(filter).toHaveBeenCalledTimes(3); // 付け替えの子孫と、解除する二つの子孫
-  const findCount = find.mock.calls.length;
-  expect(findCount).toBeGreaterThan(0);
+  const findCount = find.mock.calls.length; // ID の表を使うので find は呼ばれなくてもよい。増えないことだけ測る
   for (let index = 0; index < 1000; index++) {
     reparent(['grandchild', 'child', 'parent']);
     include(remove(['grandchild', 'child', 'parent', 'other']));
