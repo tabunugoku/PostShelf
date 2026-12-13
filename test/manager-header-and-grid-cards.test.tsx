@@ -167,7 +167,8 @@ describe('v19-6: 管理画面の上部', () => {
     expect(row.lastElementChild!.classList.contains('bulk-anchor')).toBe(true);
     expect($('.bulk-btn').textContent).toContain('1 件選択中');
     // 一覧の前にある部品の並びは、選択の前後で変わらない (= 一覧は下にずれない)
-    expect([...$('.main').children].map((c) => c.className)).toEqual(before);
+    // 選択中の印 (has-selection) は一覧のクラスに付くが、段の数と並びは変わらない
+    expect([...$('.main').children].map((c) => c.className.replace(' has-selection', ''))).toEqual(before);
     void rowsTop;
     await click($('.bulk-btn'));
     const items = $$('.menu-bulk .menu-item').map((i) => i.textContent!.trim());

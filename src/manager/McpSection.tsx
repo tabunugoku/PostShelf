@@ -104,10 +104,15 @@ export function McpSection(props: { reloadKey?: number }) {
     setPortText(String(s.mcpPort));
   };
 
-  const load = () =>
-    void getSettings()
-      .then(applySettings)
-      .catch(() => reportStorageError());
+  /** 開いたときの接続処理が読んだ設定。最初の load はこれを使い、getSettings() を 2 回続けて呼ばない */
+  const firstSettings = useRef<Promise<Settings> | null>(null);
+  const copyTimer = useRef<ReturnType<typeof setTimeout>>();
+
+  const load = () => {
+    const first = firstSettings.current;
+    firstSettings.current = null;
+    void (first ?? getSettings()).then(applySettings).catch(() => reportStorageError());
+  };
 
   /** 接続の操作 (つなぐ・切る・作り直す)。送るときに世代を進め、返るまでに別の操作があれば、結果は捨てる (null) */
   const control = async (type: string, force = false): Promise<ControlReply | null> => {
@@ -123,13 +128,19 @@ export function McpSection(props: { reloadKey?: number }) {
     const my = epoch.current;
     const reply = await sendControl('mcpStatus');
     if (rotatingRef.current) return;
-    if (reply?.status && my === epoch.current) setStatus(reply.status);
+    if (reply?.status && my === epoch.current) {
+      const next = reply.status;
+      // 2 秒ごとの読み直しで、中身が同じなら同じ参照を返して再描画しない
+      setStatus((cur) => (cur && JSON.stringify(cur) === JSON.stringify(next) ? cur : next));
+    }
   };
 
   // 開いたとき: 設定がオンで未接続なら、つなぐ (接続中・接続済みなら、そのまま状態を読む)
   useEffect(() => {
+    const read = getSettings();
+    firstSettings.current = read;
     void (async () => {
-      const s = await getSettings().catch(() => null);
+      const s = await read.catch(() => null);
       if (!s) return;
       applySettings(s);
       if (!s.mcpBridge) return;
@@ -166,9 +177,15 @@ export function McpSection(props: { reloadKey?: number }) {
   // オンのあいだは、接続の状態を定期的に読み直す (ホストの起動・ポートの結果は、後から届くため)
   useEffect(() => {
     if (!enabled) return;
-    const timer = setInterval(() => void refreshStatus(), 2000);
+    // 見えていないあいだは読まない (表示に戻ったときの次の周期で追いつく)
+    const timer = setInterval(() => {
+      if (!document.hidden) void refreshStatus();
+    }, 2000);
     return () => clearInterval(timer);
   }, [enabled]);
+
+  // 画面が消えたあとに、コピー表示を戻すタイマーを残さない
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
 
   const copyText = async (key: string, text: string) => {
     // 作り直しの途中は、古いトークンをコピーさせない
@@ -176,7 +193,8 @@ export function McpSection(props: { reloadKey?: number }) {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(key);
-      setTimeout(() => setCopied((c) => (c === key ? null : c)), 2000);
+      clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setCopied((c) => (c === key ? null : c)), 2000);
     } catch {
       reportStorageError();
     }

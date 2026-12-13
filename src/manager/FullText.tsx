@@ -49,13 +49,23 @@ export function FullTextSection({ reloadKey = 0 }: { reloadKey?: number }) {
   const [pending, setPending] = useState(0);
   const [run, setRun] = useState<FullTextRun | null>(null);
   const [ask, setAsk] = useState(false);
+  /** load の世代。新しい読み込みが始まった / 画面が消えたあとに返ってきた古い結果は捨てる */
+  const loadGeneration = useRef(0);
   const load = async () => {
-    const settings = await getSettings();
-    setOn(settings.fullText);
-    setSpeed(settings.fullTextSpeed);
-    setTabs(settings.fullTextTabs);
-    setPending((await listTruncated()).length);
-    setRun(await getFullTextRun());
+    const mine = ++loadGeneration.current;
+    try {
+      const settings = await getSettings();
+      const truncated = await listTruncated();
+      const nextRun = await getFullTextRun();
+      if (mine !== loadGeneration.current) return;
+      setOn(settings.fullText);
+      setSpeed(settings.fullTextSpeed);
+      setTabs(settings.fullTextTabs);
+      setPending(truncated.length);
+      setRun(nextRun);
+    } catch {
+      if (mine === loadGeneration.current) reportStorageError();
+    }
   };
   useEffect(() => {
     void load();
@@ -69,7 +79,10 @@ export function FullTextSection({ reloadKey = 0 }: { reloadKey?: number }) {
         setTabs(settings.fullTextTabs);
       }),
     ];
-    return () => offs.forEach((o) => o());
+    return () => {
+      loadGeneration.current++;
+      offs.forEach((o) => o());
+    };
   }, [reloadKey]);
 
   const send = (msg: object) => void chrome.runtime?.sendMessage?.(msg)?.catch?.(() => {});

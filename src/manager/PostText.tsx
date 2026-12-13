@@ -4,7 +4,7 @@
  * HTML としては解釈しない (部品ごとに要素を作る)。href は検証したものだけ (segments.ts)。
  */
 import { createContext } from 'preact';
-import { useContext, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { clipRanges, highlightRanges, searchTerms } from '../shared/highlight';
 import type { Snapshot } from '../shared/models';
 import { segmentsOf } from '../shared/segments';
@@ -30,12 +30,40 @@ function marked(text: string, ranges: [number, number][]) {
   return out;
 }
 
+/** カードごとに ResizeObserver を作ると数千枚で乱立するので、全カードで 1 つを共有する */
+const measurers = new WeakMap<Element, () => void>();
+let sharedObserver: ResizeObserver | null = null;
+let sharedObserverClass: typeof ResizeObserver | null = null;
+
+function observeSize(el: Element, measure: () => void): () => void {
+  // ResizeObserver の実体が差し替わった (テストなど) ときは、共有の 1 つも作り直す
+  if (!sharedObserver || sharedObserverClass !== ResizeObserver) {
+    sharedObserverClass = ResizeObserver;
+    sharedObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) measurers.get(entry.target)?.();
+    });
+  }
+  const observer = sharedObserver;
+  measurers.set(el, measure);
+  observer.observe(el);
+  return () => {
+    observer.unobserve?.(el);
+    measurers.delete(el);
+  };
+}
+
 export function PostText({ s, class: cls = 'text' }: { s: Pick<Snapshot, 'text' | 'segments' | 'translated'> & Partial<Pick<Snapshot, 'truncated' | 'url'>>; class?: string }) {
   const [open, setOpen] = useState(false);
   const [overflow, setOverflow] = useState<boolean | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const id = useId();
-  const terms = searchTerms(useContext(SearchContext));
+  const search = useContext(SearchContext);
+  // 部品への分割と一致範囲は、本文と検索語が変わらない限り使い回す (「さらに表示」の開閉でも再計算しない)
+  const parts = useMemo(() => segmentsOf(s), [s.text, s.segments]);
+  const ranges = useMemo(
+    () => highlightRanges(parts.map((g) => g.v).join(''), searchTerms(search)), // 部品をまたぐ一致も拾う
+    [parts, search],
+  );
   // たたんだ状態で、実際に 6 行を超えているかを測る (測れないときは、文字数の目安)
   useLayoutEffect(() => {
     const el = box.current;
@@ -43,9 +71,7 @@ export function PostText({ s, class: cls = 'text' }: { s: Pick<Snapshot, 'text' 
     const measure = () => setOverflow(el.clientHeight > 0 ? el.scrollHeight > el.clientHeight + 1 : null);
     measure();
     if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
+    return observeSize(el, measure);
   }, [open, s.text]);
   const toggle = open || (overflow ?? looksLong(s.text));
   return (
@@ -53,8 +79,6 @@ export function PostText({ s, class: cls = 'text' }: { s: Pick<Snapshot, 'text' 
       {s.translated === true && <span class="translated-badge">{t('translatedBadge')}</span>}
       <div ref={box} id={id} class={`${cls}${open ? '' : ' clamp'}`}>
         {(() => {
-          const parts = segmentsOf(s);
-          const ranges = highlightRanges(parts.map((g) => g.v).join(''), terms); // 部品をまたぐ一致も拾う
           let from = 0;
           return parts.map((g) => {
             const own = clipRanges(ranges, from, g.v.length);

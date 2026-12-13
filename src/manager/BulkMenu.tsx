@@ -70,12 +70,16 @@ export function BulkMenu(props: {
     } else {
       selected.delete(INBOX_ID); partial.delete(INBOX_ID);
       // 触らなかった中間状態は各ポストの元の所属を保ち、未分類の見た目だけを再計算する。
-      const addIds = [...selected].filter(fid => !original.current.selected.includes(fid));
-      const removeIds = [...original.current.selected, ...original.current.partial].filter(fid => !selected.has(fid) && !partial.has(fid));
-      const inboxCount = originalBookmarks.current.filter(b =>
-        !b.folderIds.some(fid => fid !== INBOX_ID && !removeIds.includes(fid)) && addIds.length === 0).length;
-      if (inboxCount === originalBookmarks.current.length) selected.add(INBOX_ID);
-      else if (inboxCount > 0) partial.add(INBOX_ID);
+      const originalSelected = new Set(original.current.selected);
+      const addIds = [...selected].filter(fid => !originalSelected.has(fid));
+      // 追加があれば、どのポストも未分類にはならない。ポストごとの照合は、追加が無いときだけ行う
+      if (addIds.length === 0) {
+        const removeIds = new Set([...original.current.selected, ...original.current.partial].filter(fid => !selected.has(fid) && !partial.has(fid)));
+        const inboxCount = originalBookmarks.current.filter(b =>
+          !b.folderIds.some(fid => fid !== INBOX_ID && !removeIds.has(fid))).length;
+        if (inboxCount === originalBookmarks.current.length) selected.add(INBOX_ID);
+        else if (inboxCount > 0) partial.add(INBOX_ID);
+      }
     }
     draftRef.current = { selected: [...selected], partial };
     setDraft(draftRef.current);
@@ -84,8 +88,10 @@ export function BulkMenu(props: {
     if (busy.current) return;
     const current = draftRef.current;
     const before = original.current;
-    const addIds = current.selected.filter(id => !before.selected.includes(id));
-    const removeIds = [...before.selected, ...before.partial].filter(id => !current.selected.includes(id) && !current.partial.has(id));
+    const beforeSelected = new Set(before.selected);
+    const currentSelected = new Set(current.selected);
+    const addIds = current.selected.filter(id => !beforeSelected.has(id));
+    const removeIds = [...before.selected, ...before.partial].filter(id => !currentSelected.has(id) && !current.partial.has(id));
     if (!addIds.length && !removeIds.length) return close();
     busy.current = true; setSaving(true); setError('');
     try {

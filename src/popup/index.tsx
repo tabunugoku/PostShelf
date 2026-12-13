@@ -31,12 +31,17 @@ function Popup() {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     // 件数は現在のアカウント (x.com で最後に読み取ったアカウント。分からなければ「アカウント未設定」) のもの
+    // 変更の通知が続くと読み込みが重なるので、最後に始めた読み込みの結果だけを反映する
+    let generation = 0;
     const load = async () => {
+      const mine = ++generation;
       try {
       const last = await getLastSeenAccount();
+      if (mine !== generation) return;
       setAccount(last);
       setAccountScope(last?.id ?? UNKNOWN_ACCOUNT_ID);
       const [b, f] = await Promise.all([listBookmarks(), listFolders()]);
+      if (mine !== generation) return;
       setCounts({ posts: b.length, inbox: countFolder(b, INBOX_ID, Date.now()) }); // 管理画面の左のメニューの「未分類」と同じ関数で数える
       setFolders(f);
       const newest: Bookmark[] = [];
@@ -53,12 +58,15 @@ function Popup() {
       setRecent(newest);
       setFailed(false);
       } catch {
-        setFailed(true); // 読み込めなかったことを画面に出す
+        if (mine === generation) setFailed(true); // 読み込めなかったことを画面に出す
       }
     };
     void load();
     const offs = [onDataChanged(() => void load()), onLastSeenAccountChanged(() => void load())];
-    return () => offs.forEach((o) => o());
+    return () => {
+      generation++;
+      offs.forEach((o) => o());
+    };
   }, []);
   return (
     <div>

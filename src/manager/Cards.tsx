@@ -1,4 +1,4 @@
-import { useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { Component, type ComponentChildren, type JSX } from 'preact';
 import { folderPath, leafMemberFolders } from '../shared/folderTree';
 import { Icon } from '../shared/Icon';
@@ -75,6 +75,8 @@ function useLongPress(onLong: () => void) {
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const fired = useRef(false);
   const cancel = () => clearTimeout(timer.current);
+  // 長押しの途中でカードが消えても (一覧の切替など)、タイマーを残さない
+  useEffect(() => cancel, []);
   return {
     onPointerDown: (e: PointerEvent) => {
       if ((e.target as HTMLElement).closest('button,a,input')) return;
@@ -382,7 +384,7 @@ function CardView(outer: CardOuterProps) {
   return (
     <article {...common}>
       {check}
-      {avatar ? <img class="av" src={avatar} alt="" /> : <span class="av">{initials(s.author)}</span>}
+      {avatar ? <img class="av" src={avatar} alt="" loading="lazy" decoding="async" /> : <span class="av">{initials(s.author)}</span>}
       <div class="post-body">
         <div class="post-head">
           <strong>{s.author}</strong> <span class="muted">{s.handle}</span>
