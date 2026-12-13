@@ -73,14 +73,34 @@ export function setCurrentAccount(a: Account | null): void {
   if (changed) listeners.forEach((l) => l(a));
 }
 
+/** 同じ内容の noteAccount を送り直さない間隔 (service worker の起床と IPC を減らす) */
+const NOTE_REPEAT_MS = 60_000;
+/** 最後に noteAccount へ送った内容。同一内容で 60 秒以内なら送らない (切替・表示名・アバターの変化は即送る) */
+let lastNoted: { id: string; handle: string; displayName?: string; avatar?: string; at: number } | null = null;
+/** visibilitychange と focus が続けて来たときの二重読み取りを避けるための、直近の読み取り時刻 */
+let lastEventRefresh = 0;
+const EVENT_DEBOUNCE_MS = 50;
+
 /** 画面から読み直し、見えていてフォーカスのあるタブだけ記録する。読めなければ直前の判定を使う */
 export function refreshAccount(root: ParentNode = document): void {
   const d = detectAccount(root);
   if (!d) return;
-  setCurrentAccount({ id: accountIdOf(d.handle), handle: d.handle, displayName: d.displayName, avatar: d.avatar, lastSeenAt: Date.now() });
+  const now = Date.now();
+  const id = accountIdOf(d.handle);
+  setCurrentAccount({ id, handle: d.handle, displayName: d.displayName, avatar: d.avatar, lastSeenAt: now });
   // 裏のタブでも保存先の判定は進めるが、最後に見たアカウントは上書きしない。
   if (document.visibilityState === 'visible' && document.hasFocus()) {
-    void noteAccount(d).catch(() => {});
+    const last = lastNoted;
+    const same = !!last
+      && last.id === id
+      && last.handle === d.handle
+      && last.displayName === d.displayName
+      && last.avatar === d.avatar;
+    if (same && now - last.at < NOTE_REPEAT_MS) return;
+    lastNoted = { id, handle: d.handle, displayName: d.displayName, avatar: d.avatar, at: now };
+    void noteAccount(d).catch(() => {
+      lastNoted = null; // 送れなかったときは、次の確認でもう一度送る
+    });
   }
 }
 
@@ -90,7 +110,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 
 /** DOM の変化から呼ぶ。2 秒に 1 回までにまとめる */
 export function scheduleAccountCheck(now = Date.now()): void {
-  if (timer) return;
+  if (timer || document.visibilityState === 'hidden') return; // 裏のタブは、見えるようになったときの読み取りに任せる
   timer = setTimeout(() => {
     timer = undefined;
     lastCheck = Date.now();
@@ -104,6 +124,8 @@ export function resetAccount(): void {
   timer = undefined;
   lastCheck = 0;
   current = null;
+  lastNoted = null;
+  lastEventRefresh = 0;
   setAccountScope(UNKNOWN_ACCOUNT_ID);
 }
 
@@ -112,10 +134,16 @@ export function initAccount(): () => void {
   scheduleAccountCheck();
   const unwatch = watchBody(() => scheduleAccountCheck());
   // 復帰時は DOM が変わらなくても即座に読む。ブラウザのイベント順は実機未確認。
-  const onVisibility = () => {
-    if (document.visibilityState === 'visible') refreshAccount();
+  const refreshFromEvent = () => {
+    const now = Date.now();
+    if (now - lastEventRefresh < EVENT_DEBOUNCE_MS) return;
+    lastEventRefresh = now;
+    refreshAccount();
   };
-  const onFocus = () => refreshAccount();
+  const onVisibility = () => {
+    if (document.visibilityState === 'visible') refreshFromEvent();
+  };
+  const onFocus = () => refreshFromEvent();
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('focus', onFocus);
   return () => {

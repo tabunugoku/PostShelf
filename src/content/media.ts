@@ -37,6 +37,8 @@ function readVisibleForIds(ids: ReadonlySet<string>): Extracted[] {
 
 export class VisibleMediaBackfill {
   private checked = new Set<string>();
+  /** 保存データに無く、いまのキャッシュ世代で確認済みのポスト。データの変更で空にする */
+  private unsavedChecked = new Set<string>();
   private context = '';
   private cache: { account: string; at: number; views: Map<string, FillView> } | null = null;
   private running: Promise<number> | null = null;
@@ -53,6 +55,13 @@ export class VisibleMediaBackfill {
   invalidate(): void {
     this.generation++;
     this.cache = null;
+    this.unsavedChecked.clear(); // 保存データが変わると、未保存だったポストが保存済みになっていることがある
+  }
+
+  /** 画面から消えた ID は確認済みの記録から外す (仮想化で戻ってきたときに読み直せるように) */
+  private dropAbsent(present: ReadonlySet<string>): void {
+    for (const id of this.checked) if (!present.has(id)) this.checked.delete(id);
+    for (const id of this.unsavedChecked) if (!present.has(id)) this.unsavedChecked.delete(id);
   }
 
   update(): Promise<number> {
@@ -76,27 +85,32 @@ export class VisibleMediaBackfill {
     const account = this.d.accountId();
     const context = account + ':' + this.d.path();
     if (context !== this.context) {
+      // 保存内容のキャッシュは account 付きで持つので、画面の移動だけでは捨てない。
       this.context = context;
       this.checked.clear();
-      this.cache = null;
+      this.unsavedChecked.clear();
     }
     if (!account) return 0;
     // 先に ID だけ確認する。確認済みの画面では、保存データの全件も本文・画像も読み直さない。
-    const ids = new Set(this.d.visibleIds?.() ?? this.d.visible().map((it) => it.tweetId));
-    for (const id of this.checked) if (!ids.has(id)) this.checked.delete(id);
-    if (![...ids].some((id) => !this.checked.has(id))) return 0;
+    const fallbackFirst = this.d.visibleIds ? undefined : this.d.visible();
+    let present = new Set(this.d.visibleIds?.() ?? fallbackFirst!.map((it) => it.tweetId));
+    this.dropAbsent(present);
+    if (![...present].some((id) => !this.checked.has(id) && !this.unsavedChecked.has(id))) return 0;
+    let fallbackVisible = fallbackFirst;
     if (!this.cache || this.cache.account !== account || this.d.now() - this.cache.at >= MEDIA_VIEWS_MAX_AGE_MS) {
       const generation = this.generation;
       const views = await this.d.fillViews(account);
       if (account !== this.d.accountId() || context !== account + ':' + this.d.path()) return 0;
       if (generation !== this.generation) return 0;
       this.cache = { account, at: this.d.now(), views };
+      // 読み込みを待つ間に仮想化・移動されていても、いまの DOM だけを対象にする。
+      fallbackVisible = this.d.visibleIds ? undefined : this.d.visible();
+      present = new Set(this.d.visibleIds?.() ?? fallbackVisible!.map((it) => it.tweetId));
+      this.dropAbsent(present);
     }
-    // 読み込みを待つ間に仮想化・移動されていても、いまの DOM だけを対象にする。
-    const fallbackVisible = this.d.visibleIds ? undefined : this.d.visible();
-    const present = new Set(this.d.visibleIds?.() ?? fallbackVisible!.map((it) => it.tweetId));
-    for (const id of this.checked) if (!present.has(id)) this.checked.delete(id);
     const views = this.cache.views;
+    // 未保存のポストは、保存データが変わるまで再確認しない (毎回の変更通知で全件を読み直さないため)。
+    for (const id of present) if (!views.has(id)) this.unsavedChecked.add(id);
     const targetIds = new Set([...present].filter((id) => views.has(id) && !this.checked.has(id)));
     const visible = this.d.visibleForIds?.(targetIds) ?? fallbackVisible ?? this.d.visible();
     // 補える項目があるものだけ送る。読み込み途中 (アイコン・メディア) のものは、読み込まれてから補えるよう、確認済みにしない
@@ -116,16 +130,37 @@ export class VisibleMediaBackfill {
 
 const media = new VisibleMediaBackfill();
 let timer: ReturnType<typeof setTimeout> | undefined;
-/** 既存の DOM の見張りから呼ぶ。変化を 300ms にまとめ、未読の src/poster は後の通知で読む。 */
+/** 裏のタブで見送った読み取りがあるか (見えるようになったときに 1 回だけ実行する) */
+let deferredWhileHidden = false;
+/** 既存の DOM の見張りから呼ぶ。変化を 300ms にまとめ、未読の src/poster は後の通知で読む。裏のタブでは見えるまで待つ。 */
 export function scheduleMediaBackfill(): void {
   clearTimeout(timer);
+  if (document.visibilityState === 'hidden') {
+    timer = undefined;
+    deferredWhileHidden = true;
+    return;
+  }
   timer = setTimeout(() => void media.update().catch(() => {}), 300);
 }
 
 export function installMediaBackfill(): () => void {
   const changed = () => { media.invalidate(); scheduleMediaBackfill(); };
+  // 画面の移動ではアカウントも保存内容も変わらないので、キャッシュは捨てずに読み直しだけ予約する。
+  const pathChanged = () => scheduleMediaBackfill();
+  const onVisibility = () => {
+    if (document.visibilityState === 'hidden' || !deferredWhileHidden) return;
+    deferredWhileHidden = false;
+    scheduleMediaBackfill();
+  };
   const offs = [onDataChanged(changed), subscribeAccount(changed)];
-  pathListeners.add(changed);
+  pathListeners.add(pathChanged);
+  document.addEventListener('visibilitychange', onVisibility);
   scheduleMediaBackfill();
-  return () => { offs.forEach(off => off()); pathListeners.delete(changed); clearTimeout(timer); };
+  return () => {
+    offs.forEach(off => off());
+    pathListeners.delete(pathChanged);
+    document.removeEventListener('visibilitychange', onVisibility);
+    clearTimeout(timer);
+    deferredWhileHidden = false;
+  };
 }

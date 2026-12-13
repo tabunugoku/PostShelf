@@ -88,6 +88,12 @@ it('body の監視を 1 つだけ作る', () => {
 
 it('子要素の変化で各購読者を従来の登録順に 1 回ずつ呼ぶ', () => {
   deliver([{ type: 'childList' } as MutationRecord]);
+  expect(events).toEqual(['timer:2000', 'timer:10000', 'buttons', 'collect', 'media']);
+});
+
+it('個別ページでは全文の確認の 1.2 秒のタイマーを張る', () => {
+  history.replaceState(null, '', '/sample_user/status/5901');
+  deliver([{ type: 'childList' } as MutationRecord]);
   expect(events).toEqual(['timer:2000', 'timer:10000', 'buttons', 'timer:1200', 'collect', 'media']);
 });
 
@@ -106,7 +112,7 @@ it('子要素と属性が同じバッチで変わっても各購読者を 1 回�
     { type: 'childList' } as MutationRecord,
     { type: 'attributes', attributeName: 'src' } as MutationRecord,
   ]);
-  expect(events).toEqual(['timer:2000', 'timer:10000', 'buttons', 'timer:1200', 'collect', 'media']);
+  expect(events).toEqual(['timer:2000', 'timer:10000', 'buttons', 'collect', 'media']);
 });
 
 it('監視対象以外の属性変更は通知しない', () => {
@@ -118,7 +124,7 @@ it('連続した変化でも各購読者のスロットルとデバウンスを�
   deliver([{ type: 'childList' } as MutationRecord]);
   events.length = 0;
   deliver([{ type: 'childList' } as MutationRecord]);
-  expect(events).toEqual(['timer:1200', 'collect', 'media']);
+  expect(events).toEqual(['collect', 'media']);
 });
 
 it('購読者の例外が後続の通知を止めない', () => {
@@ -127,7 +133,7 @@ it('購読者の例外が後続の通知を止めない', () => {
   vi.spyOn(globalThis, 'queueMicrotask').mockImplementation((callback) => queued.push(callback));
   vi.mocked(setTimeout).mockImplementationOnce(() => { throw error; });
   deliver([{ type: 'childList' } as MutationRecord]);
-  expect(events).toEqual(['timer:10000', 'buttons', 'timer:1200', 'collect', 'media']);
+  expect(events).toEqual(['timer:10000', 'buttons', 'collect', 'media']);
   expect(queued).toHaveLength(1);
   expect(queued[0]).toThrow(error);
 });

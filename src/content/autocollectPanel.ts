@@ -136,6 +136,8 @@ export const resetCollapsed = (): void => {
 export class AutoCollectPanel {
   private root: HTMLElement | null = null;
   private last: CollectState | null = null;
+  /** 最後に描いた内容の署名。同じなら DOM を作り直さない */
+  private renderedSignature = '';
 
   constructor(private c: AutoCollector, private openManager: (hash?: string) => void) {}
 
@@ -158,6 +160,20 @@ export class AutoCollectPanel {
     }
     const r = this.root;
     if (s.status !== 'running' && s.status !== 'paused') collapsed = false; // 見落としたくない状態 (制限・終了・停止・カウントダウン) は、自動で開く
+    // 表示に使う値が前回と同じなら作り直さない (DOM の変更・再計算と、動くバーのアニメーションの再開を避ける)
+    const signature = JSON.stringify([
+      collapsed,
+      v,
+      p,
+      s.status,
+      s.reason,
+      s.imported,
+      s.skipped,
+      s.failed,
+      s.oldestSeenPostDate,
+    ]);
+    if (signature === this.renderedSignature && r.childElementCount > 0) return;
+    this.renderedSignature = signature;
     if (collapsed) {
       this.renderBar(r, s, p, v);
       return;
@@ -333,6 +349,7 @@ export class AutoCollectPanel {
   hide(): void {
     this.root?.remove();
     this.root = null;
+    this.renderedSignature = '';
     document.documentElement.removeAttribute('data-postshelf-panel');
   }
 }

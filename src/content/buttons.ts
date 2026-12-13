@@ -3,7 +3,7 @@ import { isBroken, subscribeHealth } from './health';
 import { t } from '../shared/strings';
 import { listBookmarks, onDataChanged, listFolders } from '../shared/storage';
 import { getSettings, onSettingsChanged, type ButtonMode } from '../shared/settings';
-import { extractTweet, tweetIdOf } from './snapshot';
+import { tweetIdOf } from './snapshot';
 import { ensureIconCss, openPopover, setPopoverMode } from './popover';
 import { isOwnNativeClick } from './native';
 import { getCurrentAccount, subscribeAccount } from './account';
@@ -84,10 +84,18 @@ function applySeparateButtonSize(btn: HTMLElement, geometry: ReturnType<typeof b
   const clamp = (v: number) => Math.min(MAX_HIT, Math.max(HIT, Math.round(v)));
   const d = circleDiameter > 0 ? circleDiameter : sh > 0 ? sh + RING * 2 : 0;
   const size = d > 0 ? clamp(d) : HIT;
+  const fontSize = sh > 0 ? Math.max(ICON_MIN, Math.round(sh)) : ICON_MIN;
+  // 前回と同じ寸法なら style を書かない (書くたびに再計算を起こさないため)
+  const key = `${size}:${fontSize}`;
+  if (appliedSize.get(btn) === key) return;
+  appliedSize.set(btn, key);
   btn.style.width = `${size}px`;
   btn.style.height = `${size}px`;
-  btn.style.fontSize = `${sh > 0 ? Math.max(ICON_MIN, Math.round(sh)) : ICON_MIN}px`;
+  btn.style.fontSize = `${fontSize}px`;
 }
+
+/** ボタンごとに最後に反映した寸法 (`幅:文字サイズ`) */
+const appliedSize = new WeakMap<HTMLElement, string>();
 
 const sizeButtons = new WeakMap<Element, HTMLElement>();
 const sizeBookmarks = new WeakMap<Element, HTMLElement>();
@@ -140,22 +148,37 @@ function createSeparateButton(article: Element): HTMLButtonElement {
   return btn;
 }
 
+/** 要素ごとに最後に反映した style の値。ブラウザが値を正規化するため、style の読み戻しでは比べられない */
+const appliedStyle = new WeakMap<HTMLElement, { color?: string; display?: string; background?: string }>();
+
+/** style の 1 項目を、前回と違うときだけ書く */
+function setStyleOnce(el: HTMLElement, prop: 'color' | 'display' | 'background', value: string): void {
+  const applied = appliedStyle.get(el) ?? {};
+  if (applied[prop] === value) return;
+  applied[prop] = value;
+  appliedStyle.set(el, applied);
+  el.style[prop] = value;
+}
+
 function setSaved(host: HTMLElement, folders: Folder[]): void {
   const badge = host.querySelector<HTMLElement>(`[${BADGE_ATTR}]`);
   const n = folders.length;
   host.toggleAttribute('data-saved', n > 0);
   if (host.hasAttribute(BTN_ATTR)) {
-    host.style.color = n > 0 ? savedColor(folders) : '#71767b';
+    setStyleOnce(host, 'color', n > 0 ? savedColor(folders) : '#71767b');
     const label = n > 0 ? t('savedBadgeTitle', n) : t('openFolders');
-    host.title = label;
-    host.setAttribute('aria-label', label);
+    if (host.title !== label) host.title = label;
+    if (host.getAttribute('aria-label') !== label) host.setAttribute('aria-label', label);
     const icon = host.querySelector('i');
-    if (icon) icon.className = `ti ${n > 0 ? 'ti-folder-check' : 'ti-folder-plus'}`;
+    const iconClass = `ti ${n > 0 ? 'ti-folder-check' : 'ti-folder-plus'}`;
+    if (icon && icon.className !== iconClass) icon.className = iconClass;
   }
   if (badge) {
-    badge.textContent = n > 0 ? String(n) : '';
-    badge.style.display = n > 0 ? 'block' : 'none';
-    if (n > 0) badge.style.background = ACCENT_FILL; // 白文字が載るので固定の濃い青 (フォルダ色だとコントラストが足りないことがある)
+    // 同じ値の textContent の代入でも childList の通知が出て、自分の変更で見張りが回り続けるため、変わるときだけ書く
+    const text = n > 0 ? String(n) : '';
+    if (badge.textContent !== text) badge.textContent = text;
+    setStyleOnce(badge, 'display', n > 0 ? 'block' : 'none');
+    if (n > 0) setStyleOnce(badge, 'background', ACCENT_FILL); // 白文字が載るので固定の濃い青 (フォルダ色だとコントラストが足りないことがある)
   }
 }
 
@@ -235,7 +258,9 @@ export function injectButtons(root: ParentNode = document): void {
   ensureStyle();
   if (isBroken()) return; // X の画面構造が変わっているときはボタンを挿入しない
   const fresh: Element[] = [];
-  const inserted: { bookmark: HTMLElement; button: HTMLElement }[] = [];
+  // 読み取りと書き込みを分ける: ループでは対象を集めるだけにし、測定を全件まとめてから DOM を書き換える
+  const separateTargets: { article: Element; bookmark: HTMLElement }[] = [];
+  const badgeTargets: HTMLElement[] = [];
   for (const article of queryAllFirst(root, 'tweet').els) {
     if (mode === 'separate') {
       const existingButton = article.querySelector(`[${BTN_ATTR}]`);
@@ -248,10 +273,7 @@ export function injectButtons(root: ParentNode = document): void {
     if (!bm) continue;
     if (mode === 'separate') {
       if (!bm.parentElement) continue;
-      const btn = createSeparateButton(article);
-      placeSeparateButton(bm, btn);
-      watchSize(bm, btn);
-      inserted.push({ bookmark: bm, button: btn });
+      separateTargets.push({ article, bookmark: bm });
       fresh.push(article);
     } else {
       const badge = bm.querySelector(`[${BADGE_ATTR}]`);
@@ -259,21 +281,31 @@ export function injectButtons(root: ParentNode = document): void {
         if (badge.getAttribute(TWEET_ATTR) !== tweetIdOf(article)) fresh.push(article);
         continue;
       }
-      // バッジは標準ボタンの上に重ねるだけ (アイコンの形は変えず、クリックは透過)
-      if (getComputedStyle(bm).position === 'static') {
-        bm.style.position = 'relative';
-        bm.setAttribute('data-postshelf-pos', '');
-      }
-      bm.append(makeBadge());
+      badgeTargets.push(bm);
       fresh.push(article);
     }
   }
-  // インライン要素には初回の通知が来ないため、全件を挿入してから測定と反映を分けて行う。
-  const measurements = inserted.map(({ bookmark, button }) => ({
-    button,
+  // バッジは標準ボタンの上に重ねるだけ (アイコンの形は変えず、クリックは透過)。position は全件を読んでから書く
+  const wasStatic = badgeTargets.map((bm) => getComputedStyle(bm).position === 'static');
+  badgeTargets.forEach((bm, i) => {
+    if (wasStatic[i]) {
+      bm.style.position = 'relative';
+      bm.setAttribute('data-postshelf-pos', '');
+    }
+    bm.append(makeBadge());
+  });
+  // インライン要素には初回の通知が来ないため、挿入の前に全件を測り、寸法を反映してから挿入する。
+  const measurements = separateTargets.map(({ article, bookmark }) => ({
+    article,
+    bookmark,
     geometry: bookmarkButtonGeometry(bookmark),
   }));
-  for (const { button, geometry } of measurements) applySeparateButtonSize(button, geometry);
+  for (const { article, bookmark, geometry } of measurements) {
+    const button = createSeparateButton(article);
+    applySeparateButtonSize(button, geometry);
+    placeSeparateButton(bookmark, button);
+    watchSize(bookmark, button);
+  }
   void refreshArticles(fresh); // 新しく付けた記事と、ポストの ID が変わった記事をまとめて更新する
 }
 
@@ -288,7 +320,7 @@ function onCaptureClick(e: MouseEvent): void {
   if (!btn) return;
   const article = closestFirst(btn, 'tweet')?.el;
   // ポストを特定できないなど、横取りできない状況では何もせず X 標準の動作に任せる
-  if (!article || !extractTweet(article)) return;
+  if (!article || !tweetIdOf(article)) return;
   e.preventDefault();
   e.stopPropagation();
   e.stopImmediatePropagation();
