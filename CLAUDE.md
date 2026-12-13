@@ -78,7 +78,8 @@ v2〜v86 は実装済み。バージョン 2.0.2 の変更点と更新手順は 
 
 ### ワーカーの選び方
 
-2026-12-26 までは L3 のレビューを GPT-6.2 Sol (`--agent codex --model gpt-6.2-sol`) に依頼する。
+2026-12-26 までは ChatGPT サブスクリプションが有効なため、L3 の敵対的レビューは GPT Sol の最新バージョン (現時点は GPT-6.2 Sol: `--agent codex --model gpt-6.2-sol`) に依頼する。
+Antigravity が使用制限中の場合は、Antigravity の担当箇所を一時的に GPT-6.3 Astra (`--agent codex --model gpt-6.3-astra`) で代行する (ただし L3 の実装とレビューを別系列に分ける原則は維持する)。
 2026-12-27 以降は次の組み合わせを使う。
 
 | 担当 | Orca の起動オプション |
