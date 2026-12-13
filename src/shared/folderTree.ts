@@ -42,7 +42,22 @@ function ancestorsIn(index: FolderIndex, id: string): Folder[] {
 }
 
 /** 親子の関係は、同じアカウントの中だけで結ぶ。壊れた親の参照は、1 段目として扱う。祖先を、1 段目から順に返す */
-export const ancestors = (folders: readonly Folder[], id: string): Folder[] => ancestorsIn(indexFolders(folders), id);
+export function ancestors(folders: readonly Folder[], id: string): Folder[] {
+  // 単発の呼び出しで Map を作ると小さな配列でかえって遅いため、ここでは直接探索する (一括処理は ancestorsIn / Resolver を使う)
+  const f = folders.find((item) => item.id === id);
+  if (!f) return [];
+  const seen = new Set([id]);
+  const out: Folder[] = [];
+  let parent = f.parentId;
+  while (parent && !seen.has(parent)) {
+    const p = folders.find((item) => item.id === parent && item.accountId === f.accountId && user(item.id));
+    if (!p) break;
+    seen.add(parent);
+    out.unshift(p);
+    parent = p.parentId;
+  }
+  return out;
+}
 
 /** フォルダの段数 (1 段目 = 1) */
 export const folderDepth = (folders: readonly Folder[], id: string): number => ancestors(folders, id).length + 1;
