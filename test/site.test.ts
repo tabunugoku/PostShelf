@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { describe, expect, it, vi } from 'vitest';
@@ -9,7 +9,10 @@ const { JSDOM } = createRequire(import.meta.url)('jsdom') as {
   JSDOM: new (html: string, options: { url: string; runScripts: string; beforeParse?: (window: Window & typeof globalThis) => void }) => { window: Window & typeof globalThis };
 };
 function page(beforeParse?: (window: Window & typeof globalThis) => void) {
-  return new JSDOM(html, { url: 'https://tabunugoku.github.io/PostShelf/', runScripts: 'dangerously', beforeParse });
+  return new JSDOM(html, { url: 'https://tabunugoku.github.io/PostShelf/', runScripts: 'dangerously', beforeParse(window) {
+    Object.defineProperty(window, 'matchMedia', { value: () => ({ matches: false }) });
+    beforeParse?.(window);
+  } });
 }
 
 /** ボタンの押された状態を、data 属性の値ごとに返す */
@@ -30,12 +33,12 @@ describe('紹介サイト', () => {
     dom.window.close();
   });
 
-  it('loads no external scripts, and only Google Fonts as an external stylesheet', () => {
+  it('loads no external scripts, or external stylesheets', () => {
     const dom = page();
     const d = dom.window.document;
     expect(d.querySelectorAll('script[src]')).toHaveLength(0);
     const sheets = [...d.querySelectorAll('link[rel="stylesheet"]')].map(l => new URL(l.getAttribute('href')!).host);
-    expect(sheets).toEqual(['fonts.googleapis.com']);
+    expect(sheets).toEqual([]);
     dom.window.close();
   });
 
@@ -54,7 +57,7 @@ describe('紹介サイト', () => {
   it('follows the browser language when nothing is saved', () => {
     const en = page();
     expect(en.window.document.documentElement.lang).toBe('en');
-    expect(pressed(en.window.document, '#langseg button', 'data-l')).toEqual({ en: 'true', ja: 'false' });
+    expect(pressed(en.window.document, 'button[lang]', 'lang')).toEqual({ en: 'true', ja: 'false' });
     en.window.close();
     const ja = page(w => Object.defineProperty(w.navigator, 'language', { value: 'ja-JP' }));
     expect(ja.window.document.documentElement.lang).toBe('ja');
@@ -65,12 +68,12 @@ describe('紹介サイト', () => {
   it('switches the language, saves it and updates the title and pressed state', () => {
     const dom = page();
     const d = dom.window.document;
-    d.querySelector<HTMLButtonElement>('#langseg button[data-l="ja"]')!.click();
+    d.querySelector<HTMLButtonElement>('button[lang][lang="ja"]')!.click();
     expect(d.documentElement.lang).toBe('ja');
-    expect(pressed(d, '#langseg button', 'data-l')).toEqual({ en: 'false', ja: 'true' });
+    expect(pressed(d, 'button[lang]', 'lang')).toEqual({ en: 'false', ja: 'true' });
     expect(dom.window.localStorage.getItem('ps-lang')).toBe('ja');
     expect(d.querySelector('meta[property="og:locale"]')?.getAttribute('content')).toBe('ja_JP');
-    d.querySelector<HTMLButtonElement>('#langseg button[data-l="en"]')!.click();
+    d.querySelector<HTMLButtonElement>('button[lang][lang="en"]')!.click();
     expect(d.documentElement.lang).toBe('en');
     expect(d.title).toContain('Sort your X bookmarks');
     dom.window.close();
@@ -82,119 +85,119 @@ describe('紹介サイト', () => {
     dom.window.close();
   });
 
-  it('starts with the automatic theme and switches between light, auto and dark', () => {
+  it('cycles through all themes and remembers the choice', () => {
     const dom = page();
-    const d = dom.window.document, root = d.documentElement;
-    expect(root.hasAttribute('data-theme')).toBe(false);
-    expect(pressed(d, '#theme button', 'data-t')).toEqual({ light: 'false', auto: 'true', dark: 'false' });
-    d.querySelector<HTMLButtonElement>('#theme button[data-t="dark"]')!.click();
-    expect(root.getAttribute('data-theme')).toBe('dark');
-    expect(dom.window.localStorage.getItem('ps-theme')).toBe('dark');
-    expect(pressed(d, '#theme button', 'data-t')).toEqual({ light: 'false', auto: 'false', dark: 'true' });
-    // 自動に戻すと、属性も保存も外して OS の設定に従う
-    d.querySelector<HTMLButtonElement>('#theme button[data-t="auto"]')!.click();
-    expect(root.hasAttribute('data-theme')).toBe(false);
-    expect(dom.window.localStorage.getItem('ps-theme')).toBeNull();
-    dom.window.close();
-  });
-
-  it('applies the saved theme on load', () => {
-    const dom = page(w => w.localStorage.setItem('ps-theme', 'light'));
     const d = dom.window.document;
-    expect(d.documentElement.getAttribute('data-theme')).toBe('light');
-    expect(pressed(d, '#theme button', 'data-t')).toEqual({ light: 'true', auto: 'false', dark: 'false' });
+    expect(d.documentElement.dataset.theme).toBe('auto');
+    for (const theme of ['light', 'dark', 'auto']) {
+      d.querySelector<HTMLButtonElement>('#theme')!.click();
+      expect(d.documentElement.dataset.theme).toBe(theme);
+      expect(dom.window.localStorage.getItem('ps-theme')).toBe(theme);
+    }
     dom.window.close();
   });
 
-  it('still works when storage throws', () => {
+  it('respects the saved theme', () => {
+    const dom = page(w => w.localStorage.setItem('ps-theme', 'light'));
+    expect(dom.window.document.documentElement.dataset.theme).toBe('light');
+    dom.window.close();
+  });
+
+  it('works without storage', () => {
     const dom = page(w => {
       Object.defineProperty(w, 'localStorage', { get() { throw new Error('blocked'); } });
     });
     const d = dom.window.document;
-    expect(d.documentElement.lang).toBe('en');
-    d.querySelector<HTMLButtonElement>('#theme button[data-t="dark"]')!.click();
-    expect(d.documentElement.getAttribute('data-theme')).toBe('dark');
+    d.querySelector<HTMLButtonElement>('button[lang="ja"]')!.click();
+    d.querySelector<HTMLButtonElement>('#theme')!.click();
+    expect(d.documentElement.lang).toBe('ja');
+    expect(d.documentElement.dataset.theme).toBe('light');
     dom.window.close();
   });
 
   it('uses only sample account handles in the demo', () => {
     const dom = page();
-    const handles = dom.window.document.querySelector('.demo')!.textContent!.match(/@[a-zA-Z0-9_]+/g)!;
+    const handles = dom.window.document.querySelector('#demo')!.textContent!.match(/@[a-zA-Z0-9_]+/g)!;
     expect(handles.length).toBeGreaterThan(0);
     for (const handle of handles) expect(handle).toMatch(/^@sample_/);
     dom.window.close();
   });
 
-  it('opens the folder menu in the demo and closes it with Escape', () => {
+  it('closes the picker with Escape and returns focus to the trigger', () => {
     const dom = page();
     const d = dom.window.document;
-    const button = d.getElementById('bm') as HTMLButtonElement, menu = d.getElementById('pop')!;
+    const button = d.querySelector<HTMLButtonElement>('.folder-trigger')!;
+    if (!d.getElementById('folder-list')!.hidden) button.click();
     button.click();
-    expect(menu.classList.contains('open')).toBe(true);
     expect(button.getAttribute('aria-expanded')).toBe('true');
-    d.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape' }));
-    expect(menu.classList.contains('open')).toBe(false);
-    expect(button.getAttribute('aria-expanded')).toBe('false');
+    const input = d.querySelector<HTMLInputElement>('.folders input')!;
+    input.focus();
+    input.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(d.getElementById('folder-list')!.hidden).toBe(true);
+    expect(d.activeElement).toBe(button);
     dom.window.close();
   });
 
-  it('reflects a chosen folder in the demo chips and count, in the selected language', () => {
+  it('keeps selected folders when switching languages', () => {
     const dom = page();
     const d = dom.window.document;
-    const box = d.querySelector<HTMLInputElement>('#pop input[data-f="read"]')!;
-    const count = () => d.querySelector('#mgr li[data-f="read"] b')!.textContent;
-    expect(count()).toBe('2');
-    box.click();
-    expect(count()).toBe('3');
-    expect(d.getElementById('chips')!.textContent).toBe('Read later');
-    expect(d.getElementById('bm')!.classList.contains('on')).toBe(true);
-    d.querySelector<HTMLButtonElement>('#langseg button[data-l="ja"]')!.click();
-    expect(d.getElementById('chips')!.textContent).toBe('あとで読む');
-    box.click();
-    expect(count()).toBe('2');
-    expect(d.getElementById('chips')!.textContent).toBe('');
-    expect(d.getElementById('bm')!.classList.contains('on')).toBe(false);
+    const summary = d.querySelector('.summary')!;
+    for (const input of d.querySelectorAll<HTMLInputElement>('.folders input:checked')) input.click();
+    expect(summary.textContent).toBe('Unsorted');
+    const folders = d.querySelectorAll<HTMLInputElement>('.folders input');
+    folders[0].click();
+    folders[1].click();
+    expect(summary.children).toHaveLength(2);
+    d.querySelector<HTMLButtonElement>('button[lang="ja"]')!.click();
+    expect(summary.textContent).toBe('旅行写真');
     dom.window.close();
   });
 
-  it('illustrates eight colors and the no-color option', () => {
-    const dom = page();
-    expect(dom.window.document.querySelectorAll('.dots i')).toHaveLength(9);
-    expect(dom.window.document.querySelectorAll('.dots .none')).toHaveLength(1);
-    dom.window.close();
-  });
-
-  it('compares three kinds of tools in every row, with PostShelf first', () => {
+  it.each(['ja', 'en'])('loads the %s film and captions only on demand', lang => {
     const dom = page();
     const d = dom.window.document;
-    expect(d.querySelectorAll('#compare thead th')).toHaveLength(4);
-    const rows = d.querySelectorAll('#compare tbody tr');
-    expect(rows.length).toBeGreaterThan(0);
-    for (const row of rows) {
-      const cells = row.querySelectorAll('td');
-      expect(cells).toHaveLength(3);
-      expect(cells[0].classList.contains('me')).toBe(true);
-      expect(row.querySelector('th[scope="row"]')).not.toBeNull();
-    }
+    const film = d.querySelector('video')!;
+    const dialog = d.querySelector('dialog')!;
+    dialog.showModal = vi.fn();
+    film.play = vi.fn().mockResolvedValue(undefined);
+    d.querySelector<HTMLButtonElement>('button[lang="' + lang + '"]')!.click();
+    expect(film.hasAttribute('src')).toBe(false);
+    d.querySelector<HTMLButtonElement>('#play')!.click();
+    expect(dialog.showModal).toHaveBeenCalled();
+    expect(film.src).toMatch('/assets/' + lang + '.mp4');
+    expect(film.querySelector('track')?.srclang).toBe(lang);
+    expect(film.querySelector('track')?.src).toMatch('/assets/' + lang + '.vtt');
     dom.window.close();
   });
 
-  it('folds the smaller features behind a button that opens them', () => {
+  it('ships the films, captions, logo and backgrounds with the page', () => {
+    const files = ['en.mp4', 'ja.mp4', 'en.vtt', 'ja.vtt', 'logo.svg', 'lake.jpg', 'pier.jpg', 'stars.jpg', 'sunset.jpg'];
+    for (const file of files) expect(statSync(resolve('site/assets', file)).size, file).toBeGreaterThan(0);
+  });
+
+  it('offers the film link after a playback error', () => {
     const dom = page();
     const d = dom.window.document;
-    const features = d.getElementById('featmore')!, button = d.getElementById('morefeat') as HTMLButtonElement;
-    expect(features.classList.contains('fold')).toBe(true);
-    expect(button.hidden).toBe(false);
-    button.click();
-    expect(features.classList.contains('fold')).toBe(false);
-    expect(button.getAttribute('aria-expanded')).toBe('true');
-    expect(button.hidden).toBe(true);
+    const film = d.querySelector('video')!;
+    const dialog = d.querySelector('dialog')!;
+    dialog.showModal = () => {
+      dialog.open = true;
+    };
+    film.play = vi.fn().mockResolvedValue(undefined);
+    d.querySelector<HTMLButtonElement>('#play')!.click();
+    film.dispatchEvent(new dom.window.Event('error'));
+    expect(d.getElementById('film-error')!.hidden).toBe(false);
+    expect(d.querySelector<HTMLAnchorElement>('#film-error a')!.href).toBe(film.src);
     dom.window.close();
   });
 
-  it('hides sharing when neither browser API is available', () => {
+  it('marks only the selected backdrop as active', () => {
     const dom = page();
-    expect(dom.window.document.querySelector<HTMLButtonElement>('#share')?.hidden).toBe(true);
+    const d = dom.window.document;
+    const choices = d.querySelectorAll<HTMLButtonElement>('.strip button');
+    expect(choices).toHaveLength(4);
+    choices[2].click();
+    expect([...d.querySelectorAll('.strip [aria-pressed="true"]')]).toEqual([choices[2]]);
     dom.window.close();
   });
 
@@ -213,51 +216,24 @@ describe('紹介サイト', () => {
     dom.window.close();
   });
 
-  it('copies the URL and temporarily shows bilingual confirmation', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    let restore: (() => void) | undefined;
-    const dom = page(w => {
-      Object.defineProperty(w.navigator, 'clipboard', { value: { writeText } });
-      w.setTimeout = ((callback: () => void) => {
-        restore = callback;
-        return 1;
-      }) as typeof w.setTimeout;
-    });
-    const d = dom.window.document;
-    const ready = d.querySelector<HTMLElement>('#share .s1')!, copied = d.querySelector<HTMLElement>('#share .s2')!;
-    d.querySelector<HTMLButtonElement>('#share')!.click();
-    await vi.waitFor(() => expect(copied.hidden).toBe(false));
-    expect(writeText).toHaveBeenCalledWith(dom.window.location.href);
-    expect(ready.hidden).toBe(true);
-    expect(copied.querySelector('.ja')?.textContent).toBe('コピーしました');
-    expect(copied.querySelector('.en')?.textContent).toBe('Copied');
-    restore!();
-    expect(copied.hidden).toBe(true);
-    expect(ready.hidden).toBe(false);
-    dom.window.close();
-  });
-
-  it.each(['share', 'clipboard'])('handles a rejected %s operation without a false confirmation', async api => {
-    const reject = vi.fn().mockRejectedValue(new Error('Denied'));
-    const dom = page(w => {
-      Object.defineProperty(w.navigator, api, { value: api === 'share' ? reject : { writeText: reject } });
-    });
-    const d = dom.window.document;
-    d.querySelector<HTMLButtonElement>('#share')!.click();
-    await settle();
-    expect(reject).toHaveBeenCalled();
-    expect(d.querySelector<HTMLElement>('#share .s2')?.hidden).toBe(true);
-    dom.window.close();
-  });
-
-  it('copies chrome://extensions with the copy button, and hides it without a clipboard', async () => {
+  it.each(['#share', '#copy'])('copies the correct address with %s', async selector => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     const dom = page(w => Object.defineProperty(w.navigator, 'clipboard', { value: { writeText } }));
-    dom.window.document.querySelector<HTMLButtonElement>('#copy')!.click();
-    expect(writeText).toHaveBeenCalledWith('chrome://extensions');
+    const d = dom.window.document;
+    d.querySelector<HTMLButtonElement>(selector)!.click();
+    await settle();
+    expect(writeText).toHaveBeenCalledWith(selector === '#share' ? dom.window.location.href : 'chrome://extensions');
+    expect(d.querySelector(selector + '-result')?.textContent).toMatch(/copied/i);
     dom.window.close();
-    const without = page();
-    expect(without.window.document.querySelector<HTMLButtonElement>('#copy')?.hidden).toBe(true);
-    without.window.close();
+  });
+
+  it.each(['#share', '#copy'])('offers manual copying when %s fails', async selector => {
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'));
+    const dom = page(w => Object.defineProperty(w.navigator, 'clipboard', { value: { writeText } }));
+    const d = dom.window.document;
+    d.querySelector<HTMLButtonElement>(selector)!.click();
+    await settle();
+    expect(d.querySelector(selector + '-result')?.textContent).toMatch(/copy/i);
+    dom.window.close();
   });
 });
