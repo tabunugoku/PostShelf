@@ -6,6 +6,7 @@ import { getSettings, onSettingsChanged, recordPending, type Settings } from '..
 import { closeAutoCollectDialog, openAutoCollectDialog } from './autocollectDialog';
 import { xTheme } from './theme';
 import { getCurrentAccount, subscribeAccount } from './account';
+import { ensureContextValid } from './context';
 import { extractTweet, tweetIdOf, type Extracted } from './snapshot';
 
 export const isBookmarksPage = (path = location.pathname) => isBookmarksPath(path);
@@ -47,6 +48,7 @@ async function cachedSavedIds(account: string): Promise<Set<string>> {
 
 /** ボタンの表示を「未取り込み N 件」/「すべて取り込み済み」に更新する */
 export async function refreshCollectButton(): Promise<void> {
+  if (!ensureContextValid()) return;
   const sequence = ++refreshSequence;
   const btn = document.querySelector<HTMLButtonElement>('.postshelf-collect');
   if (!btn || flashing || isAutoPanelShown()) return;
@@ -66,6 +68,7 @@ export async function refreshCollectButton(): Promise<void> {
   const reading = cachedSavedIds(account.id);
   const entry = savedCache;
   const savedIds = await reading;
+  if (!ensureContextValid()) return;
   // より後の更新と、待機中のキャッシュ破棄・取り込み完了表示を優先する。
   if (sequence !== refreshSequence || savedCache !== entry || flashing || isAutoPanelShown()) return;
   const n = [...visibleIds].filter((id) => !savedIds.has(id)).length;
@@ -82,6 +85,7 @@ export async function refreshCollectButton(): Promise<void> {
 
 /** ブックマーク一覧 (/i/history など。判定は selectors.ts) 上に収集ボタンを出す。ユーザーが押したときだけ取り込む。 */
 export function ensureCollectButton(): void {
+  if (!ensureContextValid()) return;
   const existing = document.querySelector('.postshelf-collect');
   if (!isBookmarksPage()) {
     document.querySelector('.postshelf-autocollect')?.remove();
@@ -118,7 +122,7 @@ export function ensureCollectButton(): void {
     btn.textContent = message;
     setTimeout(() => {
       flashing = false;
-      void refreshCollectButton();
+      void refreshCollectButton().catch(() => {});
     }, 3000);
   });
   document.body.append(btn);
@@ -132,12 +136,13 @@ export function ensureCollectButton(): void {
   auto.style.cssText = `position:fixed;right:16px;bottom:60px;z-index:2147483646;min-height:36px;padding:6px 14px;border-radius:18px;border:.5px solid ${th.border};background:${th.bg};color:${th.fg};color-scheme:${th.scheme};font:14px/1.4 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.25);cursor:pointer;display:none`;
   auto.addEventListener('click', () => void openAutoCollectDialog().catch(() => {}));
   document.body.append(auto);
-  void refreshCollectButton();
-  void refreshAutoButton();
+  void refreshCollectButton().catch(() => {});
+  void refreshAutoButton().catch(() => {});
 }
 
 /** 設定「自動取り込みを使う」がオフなら、開始のボタンを出さない */
 export async function refreshAutoButton(loaded?: Settings): Promise<void> {
+  if (!ensureContextValid()) return;
   const auto = document.querySelector<HTMLElement>('.postshelf-autocollect');
   if (!auto) return;
   const settings = loaded ?? await getSettings();
@@ -148,6 +153,11 @@ export async function refreshAutoButton(loaded?: Settings): Promise<void> {
 let timer: ReturnType<typeof setTimeout> | undefined;
 /** DOM の変化 (スクロールで増えたポスト) に合わせて件数を更新する。連続変化は 300ms にまとめる */
 export function scheduleCollectRefresh(): void {
+  if (!ensureContextValid()) {
+    clearTimeout(timer);
+    timer = undefined;
+    return;
+  }
   // ブックマーク一覧以外では、取り込みボタンが残っていないかぎり、毎回の変化で何も探さない
   if (!isBookmarksPage() && !document.querySelector('.postshelf-collect')) {
     clearTimeout(timer);
@@ -160,7 +170,16 @@ export function scheduleCollectRefresh(): void {
     timer = undefined;
     return;
   }
-  timer = setTimeout(() => void refreshCollectButton(), 300);
+  timer = setTimeout(() => void refreshCollectButton().catch(() => {}), 300);
+}
+
+/** 拡張のコンテキスト無効化時に、取り込みボタンと待機中のタイマーを片付ける */
+export function cleanupCollectUi(): void {
+  clearTimeout(timer);
+  timer = undefined;
+  document.querySelector('.postshelf-collect')?.remove();
+  document.querySelector('.postshelf-autocollect')?.remove();
+  closeAutoCollectDialog();
 }
 
 /** 自動取り込みの進捗パネルが出ている間は、取り込みボタンが隠れているので、件数を数え直さない */
@@ -170,11 +189,11 @@ export const watchCollectData = (): (() => void) => {
   const offs = [
     onDataChanged(() => {
       dropSavedCache();
-      void refreshCollectButton();
+      void refreshCollectButton().catch(() => {});
     }),
     subscribeAccount(() => {
       dropSavedCache();
-      void refreshCollectButton();
+      void refreshCollectButton().catch(() => {});
       void refreshAutoButton().catch(() => {});
     }),
     onSettingsChanged((settings) => void refreshAutoButton(settings).catch(() => {})),
@@ -192,6 +211,7 @@ export const pathListeners = new Set<() => void>();
 export function watchPath(intervalMs = 500): () => void {
   let last = location.pathname;
   const check = () => {
+    if (!ensureContextValid()) return;
     if (location.pathname === last) return;
     last = location.pathname;
     ensureCollectButton();

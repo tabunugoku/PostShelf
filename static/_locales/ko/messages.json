@@ -1607,6 +1607,12 @@
   "acSettingsSwitchDesc": {
     "message": "끄면 가져오기 안내와 시작 버튼이 표시되지 않습니다. 켜 두어도 자동으로 시작되지 않습니다."
   },
+  "acCountdownSwitch": {
+    "message": "시작 전 3초 대기"
+  },
+  "acCountdownSwitchDesc": {
+    "message": "켜면 시작 전에 3초 카운트다운을 표시합니다. 끄면 동의 후 바로 자동 가져오기를 시작합니다."
+  },
   "acSettingsRun": {
     "message": "북마크 자동으로 가져오기…"
   },

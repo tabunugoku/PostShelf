@@ -1607,6 +1607,12 @@
   "acSettingsSwitchDesc": {
     "message": "オフにすると、取り込みの案内と、開始のボタンが出なくなります。オンでも、自動では始まりません。"
   },
+  "acCountdownSwitch": {
+    "message": "開始前に 3 秒待つ"
+  },
+  "acCountdownSwitchDesc": {
+    "message": "オンのときは、開始前に 3 秒のカウントダウンを表示します。オフにすると、同意後すぐに自動取り込みを始めます。"
+  },
   "acSettingsRun": {
     "message": "ブックマークを自動で取り込む…"
   },

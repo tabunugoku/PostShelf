@@ -63,13 +63,16 @@ export async function openAutoCollectDialog(): Promise<void> {
 
   const start = async (speed: CollectSpeed, cap: CollectCap) => {
     const account = getCurrentAccount();
+    const latest = (await getSettings()).autoCollect;
     // 開いている間に、設定がオフになった / アカウントを判定できなくなったときは始めない
-    if (!account || !(await getSettings()).autoCollect.enabled) return close();
+    if (!account || !latest.enabled) return close();
     await updateAutoCollect({ speed, cap });
     const collector = getCollector();
     close();
     // 始めたあとは、進捗の帯 (autocollectPanel) が状況を出す。カウントダウンを待たずに戻る
-    if (collector) void collector.start({ consent: true, speed, cap, accountId: account.id }).catch(() => {});
+    if (collector) {
+      void collector.start({ consent: true, speed, cap, countdown: latest.countdown, accountId: account.id }).catch(() => {});
+    }
   };
 
   const draw = () => {

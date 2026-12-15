@@ -1,6 +1,10 @@
 /** UI 文言は chrome.i18n 経由 (static/_locales/{ja,en}/messages.json)。直書きしない。 */
 export function t(key: string, ...subs: (string | number)[]): string {
-  return chrome.i18n.getMessage(key, subs.map(String)) || key;
+  try {
+    return chrome.i18n.getMessage(key, subs.map(String)) || key;
+  } catch {
+    return key;
+  }
 }
 
 /** Intl.DateTimeFormat の生成は重い (1 回 1ms ほど) ので、ロケールごとに使い回す */
@@ -10,10 +14,10 @@ const dateFormatters = new Map<string, Intl.DateTimeFormat>();
 export function formatDate(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  const locale = chrome.i18n.getUILanguage();
+  const locale = uiLang();
   let fmt = dateFormatters.get(locale);
   if (!fmt) {
-    fmt = new Intl.DateTimeFormat(locale);
+    fmt = new Intl.DateTimeFormat(locale || undefined);
     dateFormatters.set(locale, fmt);
   }
   return fmt.format(d);

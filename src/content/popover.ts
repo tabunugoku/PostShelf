@@ -176,7 +176,13 @@ export function ensureIconCss(): void {
   const link = document.createElement('link');
   link.id = 'postshelf-icons';
   link.rel = 'stylesheet';
-  link.href = chrome.runtime?.getURL?.('icons/tabler-icons.min.css') ?? '';
+  let href = '';
+  try {
+    href = chrome.runtime?.getURL?.('icons/tabler-icons.min.css') ?? '';
+  } catch {
+    return;
+  }
+  link.href = href;
   if (link.href) document.head.append(link);
 }
 
@@ -184,7 +190,7 @@ let stopTracking: (() => void) | undefined;
 /** 開いているポップオーバーの画面とキューの鍵。閉じるときにキューから画面への参照を切る */
 let activeView: { key: string; view: PopoverView } | undefined;
 
-function closePopovers(): void {
+export function closePopovers(): void {
   stopTracking?.();
   stopTracking = undefined;
   if (activeView) {
@@ -551,7 +557,11 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   // 下部の 1 行: 左端にサイドパネル、右端に削除 (どちらもアイコンだけ)。content script からは直接開けないので、background へ依頼する
   const side = iconButton(th, t('openSidePanel'), 'ti-layout-sidebar-right');
   side.addEventListener('click', () => {
-    void chrome.runtime?.sendMessage?.({ type: 'openSidePanel' });
+    try {
+      void Promise.resolve(chrome.runtime?.sendMessage?.({ type: 'openSidePanel' })).catch(() => {});
+    } catch {
+      // 拡張が無効化された直後は無視する
+    }
     closePopovers();
   });
   const bottom = document.createElement('div');
@@ -700,15 +710,23 @@ function trackPopover(pop: HTMLElement, article: Element, anchor: HTMLElement, t
   };
 }
 
-export function installGlobalHandlers(): void {
-  subscribeAccount(() => closePopovers()); // アカウントが切り替わったら閉じる (開き直すと新しいアカウントで開く)
+export function installGlobalHandlers(): () => void {
+  const unaccount = subscribeAccount(() => closePopovers()); // アカウントが切り替わったら閉じる (開き直すと新しいアカウントで開く)
   // 開いているポップオーバーが無いときは、クリック・キー入力のたびに DOM を探さず即座に戻る
-  document.addEventListener('click', (e) => {
+  const onClick = (e: MouseEvent) => {
     if (!stopTracking) return;
     if (!(e.target as Element)?.closest?.(`.${POP_CLASS}`)) closePopovers();
-  });
-  document.addEventListener('keydown', (e) => {
+  };
+  const onKeydown = (e: KeyboardEvent) => {
     if (!stopTracking) return;
     if (e.key === 'Escape') closePopovers();
-  });
+  };
+  document.addEventListener('click', onClick);
+  document.addEventListener('keydown', onKeydown);
+  return () => {
+    unaccount();
+    document.removeEventListener('click', onClick);
+    document.removeEventListener('keydown', onKeydown);
+    closePopovers();
+  };
 }

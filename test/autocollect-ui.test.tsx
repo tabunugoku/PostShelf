@@ -348,3 +348,30 @@ describe('page buttons: 2 choices on /i/history', () => {
     history.replaceState(null, '', '/');
   });
 });
+
+describe('settings: autoCollect countdown switch', () => {
+  it('defaults to on, persists false when toggled off, and hides when autoCollect is off', async () => {
+    await act(() => void render(
+      <SettingsPage surface="tab" onApplied={() => {}} onChanged={() => {}} onNotice={() => {}} />,
+      $('#app'),
+    ));
+    await flush();
+    const findSwitch = (label: string) =>
+      $$<HTMLLabelElement>('label.ac-setting')
+        .find((el) => el.textContent?.includes(label))
+        ?.querySelector<HTMLInputElement>('input[type=checkbox]');
+
+    const countdown = findSwitch('開始前に 3 秒待つ')!;
+    expect(countdown).toBeTruthy();
+    expect(countdown.checked).toBe(true);
+
+    await click(countdown);
+    expect((await getSettings()).autoCollect.countdown).toBe(false);
+    expect(findSwitch('開始前に 3 秒待つ')!.checked).toBe(false);
+
+    const enabled = findSwitch('自動取り込みを使う')!;
+    await click(enabled);
+    expect((await getSettings()).autoCollect.enabled).toBe(false);
+    expect(findSwitch('開始前に 3 秒待つ')).toBeUndefined();
+  });
+});

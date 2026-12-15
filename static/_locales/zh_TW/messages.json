@@ -1607,6 +1607,12 @@
   "acSettingsSwitchDesc": {
     "message": "關閉後，將不再顯示匯入提示和開始按鈕。即使開啟，也不會自動開始。"
   },
+  "acCountdownSwitch": {
+    "message": "開始前等待 3 秒"
+  },
+  "acCountdownSwitchDesc": {
+    "message": "開啟時，開始前會顯示 3 秒倒數計時。關閉後，確認同意後會立即開始自動匯入。"
+  },
   "acSettingsRun": {
     "message": "自動匯入書籤…"
   },

@@ -13,11 +13,14 @@ export function UpdateAvailable({ ask }: { ask: boolean }) {
   const [latest, setLatest] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
+    let seq = 0;
     // 設定でオンにしたときも、すぐ確かめる (24 時間以内なら問い合わせず、前回の結果を使う)
     const load = () => {
+      const current = ++seq;
       void (ask ? checkForUpdate() : cachedUpdate())
         .then((v) => {
-          if (alive) setLatest(v);
+          // 問い合わせ中に設定がオフへ切り替わった場合など、古い応答で新しい状態を上書きしない
+          if (alive && current === seq) setLatest(v);
         })
         .catch(() => undefined); // 確かめられないときは、案内を出さないだけ
     };

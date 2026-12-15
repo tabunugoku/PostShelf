@@ -23,6 +23,7 @@ import { addCollected, fillMissing, getSavedIds, missingFields, onDataChanged } 
 import { requestFullTextBatch } from '../shared/cacheRequest';
 import { getCurrentAccount, subscribeAccount } from './account';
 import { pathListeners } from './collect';
+import { ensureContextValid, onContextInvalidated } from './context';
 import { extractTweet, fillSource, hasPending, tweetIdOf, type Extracted } from './snapshot';
 import { SettleDiagnosis } from './settleDiagnosis';
 
@@ -157,7 +158,7 @@ export function defaultDeps(): CollectDeps {
 
 /** 実行中の「いま ○○ ごろ」に使う、直近の投稿日時の件数 */
 const RECENT_POSTS = 10;
-type StartCommand = Pick<CollectCommand, 'consent' | 'speed' | 'cap' | 'accountId'> & { id?: string };
+type StartCommand = Pick<CollectCommand, 'consent' | 'speed' | 'cap' | 'countdown' | 'accountId'> & { id?: string };
 
 export class AutoCollector {
   state: CollectState | null = null;
@@ -308,22 +309,38 @@ export class AutoCollector {
       if (cur?.commandId === cmd.id && cur.owner && cur.owner !== this.owner) return false;
     }
     if (token !== this.token || !this.d.pageOk() || this.d.isHidden()) return false;
-    this.state = { status: 'countdown', accountId: account, startedAt: this.d.now(), imported: 0, skipped: 0, failed: 0, speed, cap, countdown: COUNTDOWN_SECONDS, updatedAt: this.d.now(), owner: this.owner, commandId: cmd.id };
+    const waitCountdown = cmd.countdown !== false;
+    this.state = {
+      status: waitCountdown ? 'countdown' : 'running',
+      accountId: account,
+      startedAt: this.d.now(),
+      imported: 0,
+      skipped: 0,
+      failed: 0,
+      speed,
+      cap,
+      ...(waitCountdown ? { countdown: COUNTDOWN_SECONDS } : {}),
+      updatedAt: this.d.now(),
+      owner: this.owner,
+      commandId: cmd.id,
+    };
     if (cmd.id && !(await this.claim())) {
       this.state = null;
       this.emit(false);
       return false;
     }
     if (token !== this.token) return false;
-    // 同意したあとの取り消し用に、開始の 3 秒前に表示する
-    for (let sec = COUNTDOWN_SECONDS; sec > 0; sec--) {
-      this.state.countdown = sec;
-      this.emit(false);
-      await this.d.sleep(1000);
-      if (token !== this.token) return false;
-      if (!this.d.pageOk() || this.d.isHidden()) {
-        await this.stop();
-        return false;
+    if (waitCountdown) {
+      // 同意したあとの取り消し用に、開始の 3 秒前に表示する
+      for (let sec = COUNTDOWN_SECONDS; sec > 0; sec--) {
+        this.state.countdown = sec;
+        this.emit(false);
+        await this.d.sleep(1000);
+        if (token !== this.token) return false;
+        if (!this.d.pageOk() || this.d.isHidden()) {
+          await this.stop();
+          return false;
+        }
       }
     }
     this.begin(token, true, true);
@@ -873,8 +890,9 @@ export async function handleCollectCommand(c: AutoCollector, d: Pick<CollectDeps
     // 見えていないタブ・ブックマーク以外のページでは取らない (開いたあとの遷移で、見えているタブが処理する)
     if (!d.pageOk() || d.isHidden()) return;
     await clearCollectCommand();
-    if (cmd.consent !== true || !(await getSettings()).autoCollect.enabled) return;
-    await c.start(cmd);
+    const autoSettings = (await getSettings()).autoCollect;
+    if (cmd.consent !== true || !autoSettings.enabled) return;
+    await c.start({ ...cmd, countdown: cmd.countdown ?? autoSettings.countdown });
     return;
   }
   if (cmd.type === 'stop' && c.waitingForAccount) {
@@ -909,20 +927,36 @@ export function installAutoCollect(onState: (s: CollectState | null, c: AutoColl
     lastStatus = s?.status;
     onState(s, c);
   });
-  const tick = () => void handleCollectCommand(c, d).catch(() => {});
-  document.addEventListener('visibilitychange', () => {
+  const tick = () => {
+    if (!ensureContextValid()) return;
+    void handleCollectCommand(c, d).catch(() => {});
+  };
+  const onVisibility = () => {
+    if (!ensureContextValid()) return;
     if (document.visibilityState === 'hidden') c.onHidden();
     else {
       c.onVisible();
       tick();
     }
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+  const unrun = onCollectRunChanged(() => {
+    if (!ensureContextValid()) return;
+    void getCollectRun().then((run) => c.onRunChanged(run)).catch(() => {});
   });
-  onCollectRunChanged(() => void getCollectRun().then((run) => c.onRunChanged(run)).catch(() => {}));
-  subscribeAccount((a) => c.onAccountChanged(a?.id ?? null));
-  onCollectCommand(tick);
-  void getCollectRun().then((run) => {
-    c.adopt(run);
-    tick();
+  const unaccount = subscribeAccount((a) => c.onAccountChanged(a?.id ?? null));
+  const uncmd = onCollectCommand(tick);
+  onContextInvalidated(() => {
+    document.removeEventListener('visibilitychange', onVisibility);
+    unrun();
+    unaccount();
+    uncmd();
   });
+  void getCollectRun()
+    .then((run) => {
+      c.adopt(run);
+      tick();
+    })
+    .catch(() => {});
   return c;
 }

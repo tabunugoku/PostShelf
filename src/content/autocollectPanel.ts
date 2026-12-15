@@ -77,7 +77,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, css = '', text?: stri
 
 const speedName = (s: CollectState) => t(s.speed === 'normal' ? 'acSpeedNormal' : 'acSpeedSlow');
 const dateOf = (iso?: string) => (iso ? formatDate(iso) : '');
-const timeOf = (ms: number) => new Intl.DateTimeFormat(chrome.i18n.getUILanguage(), { hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
+const timeOf = (ms: number) => new Intl.DateTimeFormat(uiLang() || undefined, { hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
 
 export interface PanelView {
   title: string;

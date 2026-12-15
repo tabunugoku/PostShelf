@@ -1607,6 +1607,12 @@
   "acSettingsSwitchDesc": {
     "message": "When off, the import prompt and the start buttons are hidden. Even when on, nothing starts by itself."
   },
+  "acCountdownSwitch": {
+    "message": "Wait 3 seconds before starting"
+  },
+  "acCountdownSwitchDesc": {
+    "message": "When enabled, shows a 3-second countdown before starting. When disabled, auto-import starts immediately after confirmation."
+  },
   "acSettingsRun": {
     "message": "Import bookmarks automatically…"
   },

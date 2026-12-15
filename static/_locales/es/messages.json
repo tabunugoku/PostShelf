@@ -1607,6 +1607,12 @@
   "acSettingsSwitchDesc": {
     "message": "Si se desactiva, se ocultan el aviso de importación y los botones de inicio. Aunque esté activada, nada empieza por sí solo."
   },
+  "acCountdownSwitch": {
+    "message": "Esperar 3 segundos antes de empezar"
+  },
+  "acCountdownSwitchDesc": {
+    "message": "Cuando está activado, muestra una cuenta regresiva de 3 segundos antes de empezar. Cuando está desactivado, la importación automática comienza de inmediato tras confirmar."
+  },
   "acSettingsRun": {
     "message": "Importar marcadores automáticamente…"
   },

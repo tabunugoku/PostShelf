@@ -11,26 +11,40 @@ beforeEach(() => {
 });
 
 describe('v15-B-3: autoCollect settings', () => {
-  it('defaults: enabled (but nothing starts by itself), slow, 300 per run, no offers recorded', async () => {
-    expect(DEFAULT_AUTO_COLLECT).toEqual({ enabled: true, speed: 'slow', cap: 300, offers: {} });
+  it('defaults: enabled (but nothing starts by itself), slow, 300 per run, countdown on, no offers recorded', async () => {
+    expect(DEFAULT_AUTO_COLLECT).toEqual({ enabled: true, speed: 'slow', cap: 300, countdown: true, offers: {} });
     expect((await getSettings()).autoCollect).toEqual(DEFAULT_AUTO_COLLECT);
     expect(DEFAULT_SETTINGS.autoCollect).toEqual(DEFAULT_AUTO_COLLECT);
   });
   it('invalid stored values fall back to the defaults', async () => {
-    data.settings = { autoCollect: { enabled: 'x', speed: 'fast', cap: 7.5, offers: { a: 'done', b: 'nope', c: 1 } } };
-    expect((await getSettings()).autoCollect).toEqual({ enabled: true, speed: 'slow', cap: 300, offers: { a: 'done' } });
+    data.settings = {
+      autoCollect: { enabled: 'x', speed: 'fast', cap: 7.5, countdown: 'no', offers: { a: 'done', b: 'nope', c: 1 } },
+    };
+    expect((await getSettings()).autoCollect).toEqual({
+      enabled: true,
+      speed: 'slow',
+      cap: 300,
+      countdown: true,
+      offers: { a: 'done' },
+    });
     data.settings = {}; // 古いデータ (v14 以前): autoCollect が無い
     expect((await getSettings()).autoCollect).toEqual(DEFAULT_AUTO_COLLECT);
   });
   it('updateAutoCollect and setCollectOffer change only their part', async () => {
     await updateSettings({ syncNative: true });
-    await updateAutoCollect({ enabled: false, speed: 'normal', cap: 0 });
+    await updateAutoCollect({ enabled: false, speed: 'normal', cap: 0, countdown: false });
     await setCollectOffer('me', 'dismissed');
     await setCollectOffer('you', 'done');
     await setCollectOffer('you', null);
     const s = await getSettings();
     expect(s.syncNative).toBe(true);
-    expect(s.autoCollect).toEqual({ enabled: false, speed: 'normal', cap: 0, offers: { me: 'dismissed' } });
+    expect(s.autoCollect).toEqual({
+      enabled: false,
+      speed: 'normal',
+      cap: 0,
+      countdown: false,
+      offers: { me: 'dismissed' },
+    });
   });
   it('「設定を初期の値に戻す」 resets autoCollect, but not the record of the run (collectRun)', async () => {
     await updateAutoCollect({ enabled: false, offers: { me: 'dismissed' } });

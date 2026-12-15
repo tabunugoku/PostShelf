@@ -1607,6 +1607,12 @@
   "acSettingsSwitchDesc": {
     "message": "Desativada, o aviso de importação e os botões de início ficam ocultos. Mesmo ativada, nada começa sozinho."
   },
+  "acCountdownSwitch": {
+    "message": "Aguardar 3 segundos antes de começar"
+  },
+  "acCountdownSwitchDesc": {
+    "message": "Quando ativado, exibe uma contagem regressiva de 3 segundos antes de começar. Quando desativado, a importação automática começa imediatamente após a confirmação."
+  },
   "acSettingsRun": {
     "message": "Importar favoritos automaticamente…"
   },
