@@ -89,11 +89,19 @@ export interface AutoCollectSettings {
   enabled: boolean;
   speed: CollectSpeed;
   cap: CollectCap;
+  /** 開始前の 3 秒カウントダウンを行う (既定はオン。オフにすると同意後すぐに始める) */
+  countdown: boolean;
   /** アカウントごとの案内の記録。dismissed = 「このアカウントでは表示しない」/ done = 取り込みが終わった */
   offers: Record<string, 'dismissed' | 'done'>;
 }
 
-export const DEFAULT_AUTO_COLLECT: AutoCollectSettings = { enabled: true, speed: 'slow', cap: 300, offers: {} };
+export const DEFAULT_AUTO_COLLECT: AutoCollectSettings = {
+  enabled: true,
+  speed: 'slow',
+  cap: 300,
+  countdown: true,
+  offers: {},
+};
 
 function normalizeAutoCollect(raw: unknown): AutoCollectSettings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<AutoCollectSettings>;
@@ -105,6 +113,7 @@ function normalizeAutoCollect(raw: unknown): AutoCollectSettings {
     enabled: r.enabled !== false,
     speed: r.speed === 'normal' ? 'normal' : 'slow',
     cap: normalizeCap(r.cap),
+    countdown: r.countdown !== false,
     offers,
   };
 }
@@ -684,6 +693,8 @@ export interface CollectCommand {
   consent?: boolean;
   speed?: CollectSpeed;
   cap?: CollectCap;
+  /** 開始前の 3 秒カウントダウンを行うか (省略時は設定に従い、未設定なら true) */
+  countdown?: boolean;
   accountId?: string;
   at: number;
 }
@@ -705,6 +716,7 @@ export async function peekCollectCommand(): Promise<CollectCommand | null> {
     consent: c.consent === true,
     speed: c.speed === 'normal' ? 'normal' : 'slow',
     cap: normalizeCap(c.cap),
+    ...(typeof c.countdown === 'boolean' ? { countdown: c.countdown } : {}),
     accountId: typeof c.accountId === 'string' ? c.accountId : undefined,
     at: Number(c.at) || 0,
   };

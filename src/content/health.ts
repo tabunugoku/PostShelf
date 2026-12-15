@@ -11,6 +11,7 @@ import { isBookmarksPath, queryAllFirst, queryFirst, type SelKey } from '../shar
 import { safePath } from '../shared/diagnostics';
 import { saveHealth, type Health, type HealthState } from '../shared/settings';
 import { watchBody } from './domwatch';
+import { ensureContextValid } from './context';
 
 /**
  * 検査する要素。表示中のポストのうち 1 件でも見つかればその要素は「ある」とみなす (集計は全表示ポストで行う)。
@@ -110,6 +111,7 @@ const SAVE_EVERY_MS = 5 * 60_000;
 
 /** 検査して結果を保存する (保存は変化があったとき、または 5 分ごと)。ポストが無ければ何もしない */
 export function runHealthCheck(root: ParentNode = document, now = Date.now()): Health | null {
+  if (!ensureContextValid()) return current;
   lastRun = now;
   const r = inspect(root);
   if (!r?.emptyBookmarks) emptySince = null;
@@ -133,7 +135,7 @@ export function runHealthCheck(root: ParentNode = document, now = Date.now()): H
   current = next;
   if (changed || now - lastSaved >= SAVE_EVERY_MS) {
     lastSaved = now;
-    void saveHealth(next);
+    void saveHealth(next).catch(() => {});
   }
   if (!prev || (prev.state === 'broken') !== (next.state === 'broken')) listeners.forEach((l) => l());
   return next;
@@ -141,7 +143,7 @@ export function runHealthCheck(root: ParentNode = document, now = Date.now()): H
 
 /** DOM の変化から呼ぶ。前回の実行から 10 秒以内なら、10 秒経った時点で 1 回だけ実行する */
 export function scheduleHealthCheck(now = Date.now()): void {
-  if (timer || document.visibilityState === 'hidden') return; // 裏のタブは検査しない (見えるようになったときに検査する)
+  if (!ensureContextValid() || timer || document.visibilityState === 'hidden') return; // 裏のタブは検査しない (見えるようになったときに検査する)
   const wait = lastRun === 0 ? 0 : Math.max(0, lastRun + THROTTLE_MS - now);
   timer = setTimeout(() => {
     timer = undefined;

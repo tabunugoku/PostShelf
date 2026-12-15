@@ -10,6 +10,7 @@ import { getCurrentAccount } from './account';
 import { findArticle } from './messages';
 import { extractTweet, fillSource, hasPending, type Extracted } from './snapshot';
 import { watchBody } from './domwatch';
+import { ensureContextValid } from './context';
 
 const STATUS_PATH = /^\/[^/]+\/status\/(\d+)/;
 const checked = new Set<string>();
@@ -57,6 +58,7 @@ async function fillFromPage(accountId: string, ex: Extracted): Promise<void> {
 
 /** いまのページが個別ページで、主役のポストが全文なら、保存済みの分を更新する。更新したら true */
 export async function updateFromStatusPage(): Promise<boolean> {
+  if (!ensureContextValid()) return false;
   const id = location.pathname.match(STATUS_PATH)?.[1];
   const account = getCurrentAccount();
   if (!id || !account) {
@@ -93,7 +95,7 @@ export function installFullTextWatcher(): () => void {
       timer = undefined;
       return;
     }
-    timer = setTimeout(() => void updateFromStatusPage(), 1200);
+    timer = setTimeout(() => void updateFromStatusPage().catch(() => {}), 1200);
   };
   const unwatch = watchBody(schedule);
   schedule();

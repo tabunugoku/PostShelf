@@ -83,6 +83,24 @@ describe('v37-A: the folder button circle follows the circle element among the d
     sizeSeparateButton(x.bm, x.btn);
     expect(size(x.btn)).toEqual(['56px', '56px']);
   });
+
+  it('trims vertical margin to match a shorter native bookmark button so the action row does not grow', () => {
+    const timeline = make({ bmH: 20, svgH: 19, ring: { w: 35, h: 35, radius: '9999px' } });
+    sizeSeparateButton(timeline.bm, timeline.btn);
+    expect(size(timeline.btn)).toEqual(['35px', '35px']);
+    expect(timeline.btn.style.marginTop).toBe('-7.5px');
+    expect(timeline.btn.style.marginBottom).toBe('-7.5px');
+
+    const tall = make({ bmH: 80, svgH: 22, ring: { w: 56, h: 56, radius: '9999px' } });
+    sizeSeparateButton(tall.bm, tall.btn);
+    expect(tall.btn.style.marginTop).toBe('0px');
+    expect(tall.btn.style.marginBottom).toBe('0px');
+
+    const unmeasured = make({ bmH: 0, svgH: 0 });
+    sizeSeparateButton(unmeasured.bm, unmeasured.btn);
+    expect(unmeasured.btn.style.marginTop).toBe('0px');
+    expect(unmeasured.btn.style.marginBottom).toBe('0px');
+  });
 });
 
 import { readFileSync } from 'node:fs';

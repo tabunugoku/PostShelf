@@ -1607,6 +1607,12 @@
   "acSettingsSwitchDesc": {
     "message": "关闭后，将不再显示导入提示和开始按钮。即使开启，也不会自动开始。"
   },
+  "acCountdownSwitch": {
+    "message": "开始前等待 3 秒"
+  },
+  "acCountdownSwitchDesc": {
+    "message": "开启时，开始前会显示 3 秒倒计时。关闭后，确认同意后会立即开始自动导入。"
+  },
   "acSettingsRun": {
     "message": "自动导入书签…"
   },

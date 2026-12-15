@@ -105,7 +105,8 @@ it('resizes the mapped button, unobserves immediately on mode changes, and handl
 
 it('reads X button geometry through shared selectors', async () => {
   const selectors = await import('../src/shared/selectors');
-  const read = vi.spyOn(selectors, 'bookmarkButtonGeometry').mockReturnValue({ iconHeight: 26, circleDiameter: 52 });
+  const read = vi.spyOn(selectors, 'bookmarkButtonGeometry')
+    .mockReturnValue({ iconHeight: 26, circleDiameter: 52, buttonHeight: 20 });
   const { sizeSeparateButton } = await import('../src/content/buttons');
   const bm = article().querySelector<HTMLButtonElement>('button')!;
   const btn = document.createElement('button');
@@ -156,7 +157,7 @@ it.each([true, false])('挿入の前に全件を測定し、寸法を反映し�
     return { height: size, width: size } as DOMRect;
   });
   injectButtons();
-  expect(events).toEqual(['read', 'read', 'read', 'read', 'insert', 'insert']);
+  expect(events).toEqual(['read', 'read', 'read', 'read', 'read', 'read', 'insert', 'insert']);
   const buttons = articles.map((el) => el.querySelector<HTMLElement>('[data-postshelf-btn]')!);
   expect(buttons.map((btn) => [btn.style.width, btn.style.height, btn.style.fontSize]))
     .toEqual([['42px', '42px', '26px'], ['42px', '42px', '26px']]);
@@ -165,7 +166,7 @@ it.each([true, false])('挿入の前に全件を測定し、寸法を反映し�
 it('通知内の全記事を測ってから寸法をまとめて反映する', async () => {
   const selectors = await import('../src/shared/selectors');
   const read = vi.spyOn(selectors, 'bookmarkButtonGeometry')
-    .mockReturnValue({ iconHeight: 26, circleDiameter: 0 });
+    .mockReturnValue({ iconHeight: 26, circleDiameter: 0, buttonHeight: 20 });
   const { injectButtons } = await import('../src/content/buttons');
   const articles = [article(), article()];
   injectButtons();
@@ -174,7 +175,7 @@ it('通知内の全記事を測ってから寸法をまとめて反映する', a
   read.mockClear();
   read.mockImplementation(() => {
     expect(buttons.map((btn) => btn.style.height)).toEqual(['42px', '42px']);
-    return { iconHeight: 30, circleDiameter: 0 };
+    return { iconHeight: 30, circleDiameter: 0, buttonHeight: 20 };
   });
   const ro = observers[0];
   const entries = articles.map((el) => ({

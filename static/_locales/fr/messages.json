@@ -1607,6 +1607,12 @@
   "acSettingsSwitchDesc": {
     "message": "Désactivée, l'invitation à importer et les boutons de démarrage sont masqués. Même activée, rien ne démarre tout seul."
   },
+  "acCountdownSwitch": {
+    "message": "Attendre 3 secondes avant de démarrer"
+  },
+  "acCountdownSwitchDesc": {
+    "message": "Lorsqu’elle est activée, un compte à rebours de 3 secondes s’affiche avant le démarrage. Lorsqu’elle est désactivée, l’importation automatique démarre immédiatement après confirmation."
+  },
   "acSettingsRun": {
     "message": "Importer les favoris automatiquement…"
   },

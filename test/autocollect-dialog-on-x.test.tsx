@@ -101,7 +101,13 @@ describe('v72: 確認ダイアログは x.com の上に出る', () => {
     await flush();
     startButton().click();
     await flush();
-    expect(collector.start).toHaveBeenCalledWith({ consent: true, speed: 'normal', cap: 100, accountId: 'me' });
+    expect(collector.start).toHaveBeenCalledWith({
+      consent: true,
+      speed: 'normal',
+      cap: 100,
+      countdown: true,
+      accountId: 'me',
+    });
     const saved = (await getSettings()).autoCollect;
     expect([saved.speed, saved.cap]).toEqual(['normal', 100]);
     expect(host()).toBeNull();

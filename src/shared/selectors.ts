@@ -270,7 +270,12 @@ export const isBookmarksPath = (path: string): boolean => BOOKMARK_PATHS.include
  * 丸は svg の兄弟・祖先・その他の子孫の順で探す。X の構造の想定は buttons.ts と v37 の fixture に記載。
  * 計算したスタイルで丸を判定し、余白を含むボタン自身の寸法は使わない。
  */
-export function bookmarkButtonGeometry(bm: HTMLElement): { iconHeight: number; circleDiameter: number } {
+export function bookmarkButtonGeometry(bm: HTMLElement): {
+  iconHeight: number;
+  circleDiameter: number;
+  buttonHeight: number;
+} {
+  const buttonHeight = bm.getBoundingClientRect().height;
   const svg = bm.querySelector('svg');
   const sh = svg?.getBoundingClientRect().height ?? 0;
   const round = (el: Element) => {
@@ -293,5 +298,5 @@ export function bookmarkButtonGeometry(bm: HTMLElement): { iconHeight: number; c
       if (d > 0) break;
     }
   }
-  return { iconHeight: sh, circleDiameter: d };
+  return { iconHeight: sh, circleDiameter: d, buttonHeight };
 }

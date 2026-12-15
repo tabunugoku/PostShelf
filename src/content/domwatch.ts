@@ -1,3 +1,5 @@
+import { ensureContextValid } from './context';
+
 const DEFAULT_ATTRIBUTES = ['src', 'poster'];
 const subscribers = new Set<{ callback: () => void; attributes: boolean | readonly string[] }>();
 let observer: MutationObserver | undefined;
@@ -8,6 +10,7 @@ export function watchBody(callback: () => void, attributes: boolean | readonly s
   subscribers.add(subscriber);
   if (!observer) {
     observer = new MutationObserver((records) => {
+      if (!ensureContextValid()) return;
       const childList = records.some((record) => record.type === 'childList');
       const changedAttributes = new Set(records
         .filter((record) => record.type === 'attributes')

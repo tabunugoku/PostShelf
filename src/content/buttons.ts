@@ -10,6 +10,7 @@ import { getCurrentAccount, subscribeAccount } from './account';
 import { safeColor, type Folder } from '../shared/models';
 import { ACCENT, ACCENT_FILL } from '../shared/tokens';
 import { watchBody } from './domwatch';
+import { ensureContextValid } from './context';
 import { leafMemberResolver } from '../shared/folderTree';
 
 const BTN_ATTR = 'data-postshelf-btn';
@@ -80,18 +81,24 @@ export function sizeSeparateButton(bm: HTMLElement, btn: HTMLElement): void {
 
 /** 測定済みの寸法を反映する。挿入時も ResizeObserver の通知時も、全件の測定後にまとめて呼ぶ。 */
 function applySeparateButtonSize(btn: HTMLElement, geometry: ReturnType<typeof bookmarkButtonGeometry>): void {
-  const { iconHeight: sh, circleDiameter } = geometry;
+  const { iconHeight: sh, circleDiameter, buttonHeight } = geometry;
   const clamp = (v: number) => Math.min(MAX_HIT, Math.max(HIT, Math.round(v)));
   const d = circleDiameter > 0 ? circleDiameter : sh > 0 ? sh + RING * 2 : 0;
   const size = d > 0 ? clamp(d) : HIT;
   const fontSize = sh > 0 ? Math.max(ICON_MIN, Math.round(sh)) : ICON_MIN;
+  // 標準ブックマークボタンより背が高いと操作行の flex 容器が縦に広がり、上揃えのアイコン (Grok 等) が上にずれる。
+  // 上下に負の余白を当て、クリック判定と丸背景 (size) を保ったまま、行に占める高さを標準ボタンにそろえる。
+  const trim = buttonHeight > 0 && size > buttonHeight ? (size - buttonHeight) / 2 : 0;
   // 前回と同じ寸法なら style を書かない (書くたびに再計算を起こさないため)
-  const key = `${size}:${fontSize}`;
+  const key = `${size}:${fontSize}:${trim}`;
   if (appliedSize.get(btn) === key) return;
   appliedSize.set(btn, key);
   btn.style.width = `${size}px`;
   btn.style.height = `${size}px`;
   btn.style.fontSize = `${fontSize}px`;
+  const marginY = trim > 0 ? `${-trim}px` : '0px';
+  btn.style.marginTop = marginY;
+  btn.style.marginBottom = marginY;
 }
 
 /** ボタンごとに最後に反映した寸法 (`幅:文字サイズ`) */
@@ -239,21 +246,24 @@ function refreshArticle(article: Element, data: Shared): void {
 
 /** 指定の記事の表示を更新する。保存データの読み込みは、全体で 1 回 */
 async function refreshArticles(articles: Element[]): Promise<void> {
-  if (articles.length === 0) return;
+  if (articles.length === 0 || !ensureContextValid()) return;
   watchShared();
   const version = sharedVersion;
   const account = getCurrentAccount()?.id;
   const data = getCurrentAccount() ? await loadShared() : { bookmarks: new Map(), folders: [], leafOf: () => [] };
+  if (!ensureContextValid()) return;
   if (version !== sharedVersion || account !== getCurrentAccount()?.id) return;
   for (const a of articles) refreshArticle(a, data);
 }
 
 export async function refreshAll(): Promise<void> {
+  if (!ensureContextValid()) return;
   await refreshArticles(queryAllFirst(document, 'tweet').els);
 }
 
 /** 画面上のポストに、現在のモードに応じたボタン/バッジを付ける (何度呼んでも二重にならない) */
 export function injectButtons(root: ParentNode = document): void {
+  if (!ensureContextValid()) return;
   ensureIconCss();
   ensureStyle();
   if (isBroken()) return; // X の画面構造が変わっているときはボタンを挿入しない
@@ -306,11 +316,12 @@ export function injectButtons(root: ParentNode = document): void {
     placeSeparateButton(bookmark, button);
     watchSize(bookmark, button);
   }
-  void refreshArticles(fresh); // 新しく付けた記事と、ポストの ID が変わった記事をまとめて更新する
+  void refreshArticles(fresh).catch(() => {}); // 新しく付けた記事と、ポストの ID が変わった記事をまとめて更新する
 }
 
 /** 置き換えモード: 標準ブックマークボタンのクリックを capture で横取りして PostShelf のフォルダ選択を開く */
 function onCaptureClick(e: MouseEvent): void {
+  if (!ensureContextValid()) return;
   if (e.shiftKey) return; // Shift+クリックは X 標準の動作
   if (isBroken()) return; // 画面構造が変わっているとき (broken) は横取りせず X 標準の動作に任せる
   if (isOwnNativeClick()) return; // 連動モードによる自分自身のプログラム的クリックは素通し (無限ループ防止)
@@ -372,7 +383,7 @@ export function applyButtonMode(next: ButtonMode): void {
 export function initButtons(): () => void {
   watchShared();
   const unhealth = subscribeHealth(() => applyButtonMode(mode)); // broken になったら UI を外し、戻ったら付け直す
-  void getSettings().then((s) => applyButtonMode(s.buttonMode));
+  void getSettings().then((s) => applyButtonMode(s.buttonMode)).catch(() => {});
   const unsettings = onSettingsChanged((s) => {
     if (s.buttonMode !== mode) applyButtonMode(s.buttonMode);
   });
@@ -383,18 +394,18 @@ export function initButtons(): () => void {
       return;
     }
     refreshWhenVisible = false;
-    void refreshAll();
+    void refreshAll().catch(() => {});
   };
   sharedSubscribers.add(onSharedChange);
   const onVisibilityChange = () => {
     if (document.visibilityState === 'hidden' || !refreshWhenVisible) return;
     refreshWhenVisible = false;
-    void refreshAll();
+    void refreshAll().catch(() => {});
   };
   document.addEventListener('visibilitychange', onVisibilityChange);
   const unaccount = subscribeAccount(() => {
     dropShared();
-    void refreshAll();
+    void refreshAll().catch(() => {});
   }); // アカウントが判定できた / 切り替わったら表示を作り直す
   const unwatch = watchBody(scheduleInject, ['href']);
   return () => {
@@ -419,6 +430,15 @@ function scheduleInject(): void {
   scheduledFrame = requestAnimationFrame(() => {
     scheduled = false;
     scheduledFrame = undefined;
+    if (!ensureContextValid()) return;
     injectButtons();
   });
+}
+
+/** 拡張のコンテキスト無効化時に、挿入したボタン・バッジとサイズ監視を外す */
+export function cleanupButtonUi(): void {
+  removeSeparate();
+  removeBadges();
+  sizeObserver?.disconnect();
+  sizeObserver = undefined;
 }

@@ -14,6 +14,7 @@ import {
 } from '../shared/selectors';
 import { noteAccount, setAccountScope } from '../shared/storage';
 import { watchBody } from './domwatch';
+import { ensureContextValid } from './context';
 
 export interface DetectedAccount {
   handle: string;
@@ -83,6 +84,7 @@ const EVENT_DEBOUNCE_MS = 50;
 
 /** 画面から読み直し、見えていてフォーカスのあるタブだけ記録する。読めなければ直前の判定を使う */
 export function refreshAccount(root: ParentNode = document): void {
+  if (!ensureContextValid()) return;
   const d = detectAccount(root);
   if (!d) return;
   const now = Date.now();
@@ -110,7 +112,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 
 /** DOM の変化から呼ぶ。2 秒に 1 回までにまとめる */
 export function scheduleAccountCheck(now = Date.now()): void {
-  if (timer || document.visibilityState === 'hidden') return; // 裏のタブは、見えるようになったときの読み取りに任せる
+  if (!ensureContextValid() || timer || document.visibilityState === 'hidden') return; // 裏のタブは、見えるようになったときの読み取りに任せる
   timer = setTimeout(() => {
     timer = undefined;
     lastCheck = Date.now();

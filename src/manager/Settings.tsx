@@ -38,6 +38,7 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
   const [bmode, setBmode] = useState<ButtonMode>('separate');
   const [amode, setAmode] = useState<ActionMode>('popup');
   const [autoOn, setAutoOn] = useState(true);
+  const [autoCountdown, setAutoCountdown] = useState(true);
   const [showInAncestors, setShowInAncestors] = useState(true);
   const [updateCheck, setUpdateCheck] = useState(false);
   const [triageMulti, setTriageMulti] = useState(false);
@@ -65,6 +66,7 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
         setBmode(s.buttonMode);
         setAmode(s.actionMode);
         setAutoOn(s.autoCollect.enabled);
+        setAutoCountdown(s.autoCollect.countdown);
         setTriageMulti(s.triageMulti === true);
         setShowInAncestors(s.showInAncestors);
         setUpdateCheck(s.updateCheck);
@@ -296,6 +298,23 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
             <span class="muted setting-desc"><Sentences text={t('acSettingsSwitchDesc')} /></span>
           </span>
         </label>
+        {autoOn && (
+          <label class="setting ac-setting">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={autoCountdown}
+              onChange={(e) => {
+                const checked = (e.target as HTMLInputElement).checked;
+                void saveOf(updateAutoCollect({ countdown: checked }), (s) => setAutoCountdown(s.autoCollect.countdown));
+              }}
+            />
+            <span>
+              <strong>{t('acCountdownSwitch')}</strong>
+              <span class="muted setting-desc"><Sentences text={t('acCountdownSwitchDesc')} /></span>
+            </span>
+          </label>
+        )}
         {autoOn && onAutoCollect && (
           <div class="io">
             <button onClick={onAutoCollect}>

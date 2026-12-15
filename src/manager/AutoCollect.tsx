@@ -72,8 +72,15 @@ export function watchStart(id: string, onMissed: () => void, ms = START_CHECK_MS
 
 /** 管理画面の確認ダイアログ (shared/AutoCollectDialog) で同意して「始める」を押したときだけ呼ぶ。consent: true のコマンドを書き、x.com のタブを開く */
 export async function startAutoCollect(opts: { accountId: string; speed: CollectSpeed; cap: CollectCap }): Promise<string> {
-  await updateAutoCollect({ speed: opts.speed, cap: opts.cap });
-  const id = await sendCollectCommand({ type: 'start', consent: true, speed: opts.speed, cap: opts.cap, accountId: opts.accountId });
+  const updated = await updateAutoCollect({ speed: opts.speed, cap: opts.cap });
+  const id = await sendCollectCommand({
+    type: 'start',
+    consent: true,
+    speed: opts.speed,
+    cap: opts.cap,
+    countdown: updated.autoCollect.countdown,
+    accountId: opts.accountId,
+  });
   await openXTab();
   return id;
 }
