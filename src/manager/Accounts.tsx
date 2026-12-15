@@ -3,7 +3,7 @@ import { Icon } from '../shared/Icon';
 import { UNKNOWN_ACCOUNT_ID, accountLabel, type Account } from '../shared/models';
 import type { AccountSummary } from '../shared/storage';
 import { t } from '../shared/strings';
-import { Dropdown } from './ui';
+import { Dropdown, Sentences } from './ui';
 
 /**
  * 表示するアカウントの決め方: 手動で選んだアカウント (まだ一覧にあれば) → x.com で最後に読み取ったアカウント → 一覧の先頭 → 未設定。
@@ -91,11 +91,11 @@ export function AccountSwitcher(props: {
                         props.onPick(account.id);
                       }}
                     >
-                      <AccountAvatar account={account} size={24} />
+                      <AccountAvatar account={account} size={32} />
                       <span class="acct-text">
                         <span class="fr-name">{name}</span>
                         {account.displayName && account.id !== UNKNOWN_ACCOUNT_ID && <span class="muted acct-sub">{account.displayName}</span>}
-                        {account.id === props.loggedInId && <span class="muted acct-sub">{t('accountLoggedIn')}</span>}
+                        {account.id === props.loggedInId && <span class="acct-live">{t('accountLoggedIn')}</span>}
                       </span>
                       <span class="n">{count}</span>
                     </button>
@@ -126,7 +126,7 @@ export function AccountSwitcher(props: {
               );
             })}
           </div>
-          <p class="muted acct-note">{t('accountSwitchNote')}</p>
+          <p class="muted acct-note"><Sentences text={t('accountSwitchNote')} /></p>
         </Dropdown>
       )}
     </span>

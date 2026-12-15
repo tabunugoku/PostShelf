@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { installChromeMock, installPanelMock } from './chrome-mock';
 import { unmountApp } from './dom-helpers';
+import { spyClosedShadow } from './shadow-helper';
 import { SettingsPage } from '../src/manager/Settings';
 import { App } from '../src/manager/App';
 import { AutoCollectPanel, resetCollapsed } from '../src/content/autocollectPanel';
@@ -101,19 +102,22 @@ describe('v30-B: 「仕分ける」 after an import', () => {
   const stub = () => ({ pause: vi.fn(), resume: vi.fn(), resumeLater: vi.fn(), stop: vi.fn(), dismiss: vi.fn() }) as unknown as AutoCollector;
   const st = (over: Partial<CollectState> = {}): CollectState => ({ status: 'done', accountId: 'me', startedAt: 1, imported: 5, skipped: 0, failed: 0, speed: 'slow', cap: 300, updatedAt: 1, ...over });
   it('x.com panel: done with imported ≥ 1 → 「仕分ける」 opens the manager with #triage; with 0 → 「管理画面を開く」 as before', () => {
+    const shadow = spyClosedShadow();
     document.body.innerHTML = '';
     history.replaceState(null, '', '/i/history');
     resetCollapsed();
     const open = vi.fn();
     const p = new AutoCollectPanel(stub(), open);
     p.update(st());
-    expect($$('.postshelf-autocollect-panel button').map((b) => b.textContent)).toEqual(['仕分ける', '閉じる']);
-    $<HTMLElement>('[data-action=triage]').click();
+    const root = shadow.latest();
+    expect([...root.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['仕分ける', '閉じる']);
+    root.querySelector<HTMLElement>('[data-action=triage]')!.click();
     expect(open).toHaveBeenCalledWith('#triage');
     p.update(st({ imported: 0 }));
-    expect($$('.postshelf-autocollect-panel button').map((b) => b.textContent)).toEqual(['管理画面を開く', '閉じる']);
-    $<HTMLElement>('[data-action=openManager]').click();
+    expect([...root.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['管理画面を開く', '閉じる']);
+    root.querySelector<HTMLElement>('[data-action=openManager]')!.click();
     expect(open).toHaveBeenLastCalledWith();
+    shadow.restore();
   });
 
   it('manager result band: 「仕分ける」 selects 未分類 and starts triage (tab); only when imported ≥ 1', async () => {

@@ -144,8 +144,9 @@ describe('v26-H / v28-C: the popup 未分類 count matches the manager menu', ()
     vi.resetModules();
     await act(async () => void (await import('../src/popup/index')));
     await flush(40);
+    expect($('.hd-count').textContent?.trim()).toBe('1 ポスト');
     const tiles = $$('.tiles .tile').map((t) => [t.querySelector('b')!.textContent, t.querySelector('span')!.textContent]);
-    expect(tiles).toEqual([['1', 'ポスト'], ['1', '未分類を仕分ける']]);
+    expect(tiles).toEqual([['1', '未分類を仕分ける']]);
     // 管理画面の左のメニューの、ユーザーのフォルダの数
     document.body.innerHTML = '<div id="app"></div>';
     installPanelMock();

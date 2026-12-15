@@ -12,7 +12,7 @@ import { MCP_GUIDE_URL } from '../shared/links';
 import { getSettings, onSettingsChanged, updateSettings, type Settings } from '../shared/settings';
 import { reportStorageError } from './errorBus';
 import { enableMcpBridge, releaseMcpPermissionIfOff, sendControl, type ControlReply } from './mcpControl';
-import { Confirm } from './ui';
+import { Confirm, Sentences } from './ui';
 
 /**
  * 拡張・ホストの内部の英語メッセージを、承認済みの翻訳キーへ変換する。
@@ -313,8 +313,8 @@ export function McpSection(props: { reloadKey?: number }) {
         />
         <span>
           <strong>{t('mcpEnable')}</strong>
-          <span class="muted setting-desc">{t('mcpEnableDesc')}</span>
-          <span class="muted setting-desc">{t('mcpPermNote')}</span>
+          <span class="muted setting-desc"><Sentences text={t('mcpEnableDesc')} /></span>
+          <span class="muted setting-desc"><Sentences text={t('mcpPermNote')} /></span>
         </span>
       </label>
       {denied && <p class="error" role="alert">{t('mcpPermDenied')}</p>}
@@ -356,7 +356,7 @@ export function McpSection(props: { reloadKey?: number }) {
               onChange={(e) => void savePort(e.target as HTMLInputElement)}
             />
           </label>
-          <p class="muted setting-desc">{t('mcpPortNote')}</p>
+          <p class="muted setting-desc"><Sentences text={t('mcpPortNote')} /></p>
 
           <label class="setting">
             <input
@@ -368,7 +368,7 @@ export function McpSection(props: { reloadKey?: number }) {
             />
             <span>
               <strong>{t('mcpTailscale')}</strong>
-              <span class="muted setting-desc">{t('mcpTailscaleDesc')}</span>
+              <span class="muted setting-desc"><Sentences text={t('mcpTailscaleDesc')} /></span>
             </span>
           </label>
 
@@ -382,7 +382,7 @@ export function McpSection(props: { reloadKey?: number }) {
             />
             <span>
               <strong>{t('mcpAllowWrite')}</strong>
-              <span class="muted setting-desc">{t('mcpAllowWriteDesc')}</span>
+              <span class="muted setting-desc"><Sentences text={t('mcpAllowWriteDesc')} /></span>
             </span>
           </label>
 

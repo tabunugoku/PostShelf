@@ -208,7 +208,7 @@ describe('health notices', () => {
     await saveHealth({ state: 'broken', checkedAt: 1, missing: ['userName'], fallback: [] });
     const diagnose = vi.fn();
     await show(<HealthNotice onDiagnose={diagnose} />);
-    expect($('.health-broken').textContent).toContain('X の画面構造が変わったため、一部の機能を止めています。診断情報をコピーして GitHub で報告してください。');
+    expect($('.health-broken').textContent).toContain('X の画面構造が変わり、一部機能を停止中です。診断情報をコピーして GitHub で報告してください。');
     await act(() => void $('.health-btn').dispatchEvent(new MouseEvent('click', { bubbles: true })));
     expect(diagnose).toHaveBeenCalled();
   });

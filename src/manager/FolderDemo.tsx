@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { Icon } from '../shared/Icon';
 import { t } from '../shared/strings';
+import { Sentences } from './ui';
 import { ALL_FOLDER, INBOX_ID, displayName, type Bookmark, type Folder } from '../shared/models';
 import {
   ancestors,
@@ -173,7 +174,7 @@ function FolderDemoBody({ initialAncestors }: { initialAncestors: boolean }) {
 
   return (
     <div class="folder-demo-body">
-      <p class="muted setting-desc">{t('demoNote')}</p>
+      <p class="muted setting-desc"><Sentences text={t('demoNote')} /></p>
       <label class="setting">
         <input
           type="checkbox"

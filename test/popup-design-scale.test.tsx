@@ -19,11 +19,11 @@ afterEach(() => {
   if (host) render(null, host);
 });
 
-it('タイルを左寄せ・角丸 12、数字を 24px・500・等幅にする', () => {
+it('未分類行を左寄せ・角丸 12、数字を 18px・500・等幅にする', () => {
   expect(css).not.toMatch(/font-weight:\s*700/);
   expect(rule('.tile')).toContain('text-align:left');
   expect(rule('.tile')).toContain('border-radius:var(--r-card)');
-  expect(rule('.tile b')).toContain('font-size:24px');
+  expect(rule('.tile b')).toContain('font-size:18px');
   expect(rule('.tile b')).toContain('font-weight:500');
   expect(rule('.tile b')).toContain('font-variant-numeric:tabular-nums');
 });
@@ -39,12 +39,12 @@ it('検索は丸い 36、主ボタンと副ボタンは両方 36・角丸 8 に�
 });
 
 it('最近の保存は点の列を固定幅にし、ハンドルと本文の省略を保つ', () => {
-  expect(rule('.rec-dots')).toContain('width:32px');
+  expect(rule('.rec-dots')).toContain('width:28px');
   expect(rule('.rec-dot')).toContain('width:8px;height:8px');
   expect(rule('.rec-handle')).toContain('text-overflow:ellipsis');
-  expect(rule('.rec-row')).toContain('white-space:nowrap');
-  expect(rule('.rec-row')).toContain('text-overflow:ellipsis');
-  expect(rule('.foot-row .pr.small')).toContain('min-height:var(--h-control)');
+  expect(rule('.rec-text')).toContain('white-space:nowrap');
+  expect(rule('.rec-text')).toContain('text-overflow:ellipsis');
+  expect(rule('.hd-settings')).toContain('height:var(--h-control)');
 });
 
 it.each([true, false])('未分類の矢印は押せるタイルだけに出す (件数あり: %s)', async (hasInbox) => {

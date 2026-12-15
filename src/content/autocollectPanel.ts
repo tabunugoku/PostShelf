@@ -1,6 +1,7 @@
 /**
- * 自動取り込みの進捗パネル (x.com の /i/history 右下)。docs/archive/mockups/auto-collect.html の見た目が基準。
- * 配色は X のテーマ (xTheme: ライト / ダーク / ダーク青) から決める。role="status" aria-live="polite"。キーボードで操作できる。
+ * 自動取り込みの進捗パネル (x.com の /i/history 右下)。
+ * 閉じた Shadow DOM 内に描き、x.com の CSS 継承を all:initial で断つ。
+ * 配色は X のテーマ (xTheme: ライト / ダーク / ダーク青) から決める。role="status" aria-live="polite"。
  */
 import { isBookmarksPath } from '../shared/selectors';
 import { formatDate, jaWrapRule, t, uiLang } from '../shared/strings';
@@ -8,6 +9,8 @@ import {
   ACCENT,
   ACCENT_FILL,
   CONTROL_HEIGHT,
+  DURATION_MS,
+  EASE,
   FONT_STACK,
   POPOVER_SHADOW,
   RADIUS_CARD,
@@ -20,13 +23,14 @@ import { xTheme } from './theme';
 import type { AutoCollector, CollectState } from './autocollect';
 
 const PANEL_CLASS = 'postshelf-autocollect-panel';
-const STYLE_ID = 'postshelf-autocollect-style';
+const HOST_STYLE_ID = 'postshelf-autocollect-host-style';
 
 interface Palette {
   bg: string;
   fg: string;
   muted: string;
   border: string;
+  hairline: string;
   surface: string;
   hover: string;
   warnBg: string;
@@ -42,35 +46,68 @@ function palette(): Palette {
   return {
     bg: th.bg,
     fg: th.fg,
-    muted: dark ? '#8b98a5' : '#536471',
+    muted: dark ? '#9aa4ad' : '#536471',
     border: th.border,
+    hairline: dark ? 'rgba(231,233,234,.14)' : 'rgba(15,20,25,.12)',
     surface: dark ? 'rgba(231,233,234,.06)' : '#f7f9f9',
     hover: th.hover,
     warnBg: dark ? '#3a2d0a' : '#fff4d6',
     warnFg: dark ? '#ffd277' : '#8a5a00',
     ok: dark ? '#4cd8a6' : '#00805a',
-    ng: dark ? '#ff7b80' : '#c4161c',
+    ng: dark ? '#f06a68' : '#c0302f',
     scheme: th.scheme,
   };
 }
 
-function ensureStyle(): void {
-  if (document.getElementById(STYLE_ID)) return;
+/** 進捗パネル表示中、x.com 上の開始ボタンを隠すホスト側ルール */
+function ensureHostStyle(): void {
+  if (document.getElementById(HOST_STYLE_ID)) return;
   const s = document.createElement('style');
-  s.id = STYLE_ID;
-  s.textContent = `
-${jaWrapRule(`.${PANEL_CLASS}`)}
-@keyframes postshelf-pulse{50%{opacity:.35}}
-@keyframes postshelf-slide{0%{transform:translateX(-100%)}100%{transform:translateX(286%)}}
-.${PANEL_CLASS} button:focus-visible{outline:2px solid ${ACCENT};outline-offset:1px}
-html[data-postshelf-panel] .postshelf-collect,html[data-postshelf-panel] .postshelf-autocollect{display:none!important}
-@media (prefers-reduced-motion:reduce){.${PANEL_CLASS} *{animation:none!important}}`;
+  s.id = HOST_STYLE_ID;
+  s.textContent = 'html[data-postshelf-panel] .postshelf-collect,html[data-postshelf-panel] .postshelf-autocollect{display:none!important}';
   document.head.append(s);
 }
 
-const el = <K extends keyof HTMLElementTagNameMap>(tag: K, css = '', text?: string): HTMLElementTagNameMap[K] => {
+/** Shadow DOM 内のスタイル */
+function shadowCss(p: Palette): string {
+  return `
+*{box-sizing:border-box}
+.ac-panel-root{all:initial;display:block;color:${p.fg};color-scheme:${p.scheme};font:14px/1.5 ${FONT_STACK}}
+${jaWrapRule('.ac-panel-root')}
+.ac-card{width:340px;max-width:calc(100vw - ${SPACE[8]}px);background:${p.bg};color:${p.fg};border:1px solid ${p.hairline};border-radius:16px;box-shadow:${POPOVER_SHADOW[p.scheme]};padding:${SPACE[4]}px}
+.ac-pill{max-width:calc(100vw - ${SPACE[8]}px);display:flex;align-items:center;gap:${SPACE[2]}px;background:${p.bg};color:${p.fg};border:1px solid ${p.hairline};border-radius:${RADIUS_PILL}px;box-shadow:${POPOVER_SHADOW[p.scheme]};padding:0 ${SPACE[1]}px 0 ${SPACE[4]}px;min-height:${ROW_HEIGHT}px;font-size:13px;white-space:nowrap}
+.ac-head{display:flex;align-items:center;gap:${SPACE[2]}px;font-size:14px;font-weight:500}
+.ac-dot{width:8px;height:8px;border-radius:50%;flex:none}
+.ac-sub{color:${p.muted};font-size:13px;margin-top:2px}
+.ac-bar{height:4px;border-radius:${RADIUS_PILL}px;background:${p.hairline};overflow:hidden;margin:${SPACE[3]}px 0 ${SPACE[2]}px;border:0}
+.ac-bar i{display:block;height:100%;background:${ACCENT_FILL}}
+.ac-bar.ind i{width:35%;animation:postshelf-slide 1.8s ${EASE} infinite}
+.ac-bar.fix i{width:100%;opacity:.32}
+.ac-bar.full i{width:100%;background:${p.ok}}
+@keyframes postshelf-slide{0%{transform:translateX(-100%)}100%{transform:translateX(286%)}}
+.ac-stats{display:flex;align-items:baseline;gap:${SPACE[2]}px;margin:${SPACE[2]}px 0}
+.ac-big{font-size:28px;line-height:1.1;font-weight:500;letter-spacing:-.025em;font-variant-numeric:tabular-nums}
+.ac-big-label{font-size:13px;color:${p.muted}}
+.ac-rest{margin-left:auto;font-size:12px;color:${p.muted};font-variant-numeric:tabular-nums}
+.ac-oldest{color:${p.muted};font-size:12px}
+.ac-alert{background:${p.warnBg};color:${p.warnFg};border-radius:${RADIUS_CARD}px;padding:${SPACE[2]}px ${SPACE[3]}px;font-size:13px;margin-top:${SPACE[2]}px}
+.ac-note{color:${p.muted};font-size:12px;margin-top:${SPACE[2]}px}
+.ac-acts{display:flex;gap:${SPACE[2]}px;flex-wrap:wrap;margin-top:${SPACE[3]}px}
+button{font:14px/1.5 ${FONT_STACK};min-height:${CONTROL_HEIGHT}px;padding:${SPACE[1]}px ${SPACE[3]}px;border-radius:${RADIUS_CONTROL}px;cursor:pointer;border:1px solid ${p.hairline};background:transparent;color:${p.fg};transition:transform ${DURATION_MS}ms ${EASE},background ${DURATION_MS}ms ${EASE}}
+button:hover{background:${p.hover}}
+button:active{transform:scale(.97);transition:none}
+button:focus-visible{outline:2px solid ${ACCENT};outline-offset:2px}
+button.primary{background:${ACCENT_FILL};border-color:${ACCENT_FILL};color:#fff;font-weight:500}
+button.primary:hover{background:${ACCENT_FILL};opacity:.92}
+button.expand{border:0;border-radius:${RADIUS_PILL}px;font-weight:500;white-space:nowrap}
+.ac-pill-text{overflow:hidden;text-overflow:ellipsis}
+@media (prefers-reduced-motion:reduce){.ac-bar.ind i{animation:none;width:100%;opacity:.45}button:active{transform:none}}
+`;
+}
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
-  if (css) e.style.cssText = css;
+  if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
   return e;
 };
@@ -134,7 +171,10 @@ export const resetCollapsed = (): void => {
 };
 
 export class AutoCollectPanel {
-  private root: HTMLElement | null = null;
+  private host: HTMLElement | null = null;
+  private shadow: ShadowRoot | null = null;
+  private styleEl: HTMLStyleElement | null = null;
+  private container: HTMLElement | null = null;
   private last: CollectState | null = null;
   /** 最後に描いた内容の署名。同じなら DOM を作り直さない */
   private renderedSignature = '';
@@ -145,20 +185,29 @@ export class AutoCollectPanel {
     this.last = s;
     // ブックマークのタブ以外では出さない (取り込みの状態は保存してあるので、戻ってくれば出る)
     if (!s || !isBookmarksPath(location.pathname)) return void this.hide();
-    ensureStyle();
+    ensureHostStyle();
     const p = palette();
     const v = viewOf(s);
-    if (!this.root) {
-      this.root = el('div');
-      this.root.className = PANEL_CLASS;
-      this.root.lang = uiLang();
-      this.root.setAttribute('role', 'status');
-      this.root.setAttribute('aria-live', 'polite');
-      this.root.setAttribute('aria-label', t('acPanelLabel'));
-      document.body.append(this.root);
+    if (!this.host) {
+      const host = el('div', PANEL_CLASS);
+      host.lang = uiLang();
+      host.style.cssText = `position:fixed;right:${SPACE[4]}px;bottom:${SPACE[4]}px;z-index:2147483646`;
+      const shadow = host.attachShadow({ mode: 'closed' });
+      const styleEl = document.createElement('style');
+      const container = el('div', 'ac-panel-root');
+      container.lang = uiLang();
+      container.setAttribute('role', 'status');
+      container.setAttribute('aria-live', 'polite');
+      container.setAttribute('aria-label', t('acPanelLabel'));
+      shadow.append(styleEl, container);
+      document.body.append(host);
       document.documentElement.setAttribute('data-postshelf-panel', ''); // 右下の取り込みボタンは、パネルの間は隠す
+      this.host = host;
+      this.shadow = shadow;
+      this.styleEl = styleEl;
+      this.container = container;
     }
-    const r = this.root;
+    this.host.dataset.theme = p.scheme;
     if (s.status !== 'running' && s.status !== 'paused') collapsed = false; // 見落としたくない状態 (制限・終了・停止・カウントダウン) は、自動で開く
     // 表示に使う値が前回と同じなら作り直さない (DOM の変更・再計算と、動くバーのアニメーションの再開を避ける)
     const signature = JSON.stringify([
@@ -172,163 +221,82 @@ export class AutoCollectPanel {
       s.failed,
       s.oldestSeenPostDate,
     ]);
-    if (signature === this.renderedSignature && r.childElementCount > 0) return;
+    if (signature === this.renderedSignature && this.container!.childElementCount > 0) return;
     this.renderedSignature = signature;
+    this.styleEl!.textContent = shadowCss(p);
+    const root = this.container!;
+    const focusedAction = (this.shadow?.activeElement as HTMLElement | null)?.dataset?.action;
+    const focusFallback: Record<string, string> = {
+      pause: 'resume',
+      resume: 'pause',
+      collapse: 'expand',
+      expand: 'collapse',
+    };
+    const restoreFocus = () => {
+      if (!focusedAction) return;
+      const target =
+        root.querySelector<HTMLElement>(`[data-action="${focusedAction}"]`) ??
+        (focusFallback[focusedAction] ? root.querySelector<HTMLElement>(`[data-action="${focusFallback[focusedAction]}"]`) : null) ??
+        root.querySelector<HTMLElement>('button');
+      target?.focus();
+    };
+    const dotColor = { run: ACCENT, pause: p.warnFg, done: p.ok, ng: p.ng }[v.dot];
+
     if (collapsed) {
-      this.renderBar(r, s, p, v);
+      const pill = el('div', 'ac-pill');
+      const dot = el('span', 'ac-dot');
+      dot.style.background = dotColor;
+      const btn = el('button', 'expand', t('acBtnExpand'));
+      btn.type = 'button';
+      btn.dataset.action = 'expand';
+      btn.addEventListener('click', () => this.act('expand'));
+      pill.append(dot, el('span', 'ac-pill-text', t('acCollapsedLine', s.imported, s.failed)), btn);
+      root.replaceChildren(pill);
+      restoreFocus();
       return;
     }
-    r.style.cssText = `
-      position:fixed;
-      right:${SPACE[4]}px;
-      bottom:${SPACE[4]}px;
-      z-index:2147483646;
-      width:340px;
-      max-width:calc(100vw - ${SPACE[8]}px);
-      box-sizing:border-box;
-      background:${p.bg};
-      color:${p.fg};
-      color-scheme:${p.scheme};
-      border:1px solid ${p.border};
-      border-radius:${RADIUS_CARD}px;
-      box-shadow:${POPOVER_SHADOW[p.scheme]};
-      padding:${SPACE[4]}px;
-      font:14px/1.5 ${FONT_STACK}
-    `;
-    r.replaceChildren();
 
-    const dotColor = { run: ACCENT, pause: p.warnFg, done: p.ok, ng: p.ng }[v.dot];
-    const h = el('div', `display:flex;align-items:center;gap:${SPACE[2]}px;font-size:14px;font-weight:500`);
-    h.append(el('span', `
-      width:10px;
-      height:10px;
-      border-radius:50%;
-      flex:none;
-      background:${dotColor};
-      ${v.dot === 'run' ? `animation:postshelf-pulse 1.2s infinite;` : ''}
-    `), el('span', '', v.title));
-    r.append(h, el('div', `color:${p.muted};font-size:13px`, v.sub));
-
-    if (v.bar !== 'none') {
-      const bar = el('div', `
-        height:4px;
-        border-radius:${RADIUS_PILL}px;
-        background:${p.border};
-        overflow:hidden;
-        margin:${SPACE[3]}px 0 ${SPACE[2]}px;
-        border:0
-      `);
-      // 全体の件数は X が教えないので、割合は出さず「進行中」の動くバーにする (transform で動かす)
-      const fill = el('i', `
-        display:block;
-        height:100%;
-        background:${ACCENT_FILL};
-        width:${v.bar === 'full' ? '100%' : v.bar === 'ind' ? '35%' : '40%'};
-        ${v.bar === 'fix' ? `opacity:.5;` : ''}
-        ${v.bar === 'ind' ? 'animation:postshelf-slide 1.6s infinite linear;' : ''}
-      `);
-      bar.append(fill);
-      r.append(bar);
-    }
+    const card = el('div', 'ac-card');
+    const h = el('div', 'ac-head');
+    const dot = el('span', 'ac-dot');
+    dot.style.background = dotColor;
+    h.append(dot, el('span', '', v.title));
+    card.append(h, el('div', 'ac-sub', v.sub));
 
     if (s.status !== 'countdown' && !(s.status === 'stopped' && s.reason?.startsWith('refused'))) {
-      const stats = el('div', `display:grid;grid-template-columns:repeat(3,1fr);gap:${SPACE[2]}px;margin:${SPACE[2]}px 0`);
-      for (const [n, label] of [[s.imported, t('acStatImported')], [s.skipped, t('acStatSkipped')], [s.failed, t('acStatFailed')]] as const) {
-        const cell = el('div', `
-          background:${p.surface};
-          border:1px solid ${p.border};
-          border-radius:${RADIUS_CONTROL}px;
-          padding:${SPACE[2]}px;
-          text-align:left
-        `);
-        cell.append(
-          el('b', 'display:block;font-size:18px;line-height:1.5;font-weight:500;font-variant-numeric:tabular-nums', String(n)),
-          el('span', `font-size:12px;color:${p.muted}`, label),
-        );
-        stats.append(cell);
-      }
-      r.append(stats);
-      if (s.oldestSeenPostDate && s.status !== 'running') r.append(el('div', `color:${p.muted};font-size:12px`, t('acOldest', dateOf(s.oldestSeenPostDate))));
+      const stats = el('div', 'ac-stats');
+      stats.append(
+        el('b', 'ac-big', String(s.imported)),
+        el('span', 'ac-big-label', t('acStatImported')),
+        el('span', 'ac-rest', `${t('acStatSkipped')} ${s.skipped} · ${t('acStatFailed')} ${s.failed}`),
+      );
+      card.append(stats);
     }
-    if (v.alert) r.append(el('div', `
-      background:${p.warnBg};
-      color:${p.warnFg};
-      border-radius:${RADIUS_CARD}px;
-      padding:${SPACE[2]}px ${SPACE[3]}px;
-      font-size:13px;
-      margin-top:${SPACE[2]}px
-    `, v.alert));
-    if (v.note) r.append(el('div', `color:${p.muted};font-size:13px;margin-top:${SPACE[2]}px`, v.note));
 
-    const row = el('div', `display:flex;gap:${SPACE[2]}px;flex-wrap:wrap;margin-top:${SPACE[2]}px`);
+    if (v.bar !== 'none') {
+      const bar = el('div', `ac-bar ${v.bar}`);
+      bar.append(el('i'));
+      card.append(bar);
+    }
+
+    if (s.status !== 'countdown' && !(s.status === 'stopped' && s.reason?.startsWith('refused')) && s.oldestSeenPostDate && s.status !== 'running') {
+      card.append(el('div', 'ac-oldest', t('acOldest', dateOf(s.oldestSeenPostDate))));
+    }
+    if (v.alert) card.append(el('div', 'ac-alert', v.alert));
+    if (v.note) card.append(el('div', 'ac-note', v.note));
+
+    const row = el('div', 'ac-acts');
     const buttons = s.status === 'running' || s.status === 'paused' ? [...v.buttons, { label: t('acBtnCollapse'), action: 'collapse' }] : v.buttons;
     for (const b of buttons) {
-      const btn = el('button', `
-        font:14px/1.5 ${FONT_STACK};
-        min-height:${CONTROL_HEIGHT}px;
-        padding:${SPACE[1]}px ${SPACE[3]}px;
-        border-radius:${RADIUS_CONTROL}px;
-        cursor:pointer;
-        border:1px solid ${b.primary ? ACCENT_FILL : b.danger ? p.ng : p.border};
-        background:${b.primary ? ACCENT_FILL : 'transparent'};
-        color:${b.primary ? '#fff' : b.danger ? p.ng : p.fg}
-      `, b.label);
+      const btn = el('button', b.primary ? 'primary' : '', b.label);
       btn.type = 'button';
       btn.dataset.action = b.action;
       btn.addEventListener('click', () => this.act(b.action));
       row.append(btn);
     }
-    r.append(row);
-  }
-
-  /** 畳んだ 1 行のバー (右下。幅は内容なり)。畳んでも取り込みは止まらない */
-  private renderBar(r: HTMLElement, s: CollectState, p: Palette, v: PanelView): void {
-    r.style.cssText = `
-      position:fixed;
-      right:${SPACE[4]}px;
-      bottom:${SPACE[4]}px;
-      z-index:2147483646;
-      max-width:calc(100vw - ${SPACE[8]}px);
-      box-sizing:border-box;
-      display:flex;
-      align-items:center;
-      gap:${SPACE[2]}px;
-      background:${p.bg};
-      color:${p.fg};
-      color-scheme:${p.scheme};
-      border:1px solid ${p.border};
-      border-radius:${RADIUS_PILL}px;
-      box-shadow:${POPOVER_SHADOW[p.scheme]};
-      padding:0 ${SPACE[1]}px 0 ${SPACE[4]}px;
-      min-height:${ROW_HEIGHT}px;
-      font:13px/1.5 ${FONT_STACK};
-      white-space:nowrap
-    `;
-    const dotColor = { run: ACCENT, pause: p.warnFg, done: p.ok, ng: p.ng }[v.dot];
-    const dot = el('span', `
-      width:10px;
-      height:10px;
-      border-radius:50%;
-      flex:none;
-      background:${dotColor};
-      ${v.dot === 'run' ? `animation:postshelf-pulse 1.2s infinite;` : ''}
-    `);
-    const btn = el('button', `
-      font:14px/1.5 ${FONT_STACK};
-      min-height:${CONTROL_HEIGHT}px;
-      padding:0 ${SPACE[3]}px;
-      border:0;
-      border-radius:${RADIUS_PILL}px;
-      cursor:pointer;
-      background:transparent;
-      color:${p.fg};
-      white-space:nowrap;
-      font-weight:500
-    `, t('acBtnExpand'));
-    btn.type = 'button';
-    btn.dataset.action = 'expand';
-    btn.addEventListener('click', () => this.act('expand'));
-    r.replaceChildren(dot, el('span', 'overflow:hidden;text-overflow:ellipsis', t('acCollapsedLine', s.imported, s.failed)), btn);
+    card.append(row);
+    root.replaceChildren(card);
+    restoreFocus();
   }
 
   private act(action: string): void {
@@ -347,8 +315,11 @@ export class AutoCollectPanel {
   }
 
   hide(): void {
-    this.root?.remove();
-    this.root = null;
+    this.host?.remove();
+    this.host = null;
+    this.shadow = null;
+    this.styleEl = null;
+    this.container = null;
     this.renderedSignature = '';
     document.documentElement.removeAttribute('data-postshelf-panel');
   }

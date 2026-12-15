@@ -61,8 +61,9 @@ it.each([
     .toEqual(expected.map(bookmark => bookmark.snapshot.handle));
   expect([...document.querySelectorAll('.rec-row')].map(row => row.getAttribute('title')))
     .toEqual(expected.map(bookmark => bookmark.snapshot.text));
+  expect(document.querySelector('.hd-count')!.textContent).toContain(String(bookmarks.length));
   expect([...document.querySelectorAll('.tiles b')].map(tile => tile.textContent))
-    .toEqual([String(bookmarks.length), String(bookmarks.filter(b => b.folderIds.includes('inbox')).length)]);
+    .toEqual([String(bookmarks.filter(b => b.folderIds.includes('inbox')).length)]);
   expect(document.querySelectorAll('.rec-dot.hollow')).toHaveLength(
     expected.filter(b => b.folderIds.includes('inbox')).length,
   );

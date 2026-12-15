@@ -61,11 +61,11 @@ export async function openAutoCollectDialog(): Promise<void> {
     host.remove();
   };
 
-  const start = async (speed: CollectSpeed, cap: CollectCap) => {
+  const start = async (speed: CollectSpeed, cap: CollectCap, consentedAccountId?: string) => {
     const account = getCurrentAccount();
     const latest = (await getSettings()).autoCollect;
-    // 開いている間に、設定がオフになった / アカウントを判定できなくなったときは始めない
-    if (!account || !latest.enabled) return close();
+    // 開いている間に、設定がオフになった / アカウントを判定できなくなった / 同意対象と別アカウントになったときは始めない
+    if (!account || !latest.enabled || (consentedAccountId && account.id !== consentedAccountId)) return close();
     await updateAutoCollect({ speed, cap });
     const collector = getCollector();
     close();
@@ -79,11 +79,12 @@ export async function openAutoCollectDialog(): Promise<void> {
     const current = getCurrentAccount();
     render(
       h(AutoCollectDialog, {
+        accountId: current ? current.id : null,
         accountName: current ? accountLabel(current) : null,
         speed: settings.speed,
         cap: settings.cap,
         onCancel: close,
-        onStart: (speed: CollectSpeed, cap: CollectCap) => void start(speed, cap),
+        onStart: (speed: CollectSpeed, cap: CollectCap, consentedAccountId?: string) => void start(speed, cap, consentedAccountId),
         isTrusted: (e: Event) => dialogTrust.isTrusted(e),
         keyTarget: host,
       }),

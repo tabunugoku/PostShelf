@@ -73,42 +73,45 @@ function Popup() {
       <div class="hd">
         <img class="brand" src="brand/icon-32.png" width="24" height="24" alt="" />
         <span class="hd-title">{t('appTitle')}</span>
+        <span class="hd-count">{counts.posts} {t('popupPosts')}</span>
         {/* 現在のアカウント。判定できていないときだけ「アカウント未設定」 */}
         <span class="acct-chip popup-account" title={accountLabel(account ?? { id: UNKNOWN_ACCOUNT_ID, handle: '' })}>
           {accountLabel(account ?? { id: UNKNOWN_ACCOUNT_ID, handle: '' })}
         </span>
+        <button class="hd-settings" aria-label={t('settings')} title={t('settings')} onClick={() => openManager('#settings')}>
+          <Icon name="ti-settings" />
+        </button>
       </div>
+      <label class="popup-search-wrap">
+        <Icon name="ti-search" />
+        <input
+          class="popup-search"
+          type="search"
+          placeholder={t('popupSearch')}
+          aria-label={t('popupSearch')}
+          value={query}
+          onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && query.trim()) openManager(`#q=${encodeURIComponent(query.trim())}`);
+          }}
+        />
+      </label>
       <div class="tiles">
-        <div class="tile">
-          <b>{counts.posts}</b>
-          <span>{t('popupPosts')}</span>
-        </div>
         {counts.inbox > 0 ? (
           <button class="tile tile-inbox" onClick={() => openManager('#inbox')}>
+            <Icon name="ti-inbox" />
+            <span>{t('popupInbox')}</span>
             <b>{counts.inbox}</b>
-            <span>
-              {t('popupInbox')}
-              <Icon name="ti-arrow-right" />
-            </span>
+            <Icon name="ti-arrow-right" />
           </button>
         ) : (
           <div class="tile tile-quiet">
-            <b>0</b>
+            <Icon name="ti-inbox" />
             <span>{displayName(inboxOf(folders))}</span>
+            <b>0</b>
           </div>
         )}
       </div>
-      <input
-        class="popup-search"
-        type="search"
-        placeholder={t('popupSearch')}
-        aria-label={t('popupSearch')}
-        value={query}
-        onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && query.trim()) openManager(`#q=${encodeURIComponent(query.trim())}`);
-        }}
-      />
       {failed && (
         <div class="sub error" role="alert">
           {t('errorStorage')}
@@ -117,17 +120,26 @@ function Popup() {
       <HealthNotice onDiagnose={() => openManager('#diagnostics')} />
       {/* ポップアップは問い合わせない (すぐ閉じられると、途中で止まったまま 24 時間確かめなくなる)。前回の結果だけを出す */}
       <UpdateAvailable ask={false} />
-      <div class="rec">
-        <div class="rec-head">{t('recent')}</div>
-        {recent.map((b) => (
-          <div class="rec-row" title={b.snapshot.text}>
-            <span class="rec-dots" aria-hidden="true">
-              {recentDots(b, folders)}
-            </span>
-            <span class="rec-handle">{b.snapshot.handle}</span> {b.snapshot.text}
-          </div>
-        ))}
-      </div>
+      {recent.length > 0 && (
+        <div class="rec">
+          <div class="rec-head">{t('recent')}</div>
+          {recent.map((b) => (
+            <button
+              class="rec-row"
+              title={b.snapshot.text}
+              onClick={() => openManager(`#q=${encodeURIComponent(b.snapshot.handle || [...b.snapshot.text].slice(0, 24).join(''))}`)}
+            >
+              <span class="rec-dots" aria-hidden="true">
+                {recentDots(b, folders)}
+              </span>
+              <span class="rec-meta">
+                <span class="rec-handle">{b.snapshot.handle}</span>
+                <span class="rec-text">{b.snapshot.text}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
       <button class="main-btn" onClick={() => openManager()}>
         <Icon name="ti-external-link" />
         {t('openManager')}
@@ -143,12 +155,6 @@ function Popup() {
           {t('openSidePanel')}
         </button>
       )}
-      <div class="foot-row">
-        <button class="pr small" onClick={() => openManager('#settings')}>
-          <Icon name="ti-settings" />
-          {t('settings')}
-        </button>
-      </div>
     </div>
   );
 }

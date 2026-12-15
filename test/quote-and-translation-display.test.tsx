@@ -90,6 +90,6 @@ describe('v42-D: visible quotes and translation badges', () => {
   });
   it('all eight languages have the three labels, and quote CSS uses shared themes and shrinking widths', () => {
     for (const lang of ['ja', 'en', 'zh_CN', 'zh_TW', 'ko', 'es', 'pt_BR', 'fr']) for (const key of ['translatedBadge', 'quoteLabel', 'quoteAsSeen']) expect(loadMessages(lang)[key]?.message).toBeTruthy();
-    const css = readFileSync('static/manager.css', 'utf8'); expect(css).toMatch(/\.quote-block\{[^}]*border:[^}]*var\(--border/); expect(css).toMatch(/\.quote-block\{[^}]*min-width:0/); expect(css).toMatch(/\.translated-badge\{[^}]*color:var\(--text/);
+    const css = readFileSync('static/manager.css', 'utf8'); expect(css).toMatch(/\.quote-block\{[^}]*border:[^}]*var\(--(?:border|hairline)/); expect(css).toMatch(/\.quote-block\{[^}]*min-width:0/); expect(css).toMatch(/\.translated-badge\{[^}]*color:var\(--text/);
   });
 });

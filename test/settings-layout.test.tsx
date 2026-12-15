@@ -101,7 +101,7 @@ describe('v25: 欄の分割と順番', () => {
 
   it('danger zone stays last, in a red frame', async () => {
     await mount();
-    expect($('section > fieldset:last-of-type').classList.contains('danger-zone')).toBe(true);
+    expect($('.settings-body > fieldset:last-of-type').classList.contains('danger-zone')).toBe(true);
   });
 });
 
@@ -139,9 +139,9 @@ describe('v25: 目次', () => {
     delete (window as any).matchMedia;
   });
 
-  it('wraps on narrow screens and is sticky only in the tab layout', () => {
-    expect(css).toMatch(/\.settings-nav\{[^}]*flex-wrap:wrap/);
-    expect(css).toMatch(/\.layout-wide \.settings-nav\{position:sticky/);
+  it('scrolls horizontally on narrow screens and is sticky only in the tab layout', () => {
+    expect(css).toMatch(/\.settings-nav\{[^}]*overflow-x:auto/);
+    expect(css).toMatch(/\.layout-wide \.settings-head\{position:sticky/);
   });
 });
 

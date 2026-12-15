@@ -10,6 +10,7 @@ import { createFolderMenu } from '../src/shared/folderCreateMenu';
 import * as tokens from '../src/shared/tokens';
 import * as storage from '../src/shared/storage';
 import { installChromeMock } from './chrome-mock';
+import { spyClosedShadow } from './shadow-helper';
 
 const theme = { fg: '#0f1419', border: '#cfd9de', hover: 'rgba(15,20,25,.06)', accent: '#1d9bf0' };
 const folders = Array.from({ length: 8 }, (_, index) => ({
@@ -86,32 +87,32 @@ it('共通のフォルダ選択と作成メニューにも尺度を使い、チ�
   expectScale(menu.el);
 });
 
-it('進捗パネルは角丸 12・余白と右下 16、数字は左寄せで棒を 4 にする', () => {
+it('進捗パネルは閉じた Shadow DOM 内で右下 16・角丸 16・点滅なし・件数強調にする', () => {
+  const shadow = spyClosedShadow();
   panel.update(state);
-  const root = document.querySelector<HTMLElement>('.postshelf-autocollect-panel')!;
-  expect(root.style.borderRadius).toBe('12px');
-  expect(root.style.padding).toBe('16px');
-  expect([root.style.right, root.style.bottom]).toEqual(['16px', '16px']);
-  expect(root.firstElementChild!.getAttribute('style')).toContain('font-weight: 500');
-  for (const value of root.querySelectorAll('b')) {
-    expect(value.style.fontWeight).toBe('500');
-    expect(value.parentElement!.style.textAlign).toBe('left');
-    expect(value.parentElement!.style.borderRadius).toBe('8px');
-  }
-  const bar = [...root.children].find(element => (element as HTMLElement).style.height === '4px') as HTMLElement;
-  expect(bar).toBeDefined();
-  expect(bar.style.borderWidth).toBe('0px');
-  expect(bar.firstElementChild!.getAttribute('style')).not.toContain('margin-left');
-  expectScale(root);
+  const host = document.querySelector<HTMLElement>('.postshelf-autocollect-panel')!;
+  expect([host.style.right, host.style.bottom]).toEqual(['16px', '16px']);
+  const root = shadow.latest();
+  const css = root.querySelector('style')!.textContent!;
+  expect(css).toContain('all:initial');
+  expect(css).toContain('border-radius:16px');
+  expect(css).toContain('padding:16px');
+  expect(css).toContain('font-size:28px');
+  expect(css).toContain('height:4px');
+  expect(css).not.toContain('postshelf-pulse');
+  expect(css).not.toMatch(/@keyframes postshelf-slide[^\n]*margin-left/);
+  expect(root.querySelector('.ac-big')!.textContent).toBe('3');
 });
 
-it('畳んだバーも和文フォント・行高・太さをそろえ、点の点滅は保つ', () => {
+it('畳んだバーも和文フォント・行高・太さをそろえ、点滅を使わない', () => {
+  const shadow = spyClosedShadow();
   panel.update(state);
-  document.querySelector<HTMLButtonElement>('[data-action=collapse]')!.click();
-  const root = document.querySelector<HTMLElement>('.postshelf-autocollect-panel')!;
-  expect(root.style.fontFamily).toContain('Hiragino Sans');
-  expect(root.style.lineHeight).toBe('1.5');
-  expect(root.querySelector<HTMLButtonElement>('[data-action=expand]')!.style.fontWeight).toBe('500');
-  expect(root.firstElementChild!.getAttribute('style')).toContain('postshelf-pulse');
-  expectScale(root);
+  shadow.latest().querySelector<HTMLButtonElement>('[data-action=collapse]')!.click();
+  const root = shadow.latest();
+  const css = root.querySelector('style')!.textContent!;
+  expect(css).toContain('Hiragino Sans');
+  expect(css).toContain('14px/1.5');
+  expect(css).toContain('border-radius:999px');
+  expect(css).not.toContain('postshelf-pulse');
+  expect(root.querySelector<HTMLButtonElement>('[data-action=expand]')!.className).toContain('expand');
 });

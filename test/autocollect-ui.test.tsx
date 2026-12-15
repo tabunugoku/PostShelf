@@ -1,8 +1,9 @@
 import { seedBookmarks } from './stored-bookmarks';
 import { act } from 'preact/test-utils';
 import { render } from 'preact';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installChromeMock } from './chrome-mock';
+import { spyClosedShadow } from './shadow-helper';
 import { App } from '../src/manager/App';
 import { SettingsPage } from '../src/manager/Settings';
 import { AutoCollectPanel, viewOf } from '../src/content/autocollectPanel';
@@ -56,7 +57,7 @@ describe('manager: the offer banner (it never starts anything by itself)', () =>
     expect(dlg.textContent).toContain('ゆっくり（おすすめ）');
     expect(dlg.textContent).toContain('300 件ごとに一度止める（おすすめ）');
     expect(dlg.textContent).toContain('同じ順で並びます');
-    expect(dlg.textContent).toContain('「自動化されたアクセス」とみなされる可能性があります');
+    expect(dlg.textContent).toContain('「自動化されたアクセス」とみなされる場合があります');
     expect(dlg.textContent).toContain('責任を負えません');
     const start = byText('.ac-dialog .dialog-actions button', '取り込みを始める') as HTMLButtonElement;
     expect(start.disabled).toBe(true);
@@ -206,36 +207,45 @@ describe('page panel: dates (v27)', () => {
   });
 
   it('running shows recentPostDate; paused shows the oldest', () => {
+    const shadow = spyClosedShadow();
     const p = new AutoCollectPanel(stub(), () => {});
     const dates = { oldestSeenPostDate: '2020-01-05T00:00:00Z', recentPostDate: '2026-09-28T00:00:00Z' };
     p.update(st(dates));
-    const text = $('.postshelf-autocollect-panel').textContent ?? '';
+    const root = shadow.latest();
+    const text = root.textContent ?? '';
     expect(text).toContain('2026');
     expect(text).not.toContain('2020');
     p.update(st({ ...dates, status: 'paused', reason: 'user' }));
-    expect($('.postshelf-autocollect-panel').textContent).toContain('2020');
+    expect(root.textContent).toContain('2020');
+    shadow.restore();
   });
 
   it('running without recentPostDate falls back to the plain sub text', () => {
+    const shadow = spyClosedShadow();
     const p = new AutoCollectPanel(stub(), () => {});
     p.update(st({ oldestSeenPostDate: '2020-01-05T00:00:00Z' }));
-    expect($('.postshelf-autocollect-panel').textContent).not.toContain('2020');
+    expect(shadow.latest().textContent).not.toContain('2020');
+    shadow.restore();
   });
 });
 
 describe('page panel', () => {
   const stub = () => ({ pause: vi.fn(), resume: vi.fn(), resumeLater: vi.fn(), stop: vi.fn(), dismiss: vi.fn() }) as unknown as AutoCollector & Record<string, ReturnType<typeof vi.fn>>;
   const st = (over: Partial<CollectState> = {}): CollectState => ({ status: 'running', accountId: 'me', startedAt: 1, imported: 128, skipped: 12, failed: 0, speed: 'slow', cap: 300, updatedAt: 1, ...over });
+  let shadow: ReturnType<typeof spyClosedShadow>;
   beforeEach(() => {
     document.body.innerHTML = '';
     history.pushState(null, '', '/i/history');
+    shadow = spyClosedShadow();
   });
+  afterEach(() => shadow.restore());
 
   it('running: role=status aria-live=polite, counts, an indeterminate bar, 一時停止 / 停止', () => {
     const c = stub();
     const p = new AutoCollectPanel(c, () => {});
     p.update(st({ oldestSeenPostDate: '2026-09-28T00:00:00Z' }));
-    const el = $('.postshelf-autocollect-panel');
+    const root = shadow.latest();
+    const el = root.querySelector('.ac-panel-root')!;
     expect(el.getAttribute('role')).toBe('status');
     expect(el.getAttribute('aria-live')).toBe('polite');
     expect(el.textContent).toContain('ブックマークを取り込み中');
@@ -273,15 +283,16 @@ describe('page panel', () => {
     const open = vi.fn();
     const p = new AutoCollectPanel(c, open);
     p.update(st({ status: 'limit', reason: 'limit' }));
-    (document.querySelector('[data-action=resumeLater]') as HTMLElement).click();
+    const root = shadow.latest();
+    (root.querySelector('[data-action=resumeLater]') as HTMLElement).click();
     expect(c.resumeLater).toHaveBeenCalled();
     p.update(st({ status: 'paused', reason: 'user' }));
-    (document.querySelector('[data-action=resume]') as HTMLElement).click();
+    (root.querySelector('[data-action=resume]') as HTMLElement).click();
     expect(c.resume).toHaveBeenCalled();
     p.update(st({ status: 'done' }));
-    (document.querySelector('[data-action=triage]') as HTMLElement).click();
+    (root.querySelector('[data-action=triage]') as HTMLElement).click();
     expect(open).toHaveBeenCalledWith('#triage');
-    (document.querySelector('[data-action=close]') as HTMLElement).click();
+    (root.querySelector('[data-action=close]') as HTMLElement).click();
     expect(c.dismiss).toHaveBeenCalled();
   });
 
@@ -306,13 +317,14 @@ describe('page panel', () => {
       document.body.style.backgroundColor = bg;
       const p = new AutoCollectPanel(stub(), () => {});
       p.update(st());
-      const panelEl = $<HTMLElement>('.postshelf-autocollect-panel');
-      colors.push(`${panelEl.style.background}|${panelEl.style.color}`);
+      const css = shadow.latest().querySelector('style')!.textContent!;
+      const card = css.match(/\.ac-card\{[^}]*background:([^;]+);color:([^;]+)/)!;
+      colors.push(`${card[1]}|${card[2]}`);
       p.hide();
     }
     document.body.style.backgroundColor = '';
     expect(new Set(colors).size).toBe(3);
-    expect(colors[0]).toContain('rgb(255, 255, 255)');
+    expect(colors[0]).toContain('#ffffff');
   });
 });
 
