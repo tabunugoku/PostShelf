@@ -94,4 +94,21 @@ describe('the notice', () => {
     expect(root().textContent).toBe('');
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('ignores a late fetch result if the setting was turned off before the response arrived', async () => {
+    let resolveFetch!: (res: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => {
+      resolveFetch = resolve;
+    }));
+    await act(() => void render(<UpdateAvailable ask />, root()));
+    await flush();
+    await updateSettings({ updateCheck: true });
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await updateSettings({ updateCheck: false });
+    await flush();
+    resolveFetch(new Response(JSON.stringify({ tag_name: 'v10.0.0' }), { status: 200 }));
+    await flush();
+    expect(root().textContent).toBe('');
+  });
 });
