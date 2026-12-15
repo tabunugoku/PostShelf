@@ -19,8 +19,9 @@ const click=async(el:HTMLElement)=>{await act(()=>el.click());await flush();};
 it('defaults to slow, shows tabs only for standard, and saves each successful change',async()=>{
  await mount();expect(radio('ft-speed','slow').checked).toBe(true);expect(document.querySelector('[name="ft-tabs"]')).toBeNull();
  await click(radio('ft-speed','standard'));expect((await getSettings()).fullTextSpeed).toBe('standard');expect(radio('ft-tabs','1').checked).toBe(true);
+ await click(radio('ft-tabs','5'));expect((await getSettings()).fullTextTabs).toBe(5);expect(radio('ft-tabs','5').checked).toBe(true);
  await click(radio('ft-tabs','3'));expect((await getSettings()).fullTextTabs).toBe(3);expect(radio('ft-tabs','3').checked).toBe(true);
- await click(radio('ft-speed','slow'));expect(document.querySelector('[name="ft-tabs"]')).toBeNull();expect(saved).toHaveBeenCalledTimes(3);
+ await click(radio('ft-speed','slow'));expect(document.querySelector('[name="ft-tabs"]')).toBeNull();expect(saved).toHaveBeenCalledTimes(4);
  expect(document.querySelector('.ft-speed-desc')!.textContent).toBe(t('fullTextSpeedDesc'));
 });
 it.each(['speed','tabs'])('failed %s save reports the error and restores the stored selection',async(which)=>{

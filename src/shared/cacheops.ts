@@ -20,6 +20,7 @@ import type { Bookmark, Snapshot } from './models';
 import {
   MAX_FETCH_FAILURES,
   clearCacheFailure,
+  clearFullTextTries,
   getCacheFailures,
   getSettings,
   recordCacheFailure,
@@ -394,12 +395,14 @@ export async function clearAllCaches(): Promise<boolean> {
 /** 「すべてのデータを削除」: データとキャッシュの両方を消す。キャッシュが消せなくてもデータの削除は成功。キャッシュが消えたかを返す */
 export async function deleteAllDataAndCache(): Promise<boolean> {
   await deleteAllData();
+  await clearFullTextTries().catch(() => {});
   return clearAllCaches();
 }
 
 /** アカウントのデータを削除し、どのアカウントにも無くなったポストの画像を消す */
 export async function deleteAccountDataAndCache(accountId: string): Promise<boolean> {
   await deleteAccountData(accountId);
+  await clearFullTextTries(accountId).catch(() => {});
   return afterPostsRemoved();
 }
 

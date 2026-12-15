@@ -26,7 +26,7 @@ export interface Settings {
    */
   fullText: boolean;
   fullTextSpeed: 'slow' | 'standard';
-  fullTextTabs: 1 | 2 | 3;
+  fullTextTabs: 1 | 2 | 3 | 4 | 5;
   /** 仕分けで複数のフォルダを選び、Enter で確定する (省略時はオフ) */
   triageMulti?: boolean;
   triageKeyMode?: 'auto' | 'manual';
@@ -162,7 +162,7 @@ export const DEFAULT_SIDEBAR_WIDTH = 240;
 
 export const DEFAULT_SETTINGS: Settings = { syncNative: false, buttonMode: 'separate', actionMode: 'popup', lastFolderId: 'all', viewMode: 'post', sortKey: 'savedDesc', viewAccount: '', imageCache: DEFAULT_IMAGE_CACHE, autoCollect: DEFAULT_AUTO_COLLECT, fullText: true, fullTextSpeed: 'slow', fullTextTabs: 1, triageMulti: false, triageKeyMode: 'auto', triageKeyFolders: [], folderTreeCollapsed: [], showInAncestors: true, sidebarWidth: DEFAULT_SIDEBAR_WIDTH, recentFolderIds: [], updateCheck: false, mcpBridge: false, mcpAllowWrite: false, mcpTailscale: false, mcpPort: MCP_DEFAULT_PORT };
 
-export interface FullTextPlan { gapMinMs: number; gapMaxMs: number; tabs: 1 | 2 | 3 }
+export interface FullTextPlan { gapMinMs: number; gapMaxMs: number; tabs: 1 | 2 | 3 | 4 | 5 }
 /** 「ゆっくり」は、保存されたタブ数にかかわらず従来の間隔・1 タブを使う。 */
 export function fullTextPlan(s: Pick<Settings, 'fullTextSpeed' | 'fullTextTabs'>): FullTextPlan {
   return s.fullTextSpeed === 'standard'
@@ -186,7 +186,9 @@ function normalizeSettings(raw: unknown): Settings {
   merged.autoCollect = normalizeAutoCollect(stored.autoCollect);
   merged.fullText = stored.fullText !== false; // 省略できる項目: 無ければオン
   merged.fullTextSpeed = stored.fullTextSpeed === 'standard' ? 'standard' : 'slow';
-  merged.fullTextTabs = stored.fullTextTabs === 2 || stored.fullTextTabs === 3 ? stored.fullTextTabs : 1;
+  merged.fullTextTabs = stored.fullTextTabs === 2 || stored.fullTextTabs === 3 || stored.fullTextTabs === 4 || stored.fullTextTabs === 5
+    ? stored.fullTextTabs
+    : 1;
   merged.triageMulti = stored.triageMulti === true;
   merged.triageKeyMode = stored.triageKeyMode === 'manual' ? 'manual' : 'auto';
   merged.triageKeyFolders = normalizeTriageKeyFolders(stored.triageKeyFolders);
@@ -818,6 +820,22 @@ export function recordFullTextTry(key: string, now: number, keepMs: number): Pro
     const cur = await getFullTextTries();
     const next = Object.fromEntries(Object.entries(cur).filter(([, t]) => now - t < keepMs));
     next[key] = now;
+    await chrome.storage.local.set({ [FT_TRY_KEY]: next });
+  });
+  tryQueue = run.catch(() => {});
+  return run;
+}
+
+/** 指定アカウント (省略時は全アカウント) の全文取得の再試行記録を消す (アカウント削除・全削除後の再取り込みでスキップさせない) */
+export function clearFullTextTries(accountId?: string): Promise<void> {
+  const run = tryQueue.then(async () => {
+    if (!accountId) {
+      await chrome.storage.local.remove?.(FT_TRY_KEY);
+      return;
+    }
+    const cur = await getFullTextTries();
+    const prefix = `${accountId}:`;
+    const next = Object.fromEntries(Object.entries(cur).filter(([k]) => !k.startsWith(prefix)));
     await chrome.storage.local.set({ [FT_TRY_KEY]: next });
   });
   tryQueue = run.catch(() => {});

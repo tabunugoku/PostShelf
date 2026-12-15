@@ -56,6 +56,8 @@ chrome.runtime.onInstalled.addListener((details) => {
 chrome.runtime.onStartup?.addListener(apply);
 onSettingsChanged((s) => {
   if (s.actionMode !== lastActionMode) void applyMode(s.actionMode);
+  // 実行中に「長いポストの全文を取得する」をオフにされたら、即座にキューを止める
+  if (!s.fullText && fullText.busy) void fullText.stop('user').catch(() => {});
 });
 // 接続の開始は、起動・インストール・ブラウザの起動のたびに試す。設定の変更は、mcpBridge が自分で購読する
 startMcpBridge();

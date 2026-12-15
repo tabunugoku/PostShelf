@@ -3,7 +3,27 @@ import { getHealth, getSettings } from '../shared/settings';
 import { extractTweet, fillSource, tweetIdOf } from './snapshot';
 import { setNativeBookmark } from './native';
 import { getLocalHealth } from './health';
+import { watchBody } from './domwatch';
 import { blockedWords, buildReport, safePath, skeleton } from '../shared/diagnostics';
+
+const STATUS_PATH = /^\/(?:[^/]+|i\/web)\/status\/(\d+)/;
+
+/** いまの DOM から指定ポストの全文を読む。別ポストのページなら wait、同一ページで制限表示があれば limit を優先する */
+function readFullTextNow(tweetId: string) {
+  const pageId = location.pathname.match(STATUS_PATH)?.[1];
+  if (pageId && pageId !== tweetId) return { ok: false, reason: 'wait' as const };
+  if (queryFirst(document, 'xError')) return { ok: false, reason: 'limit' as const };
+  const a = findArticle(tweetId);
+  const ex = a ? extractTweet(a) : null;
+  if (!ex || ex.snapshot.truncated || !ex.snapshot.text) return { ok: false, reason: 'wait' as const };
+  return {
+    ok: true,
+    text: ex.snapshot.text,
+    segments: ex.snapshot.segments,
+    ...(ex.snapshot.translated ? { translated: true as const } : {}),
+    fill: fillSource(ex),
+  };
+}
 
 /** 表示中のポストのうち tweetId が一致する article (個別ページでは本体のポスト) */
 export function findArticle(tweetId: string, root: ParentNode = document): Element | null {
@@ -14,7 +34,10 @@ export function findArticle(tweetId: string, root: ParentNode = document): Eleme
 }
 
 /** サイドパネル / popup からの問い合わせ。ユーザーが画面で見ているポストの DOM だけを読む */
-export function handleMessage(msg: { type?: string; tweetId?: string; want?: boolean }, sendResponse: (r: unknown) => void): boolean {
+export function handleMessage(
+  msg: { type?: string; tweetId?: string; want?: boolean; waitMs?: number },
+  sendResponse: (r: unknown) => void,
+): boolean {
   if (msg?.type === 'ping') {
     sendResponse({ ok: true });
     return false;
@@ -40,21 +63,33 @@ export function handleMessage(msg: { type?: string; tweetId?: string; want?: boo
     return true;
   }
   if (msg?.type === 'readFullText' && msg.tweetId) {
-    // 裏方が開いたポストのページ (v24)。主役のポストが全文で表示されていれば、本文を返す。読み込み中なら wait。X が制限や警告を出していれば limit
-    const a = findArticle(msg.tweetId);
-    const ex = a ? extractTweet(a) : null;
-    if (queryFirst(document, 'xError') && !ex) sendResponse({ ok: false, reason: 'limit' });
-    else if (!ex || ex.snapshot.truncated || !ex.snapshot.text) sendResponse({ ok: false, reason: queryFirst(document, 'xError') ? 'limit' : 'wait' });
-    else {
-      sendResponse({
-        ok: true,
-        text: ex.snapshot.text,
-        segments: ex.snapshot.segments,
-        ...(ex.snapshot.translated ? { translated: true } : {}),
-        fill: fillSource(ex),
-      });
+    // 裏方が開いたポストのページ (v24)。主役のポストが全文で表示されていれば本文を返す。
+    // waitMs が指定されていて読み込み中なら MutationObserver で描画完了を即座に検知して応答する。
+    const tweetId = msg.tweetId;
+    const first = readFullTextNow(tweetId);
+    const waitMs = typeof msg.waitMs === 'number' && msg.waitMs > 0 ? Math.min(msg.waitMs, 10_000) : 0;
+    if (first.ok || first.reason === 'limit' || waitMs === 0) {
+      sendResponse(first);
+      return false;
     }
-    return false;
+    let done = false;
+    let stopWatch = () => {};
+    const finish = (result: ReturnType<typeof readFullTextNow>) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      stopWatch();
+      sendResponse(result);
+    };
+    const timer = setTimeout(() => finish(readFullTextNow(tweetId)), waitMs);
+    stopWatch = watchBody(() => {
+      const next = readFullTextNow(tweetId);
+      if (next.ok || next.reason === 'limit') finish(next);
+    });
+    // watchBody 登録直前に DOM が揃った場合も取りこぼさない
+    const immediate = readFullTextNow(tweetId);
+    if (immediate.ok || immediate.reason === 'limit') finish(immediate);
+    return true;
   }
   if (msg?.type === 'getDiagnostics') {
     void buildLocalReport()

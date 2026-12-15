@@ -52,7 +52,7 @@
 - `viewAccount` (**v9**): 手動で選んだ表示アカウントの ID。`''` = 選んでいない (x.com で最後に読み取ったアカウントに追従)
 - `lastFolderId` / `viewMode` (`post|list|grid`) / `sortKey` は manager の最後の表示状態 (**v7**。`localStorage` は使わない)
 - **v46**: `triageKeyMode` (`'auto' | 'manual'`)、`triageKeyFolders` (手動の数字キー 1〜9 に入れるフォルダの ID。最大 9 件。空きは `''` で、後ろを詰めない)、`folderTreeCollapsed` (たたんだ親の ID)、`sidebarWidth` (タブの管理画面のサイドバーの幅 px。初期値 240、180 以上)。いずれも端末ごとで、設定の初期化の対象
-- **v24 / v43**: `fullText` (長いポストの全文を取得する。既定オン。無ければオンとして扱う)、`fullTextSpeed` (`'slow'` = 既定、4〜8 秒・1 タブ / `'standard'` = 2〜5 秒・同時に 1〜3 タブ)、`fullTextTabs` (`1 | 2 | 3`。「標準」のときだけ使う)。いずれも設定の初期化の対象
+- **v24 / v43**: `fullText` (長いポストの全文を取得する。既定オン。無ければオンとして扱う)、`fullTextSpeed` (`'slow'` = 既定、4〜8 秒・1 タブ / `'standard'` = 2〜5 秒・同時に 1〜5 タブ)、`fullTextTabs` (`1 | 2 | 3 | 4 | 5`。「標準」のときだけ使う)。いずれも設定の初期化の対象
 - `triageMulti` (仕分けで複数のフォルダを選び、Enter で確定する。既定オフ)、`showInAncestors` (親・祖先のフォルダにも表示する。既定オン。保存済みの所属は変えない)。端末ごとで、設定の初期化の対象
 - **v86** (AI エージェント連携 (MCP)。既定はすべてオフ): `mcpBridge` (boolean、既定 false。オンで Native Messaging のホストを起動する)、`mcpAllowWrite` (boolean、既定 false。オンでフォルダ分けを許す)、`mcpTailscale` (boolean、既定 false。オンで Tailscale の IP でも待ち受ける)、`mcpPort` (number、既定 17322。`MCP_MIN_PORT`〜`MCP_MAX_PORT` の整数。不正な値は既定に戻す)。この 4 項目は `settings` に加えて、別のキー `mcpSettings` にも保存する (別の文脈が古い `settings` を丸ごと書いても、MCP の設定が巻き戻らないため)。`mcpSettings` があれば、その 4 項目を正とする
 - **認証トークンは、ホスト側 (`~/.postshelf-mcp/config-<プロファイルID>.json`) だけに Chrome プロファイルごとに分けて保存する**。拡張機能の `chrome.storage` (`settings` と `mcpSettings` を含む) にも、`exportData()` (JSON の書き出し) にも入れない。拡張機能の background では、トークンをメモリにだけ置く (`src/background/mcpbridge.ts`)。`chrome.storage.local` の `mcpProfileId` はプロファイル識別のための非秘密 UUID のみで、`exportData()` には含まれない
