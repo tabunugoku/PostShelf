@@ -925,15 +925,16 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
       />
     </label>
   );
+  const viewModes = [
+    ['post', 'ti-layout-list', t('postView')],
+    ['list', 'ti-list', t('listView')],
+    ['grid', 'ti-layout-grid', t('gridView')],
+  ] as const;
+  const viewIndex = Math.max(0, viewModes.findIndex(([m]) => m === view));
   const viewSeg = (
-    <div class="seg" role="group" aria-label={t('viewLabel')}>
-      {(
-        [
-          ['post', 'ti-layout-list', t('postView')],
-          ['list', 'ti-list', t('listView')],
-          ['grid', 'ti-layout-grid', t('gridView')],
-        ] as const
-      ).map(([m, icon, label]) => (
+    <div class="seg" role="group" aria-label={t('viewLabel')} style={{ '--n': viewModes.length, '--i': viewIndex }}>
+      <span class="seg-thumb" aria-hidden="true" />
+      {viewModes.map(([m, icon, label]) => (
         <button class={view === m ? 'on' : ''} aria-pressed={view === m} aria-label={label} title={label} onClick={() => chooseMode(m)}>
           <Icon name={icon} />
         </button>
@@ -997,7 +998,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
         ] as const
       ).map(([k, icon, label]) => (
         <button class={`chip filter${filters[k] ? ' on' : ''}`} aria-pressed={!!filters[k]} onClick={() => setFilters({ ...filters, [k]: !filters[k] })}>
-          <Icon name={icon} /> {label}
+          <Icon name={filters[k] ? 'ti-check' : icon} /> {label}
         </button>
       ))}
       <span class="menu-anchor">
@@ -1458,15 +1459,16 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
       )}
       {autoOpen && autoCfg.enabled && (
         <AutoCollectDialog
+          accountId={lastSeen ? lastSeen.id : null}
           accountName={lastSeen ? accountLabel(lastSeen) : null}
           speed={autoCfg.speed}
           cap={autoCfg.cap}
           onCancel={() => {
             setAutoOpen(false);
           }}
-          onStart={(speed, cap) => {
+          onStart={(speed, cap, consentedAccountId) => {
             setAutoOpen(false);
-            if (lastSeen) {
+            if (lastSeen && (!consentedAccountId || lastSeen.id === consentedAccountId)) {
               void startAutoCollect({ accountId: lastSeen.id, speed, cap })
                 .then((id) => {
                   clearTimeout(watchTimer.current);
@@ -1502,7 +1504,6 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
     return (
       <div class={`app layout-narrow surface-${surface}`}>
         <header class="phead">
-          {switcher}
           <div class="row">
             <span class="menu-anchor grow">
               <button
@@ -1521,13 +1522,44 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
               </button>
               {menu === 'folders' && (
                 <Dropdown onClose={() => setMenu(null)} label={t('chooseFolderMenu')} class="menu-wide menu-left">
-                  {allViews.map((f) => (
-                    <button class={`menu-item${f.id === curFolder.id && page === 'bookmarks' ? ' current' : ''}`} onClick={() => chooseView(f.id)}>
+                  {smartViews.map((f) => (
+                    <button key={f.id} class={`menu-item${f.id === curFolder.id && page === 'bookmarks' ? ' current' : ''}`} onClick={() => chooseView(f.id)}>
                       <Icon name={f.icon} color={f.color} />
                       <span class="fr-name">{f.id === RECENT_ID ? f.name : displayName(f)}</span>
                       <span class="n">{count(f.id)}</span>
                     </button>
                   ))}
+                  {treeRows.length > 0 && <div class="menu-sep" role="separator" />}
+                  {treeRows.map(({ folder: f, depth, hasChildren }) => {
+                    const closed = collapsed.has(f.id);
+                    return (
+                      <div key={f.id} class="folder-tree-row menu-tree-row" data-depth={depth} style={{ paddingLeft: `${(depth - 1) * 16}px` }}>
+                        {hasChildren ? (
+                          <button
+                            type="button"
+                            class="tree-toggle"
+                            data-tree-toggle
+                            aria-label={t(closed ? 'treeExpand' : 'treeCollapse')}
+                            aria-expanded={!closed}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleTree(f.id);
+                            }}
+                          >
+                            <Icon name={closed ? 'ti-chevron-right' : 'ti-chevron-down'} />
+                          </button>
+                        ) : (
+                          <span class="tree-spacer" aria-hidden="true" />
+                        )}
+                        <button class={`menu-item${f.id === curFolder.id && page === 'bookmarks' ? ' current' : ''}`} onClick={() => chooseView(f.id)}>
+                          <Icon name={f.icon} color={f.color} />
+                          <span class="fr-name">{displayName(f)}</span>
+                          <span class="n">{count(f.id)}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                  <div class="menu-sep" role="separator" />
                   <button class="menu-item" onClick={newFolder}>
                     <Icon name="ti-plus" /> {t('newFolder')}
                   </button>
@@ -1542,6 +1574,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
               <Icon name="ti-search" />
             </button>
             {switchIcons}
+            {switcher}
           </div>
           {searchOpen && searchBox}
           {page === 'bookmarks' && (

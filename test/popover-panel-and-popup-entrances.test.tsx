@@ -1,9 +1,10 @@
 // 版: v28
 import { act } from 'preact/test-utils';
 import { render } from 'preact';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { installChromeMock, installPanelMock } from './chrome-mock';
+import { spyClosedShadow } from './shadow-helper';
 import { resetAccount, setCurrentAccount } from '../src/content/account';
 import { injectButtons } from '../src/content/buttons';
 import { openPopover } from '../src/content/popover';
@@ -170,48 +171,53 @@ describe('v28-A: the x.com save popover', () => {
 describe('v28-B: the collapsible auto-collect panel', () => {
   const stub = () => ({ pause: vi.fn(), resume: vi.fn(), resumeLater: vi.fn(), stop: vi.fn(), dismiss: vi.fn() }) as unknown as AutoCollector;
   const st = (over: Partial<CollectState> = {}): CollectState => ({ status: 'running', accountId: 'me', startedAt: 1, imported: 5, skipped: 2, failed: 1, speed: 'slow', cap: 300, updatedAt: 1, ...over });
+  let shadow: ReturnType<typeof spyClosedShadow>;
   beforeEach(() => {
     installChromeMock();
     document.body.innerHTML = '';
     history.replaceState(null, '', '/i/history');
     resetCollapsed();
+    shadow = spyClosedShadow();
   });
+  afterEach(() => shadow.restore());
 
   it('running: collapse → a one-line bar (status role, 32px buttons, same numbers); the collector is untouched; expand restores', () => {
     const c = stub();
     const p = new AutoCollectPanel(c, () => {});
     p.update(st());
-    $<HTMLElement>('[data-action=collapse]').click();
-    const bar = $('.postshelf-autocollect-panel');
+    const root = shadow.latest();
+    root.querySelector<HTMLElement>('[data-action=collapse]')!.click();
+    const bar = root.querySelector('.ac-panel-root')!;
     expect(bar.getAttribute('role')).toBe('status');
     expect(bar.getAttribute('aria-live')).toBe('polite');
     expect(bar.textContent).toContain('取り込み中 · 5 件 · 失敗 1');
-    expect($$('.postshelf-autocollect-panel button').map((b) => b.textContent)).toEqual(['開く']);
-    expect($<HTMLElement>('[data-action=expand]').style.minHeight).toBe('32px');
+    expect([...root.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['開く']);
+    expect(root.querySelector('style')!.textContent).toContain('min-height:32px');
     expect(document.documentElement.hasAttribute('data-postshelf-panel')).toBe(true);
     p.update(st({ imported: 9 })); // 取り込みが進んでも、畳んだまま
     expect(bar.textContent).toContain('9 件');
     expect((c as any).pause).not.toHaveBeenCalled();
     expect((c as any).stop).not.toHaveBeenCalled();
-    $<HTMLElement>('[data-action=expand]').click();
-    expect($('.postshelf-autocollect-panel').textContent).toContain('ブックマークを取り込み中');
+    root.querySelector<HTMLElement>('[data-action=expand]')!.click();
+    expect(bar.textContent).toContain('ブックマークを取り込み中');
   });
 
   it('paused can collapse too; limit / done / stopped / countdown open it again by themselves and show no collapse button', () => {
     const p = new AutoCollectPanel(stub(), () => {});
     p.update(st({ status: 'paused', reason: 'user' }));
-    $<HTMLElement>('[data-action=collapse]').click();
-    expect($$('[data-action=expand]')).toHaveLength(1);
+    const root = shadow.latest();
+    root.querySelector<HTMLElement>('[data-action=collapse]')!.click();
+    expect(root.querySelectorAll('[data-action=expand]')).toHaveLength(1);
     for (const status of ['limit', 'done', 'stopped', 'countdown'] as const) {
       resetCollapsed();
       p.update(st());
-      $<HTMLElement>('[data-action=collapse]').click();
+      root.querySelector<HTMLElement>('[data-action=collapse]')!.click();
       p.update(st({ status }));
-      expect($$('[data-action=expand]')).toHaveLength(0);
-      expect($$('[data-action=collapse]')).toHaveLength(0);
+      expect(root.querySelectorAll('[data-action=expand]')).toHaveLength(0);
+      expect(root.querySelectorAll('[data-action=collapse]')).toHaveLength(0);
     }
     p.update(st()); // 自動で開いた後は、畳んだ状態を覚えていない
-    expect($$('[data-action=expand]')).toHaveLength(0);
+    expect(root.querySelectorAll('[data-action=expand]')).toHaveLength(0);
   });
 });
 
@@ -257,7 +263,8 @@ describe('v28-C: the toolbar popup entrances', () => {
     vi.resetModules();
     await act(async () => void (await import('../src/popup/index')));
     await flush(40);
-    expect($$('.tiles .tile').map((t) => t.textContent)).toEqual(['1ポスト', '1未分類を仕分ける']);
+    expect($('.hd-count').textContent?.trim()).toBe('1 ポスト');
+    expect($$('.tiles .tile').map((t) => t.textContent)).toEqual(['未分類を仕分ける1']);
     expect(document.body.textContent).not.toContain('診断情報をコピー');
     await act(async () => void $<HTMLElement>('.tile-inbox').click());
     await flush();

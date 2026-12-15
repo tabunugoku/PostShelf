@@ -69,6 +69,22 @@ describe('v19-3: サイドパネルの上部', () => {
     expect(items.slice(0, 3).join('|')).toMatch(/すべて.*未分類.*直近 7 日/);
   });
 
+  it('the sidepanel folder dropdown displays nested folders with depth indentation and collapse toggle', async () => {
+    const parent = await createFolder({ name: 'Parent' });
+    await createFolder({ name: 'Child', parentId: parent.id });
+    await mount('sidepanel', 400);
+    await click($('.folder-btn'));
+    const rows = $$('.menu .menu-tree-row');
+    const parentRow = rows.find((r) => r.textContent?.includes('Parent'))!;
+    const childRow = rows.find((r) => r.textContent?.includes('Child'))!;
+    expect(parentRow.getAttribute('data-depth')).toBe('1');
+    expect(childRow.getAttribute('data-depth')).toBe('2');
+    expect((childRow as HTMLElement).style.paddingLeft).toBe('16px');
+    // 折りたたみボタンで子フォルダを閉じられる
+    await click(parentRow.querySelector('[data-tree-toggle]')!);
+    expect($$('.menu .menu-tree-row').some((r) => r.textContent?.includes('Child'))).toBe(false);
+  });
+
   it('the tab layout keeps the always-visible filter chips', async () => {
     await mount('tab', 1000);
     expect($$('.chips .chip.filter').length).toBeGreaterThanOrEqual(4);

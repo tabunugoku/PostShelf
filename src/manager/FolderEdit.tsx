@@ -17,7 +17,7 @@ export function FolderEdit(props: {
     let mounted = true;
     const folder = props.folder;
     const menu = createFolderMenu({
-      theme: { fg: 'var(--text-primary)', border: 'var(--border-strong)', hover: 'var(--fill-ghost-hover)', accent: 'var(--fill-accent)' },
+      theme: { fg: 'var(--text-primary)', border: 'var(--hairline-strong)', hover: 'var(--fill-ghost-hover)', accent: 'var(--fill-accent)' },
       folder,
       head: false,
       preview: false,

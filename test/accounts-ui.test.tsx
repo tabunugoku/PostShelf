@@ -274,6 +274,6 @@ describe('E-5/E-6: side panel save button and popup follow the account', () => {
     await act(async () => void (await import('../src/popup/index')));
     await flush();
     expect($('.popup-account').textContent?.trim()).toBe('@me');
-    expect($$('.tile b')[0].textContent).toBe('2');
+    expect($('.hd-count').textContent?.trim()).toContain('2');
   });
 });

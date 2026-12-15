@@ -190,6 +190,11 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
     }
     onNotice(cacheCleared ? t('deleteAllDone') : `${t('deleteAllDone')} ${t('cacheCleanupNeeded')}`);
   };
+  const [activeGroup, setActiveGroup] = useState<string>('save');
+  const headRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const indRef = useRef<HTMLSpanElement>(null);
+  const jumpAt = useRef(0);
   const groups = [
     ['save', 'groupSave'],
     ['collect', 'groupCollect'],
@@ -198,10 +203,98 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
     ['info', 'groupInfo'],
     ['reset', 'groupReset'],
   ] as const;
+  // 固定ヘッダーの実測高さを CSS 変数へ反映し、検索結果件数が出ても見出しが隠れないようにする
+  useEffect(() => {
+    const syncHeadHeight = () => {
+      const el = root.current;
+      const head = headRef.current;
+      if (!el || !head) return;
+      const h = Math.ceil(head.getBoundingClientRect().height || head.offsetHeight || 0);
+      if (h > 0) el.style.setProperty('--settings-head-h', `${h}px`);
+    };
+    syncHeadHeight();
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(syncHeadHeight) : null;
+    if (ro && headRef.current) ro.observe(headRef.current);
+    window.addEventListener('resize', syncHeadHeight);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', syncHeadHeight);
+    };
+  }, [query]);
+  // アクティブタブの下線インジケータを現在のボタン位置へ合わせる
+  useEffect(() => {
+    const place = () => {
+      const nav = navRef.current;
+      const ind = indRef.current;
+      if (!nav || !ind) return;
+      const cur = nav.querySelector<HTMLElement>(`button[data-group="${activeGroup}"]:not([hidden])`);
+      if (!cur) {
+        ind.style.opacity = '0';
+        return;
+      }
+      ind.style.opacity = '1';
+      // 1px + scaleX() は Windows の高 DPI (125%/150%) で丸め誤差が拡大するため、実幅と translateX を使う
+      ind.style.width = `${Math.max(0, cur.offsetWidth - 24)}px`;
+      ind.style.transform = `translateX(${cur.offsetLeft + 12}px)`;
+    };
+    const raf = requestAnimationFrame(place);
+    window.addEventListener('resize', place);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', place);
+    };
+  }, [activeGroup, query]);
+  // 検索絞り込みで現在のグループが非表示になったときは、表示中の先頭グループへ即座に切り替える
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      if (!root.current) return;
+      const visible = [...root.current.querySelectorAll<HTMLElement>('h3.set-h:not([hidden])')];
+      if (!visible.length) return;
+      const groups = visible.map((h) => h.dataset.group).filter((g): g is string => !!g);
+      if (!groups.length) return;
+      setActiveGroup((prev) => (groups.includes(prev) ? prev : groups[0]));
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [query]);
+  // スクロール位置に応じて現在表示中のセクションを目次に反映する
+  useEffect(() => {
+    const syncActiveFromScroll = () => {
+      if (!root.current) return;
+      const heads = [...root.current.querySelectorAll<HTMLElement>('h3.set-h:not([hidden])')];
+      if (!heads.length) return;
+      const headBottom = headRef.current?.getBoundingClientRect().bottom ?? 140;
+      const topOffset = headBottom + 48;
+      let cur = heads[0].dataset.group ?? 'save';
+      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) {
+        cur = heads[heads.length - 1].dataset.group ?? cur;
+      } else {
+        for (const h of heads) {
+          if (h.getBoundingClientRect().top <= topOffset) cur = h.dataset.group ?? cur;
+        }
+      }
+      setActiveGroup((prev) => (prev === cur ? prev : cur));
+    };
+    const onScroll = () => {
+      if (Date.now() - jumpAt.current < 800) return;
+      syncActiveFromScroll();
+    };
+    const onScrollEnd = () => {
+      jumpAt.current = 0;
+      syncActiveFromScroll();
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('scrollend', onScrollEnd, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('scrollend', onScrollEnd);
+    };
+  }, []);
   /** 目次: URL のハッシュは使わない (管理画面は #settings などを画面の切り替えに使う)。見出しまでスクロールして、見出しにフォーカスを移す */
   const jump = (id: string) => {
     const h = document.getElementById(`set-group-${id}`);
     if (!h) return;
+    setActiveGroup(id);
+    jumpAt.current = Date.now();
     const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     h.scrollIntoView?.({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
     h.focus({ preventScroll: true });
@@ -216,33 +309,43 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
       ref={root}
       class="settings-page"
     >
-      <div class="bar">
-        <Icon name="ti-settings" />
-        <span class="bar-name">{t('settings')}</span>
-        <span class="settings-saved muted" role="status" aria-live="polite">
-          {flash ? t('settingsSaved') : ''}
-        </span>
+      <div ref={headRef} class="settings-head">
+        <div class="bar">
+          <Icon name="ti-settings" />
+          <span class="bar-name">{t('settings')}</span>
+          <span class="settings-saved muted" role="status" aria-live="polite">
+            {flash ? t('settingsSaved') : ''}
+          </span>
+        </div>
+        <label class="search settings-search">
+          <Icon name="ti-search" />
+          <input
+            type="search"
+            placeholder={t('settingsSearch')}
+            aria-label={t('settingsSearch')}
+            value={query}
+            onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
+          />
+        </label>
+        <div class="muted settings-match" role="status" aria-live="polite">
+          {query.trim() ? (matchCount > 0 ? t('settingsMatchCount', query.trim(), matchCount) : t('notFoundTitle')) : ''}
+        </div>
+        <nav ref={navRef} class="settings-nav" aria-label={t('settingsJump')}>
+          {groups.map(([id, key]) => (
+            <button
+              type="button"
+              class="nav-chip"
+              data-group={id}
+              aria-current={activeGroup === id ? 'true' : undefined}
+              onClick={() => jump(id)}
+            >
+              {t(key)}
+            </button>
+          ))}
+          <span ref={indRef} class="s-ind" aria-hidden="true" />
+        </nav>
       </div>
-      <label class="search settings-search">
-        <Icon name="ti-search" />
-        <input
-          type="search"
-          placeholder={t('settingsSearch')}
-          aria-label={t('settingsSearch')}
-          value={query}
-          onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
-        />
-      </label>
-      <div class="muted settings-match" role="status" aria-live="polite">
-        {query.trim() ? (matchCount > 0 ? t('settingsMatchCount', query.trim(), matchCount) : t('notFoundTitle')) : ''}
-      </div>
-      <nav class="settings-nav" aria-label={t('settingsJump')}>
-        {groups.map(([id, key]) => (
-          <button type="button" class="nav-chip" data-group={id} onClick={() => jump(id)}>
-            {t(key)}
-          </button>
-        ))}
-      </nav>
+      <div class="settings-body">
       {heading('save', 'groupSave')}
       <fieldset class="setting-group">
         <legend>{t('syncNativeSection')}</legend>
@@ -340,7 +443,7 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
           />
           <span>
             <strong>{t('showInAncestorsLabel')}</strong>
-            <span class="muted setting-desc">{t('showInAncestorsDesc')}</span>
+            <span class="muted setting-desc"><Sentences text={t('showInAncestorsDesc')} /></span>
           </span>
         </label>
         {surface === 'tab' && <FolderDemo showInAncestors={showInAncestors} />}
@@ -442,7 +545,7 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
           />
           <span>
             <strong>{t('updateCheck')}</strong>
-            <span class="muted setting-desc">{t('updateCheckDesc')}</span>
+            <span class="muted setting-desc"><Sentences text={t('updateCheckDesc')} /></span>
           </span>
         </label>
         <p class="muted setting-desc">
@@ -494,6 +597,7 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
           <p class="error">{t('deleteAllWarn', t('deleteAllWord'))}</p>
         </TypeToConfirm>
       )}
+      </div>
     </section>
   );
 }

@@ -46,7 +46,7 @@ it('paints the space below the filters so scrolling post folder chips cannot pee
   const bar = styleOf('.bookmark-toolbar');
   expect(px(bar.marginBottom)).toBe(0);
   expect(px(bar.paddingBottom)).toBe(12);
-  expect(rule('.bookmark-toolbar')).toContain('background:var(--surface-2)');
+  expect(rule('.bookmark-toolbar')).toContain('background:var(--material)');
   expect(rule('.bookmark-toolbar')).not.toMatch(/(?:overflow|max-height|(?<!-)height):/);
 });
 

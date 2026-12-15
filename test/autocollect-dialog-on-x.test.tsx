@@ -249,6 +249,17 @@ describe('v72: 確認ダイアログは x.com の上に出る', () => {
     await openAutoCollectDialog();
     expect(inner('style').textContent).toBe(readFileSync('static/autocollect-dialog.css', 'utf8'));
   });
+
+  it('同意後に別アカウントへ切り替わると同意がリセットされ、そのまま開始できない', async () => {
+    await openAutoCollectDialog();
+    await act(() => void consentBox().click());
+    expect(consentBox().checked).toBe(true);
+    expect(startButton().disabled).toBe(false);
+    await act(() => void setCurrentAccount({ id: 'sample_b', handle: 'sample_b', lastSeenAt: 0 }));
+    expect(consentBox().checked).toBe(false);
+    expect(startButton().disabled).toBe(true);
+    expect(collector.start).not.toHaveBeenCalled();
+  });
 });
 
 describe('v72: ダイアログの CSS の元は 1 か所', () => {

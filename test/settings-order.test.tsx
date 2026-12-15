@@ -39,10 +39,10 @@ describe('settings page section order (v13-B)', () => {
     it(`${surface}: sections appear in the order of how often they are used`, async () => {
       await act(() => void render(<SettingsPage surface={surface} onChanged={() => {}} onApplied={() => {}} onNotice={() => {}} />, document.getElementById('app')!));
       await flush();
-      const root = document.querySelector('section')!;
-      const heads = [...root.querySelectorAll(':scope > h3.set-h, :scope > fieldset > legend')].map((e) => e.textContent!.trim());
+      const body = document.querySelector('.settings-body')!;
+      const heads = [...body.querySelectorAll(':scope > h3.set-h, :scope > fieldset > legend')].map((e) => e.textContent!.trim());
       expect(heads).toEqual(expected);
-      expect(root.querySelector(':scope > fieldset:last-of-type')!.classList.contains('danger-zone')).toBe(true);
+      expect(body.querySelector(':scope > fieldset:last-of-type')!.classList.contains('danger-zone')).toBe(true);
     });
   }
 });

@@ -16,7 +16,7 @@ import {
 } from './models';
 import { createFolder, StorageError, updateFolder } from './storage';
 import { t } from './strings';
-import { ACCENT_FILL, CONTROL_HEIGHT, FONT_STACK, ICON, RADIUS_CONTROL, SPACE } from './tokens';
+import { ACCENT_FILL, CONTROL_HEIGHT, FONT_STACK, ICON, RADIUS_CONTROL, ROW_HEIGHT, SPACE } from './tokens';
 import type { PickerTheme } from './folderPicker';
 
 export interface FolderCreateMenu {
@@ -106,12 +106,12 @@ export function createFolderMenu(opts: {
     ${RESET};
     min-width:0;
     width:100%;
-    background:transparent;
+    background:${th.hover};
     color:${th.fg};
     border:1px solid ${th.border};
     border-radius:${RADIUS_CONTROL}px;
-    padding:${SPACE[1]}px ${SPACE[2]}px;
-    min-height:${CONTROL_HEIGHT}px
+    padding:${SPACE[1]}px ${SPACE[3]}px;
+    min-height:${ROW_HEIGHT}px
   `;
 
   /** ラベルは、並べる列の上に置く (列の左に置くと、幅が足りずに折り返す) */
@@ -120,7 +120,7 @@ export function createFolderMenu(opts: {
     g.style.cssText = `${RESET};display:grid;gap:${SPACE[2]}px;min-width:0`;
     const l = document.createElement('div');
     l.textContent = label;
-    l.style.cssText = `${RESET};font-size:12px;opacity:.75`;
+    l.style.cssText = `${RESET};font-size:12px;font-weight:500;opacity:.75`;
     g.append(l);
     return g;
   };
@@ -310,9 +310,8 @@ export function createFolderMenu(opts: {
     swatches.forEach((b, c) => {
       const on = c === color;
       mark(b, on);
-      // 選択中: 二重のリング (内側にすき間を空けた外側の輪)
-      b.style.outline = on ? `2px solid ${th.accent}` : 'none';
-      b.style.outlineOffset = '2px';
+      // 選択中は box-shadow で輪を描き、outline はキーボードのフォーカス表示に残す
+      b.style.boxShadow = on ? `0 0 0 2px ${th.accent}` : 'none';
     });
     const name = input.value.trim();
     prevIcon.className = `ti ${icon}`;

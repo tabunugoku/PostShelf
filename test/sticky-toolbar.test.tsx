@@ -36,7 +36,7 @@ it('groups the top controls and filters in an opaque sticky toolbar below menus'
   expect(document.querySelector('.main .chips')?.parentElement).toBe(toolbar);
   const style = rule('.bookmark-toolbar');
   expect(style).toContain('position:sticky'); expect(style).toContain('top:0');
-  expect(style).toContain('background:var(--surface-2)'); expect(style).not.toMatch(/overflow/);
+  expect(style).toContain('background:var(--material)'); expect(style).not.toMatch(/overflow/);
   expect(Number(style.match(/z-index:(\d+)/)?.[1])).toBeLessThan(Number(rule('.menu').match(/z-index:(\d+)/)?.[1]));
   expect(css).toContain('.layout-wide .rows [data-row]{scroll-margin-top:var(--toolbar-offset,140px)}');
   expect(css).toMatch(/\.post\{[^}]*content-visibility:auto;contain-intrinsic-size:auto 320px/);
@@ -52,7 +52,7 @@ it('keeps the narrow sidepanel header sticky without a second toolbar', async ()
   vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390); await mount('sidepanel');
   expect(document.querySelector('.phead')).not.toBeNull();
   expect(document.querySelector('.bookmark-toolbar')).toBeNull();
-  expect(rule('.phead')).toContain('position:sticky'); expect(rule('.phead')).toContain('background:var(--surface-2)');
+  expect(rule('.phead')).toContain('position:sticky'); expect(rule('.phead')).toContain('background:var(--material)');
 });
 
 it('lets tall wrapped filters scroll away when the toolbar exceeds half the viewport', async () => {

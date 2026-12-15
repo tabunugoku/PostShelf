@@ -29,7 +29,7 @@ describe('v9-D: selected state has no edge line (background + weight + aria only
     expect(rule(src, sel)).not.toMatch(/box-shadow:\s*inset/);
   });
   it('the sidebar row keeps a background and bold weight', () => {
-    expect(rule(src, '.fr.on')).toMatch(/background:var\(--fill-ghost-selected\)/);
+    expect(rule(src, '.fr.on')).toMatch(/background:var\(--sel-bg\)/);
     expect(rule(src, '.fr.on')).toMatch(/font-weight:500/);
   });
 });
@@ -43,7 +43,7 @@ describe('v9-G: the tab layout is not width-capped or centered', () => {
     expect(r).toMatch(/grid-template-columns:240px minmax\(0,1fr\)/);
   });
   it('post cards are capped by one CSS variable and stay left-aligned; the grid adds columns with the width', () => {
-    expect(src).toMatch(/--post-col-max:\s*720px/);
+    expect(src).toMatch(/--post-col-max:\s*960px/);
     const r = rule(src, '.layout-wide .view-post');
     expect(r).toMatch(/max-width:var\(--post-col-max\)/);
     expect(r).not.toMatch(/margin/);

@@ -47,10 +47,11 @@ describe('v21: ツールバーのポップアップ', () => {
     expect($('.hd .acct-chip').textContent?.trim()).toBe('アカウント未設定');
   });
 
-  it('counts: two tiles (posts / 未分類 — quiet and not a button when 0)', async () => {
+  it('counts: total in header and single 未分類 row (quiet and not a button when 0)', async () => {
     await open();
+    expect($('.hd-count').textContent?.trim()).toBe('4 ポスト');
     const tiles = $$('.tiles .tile');
-    expect(tiles.map((t) => [t.querySelector('b')!.textContent, t.querySelector('span')!.textContent])).toEqual([['4', 'ポスト'], ['0', '未分類']]);
+    expect(tiles.map((t) => [t.querySelector('b')!.textContent, t.querySelector('span')!.textContent])).toEqual([['0', '未分類']]);
     expect(document.body.textContent).not.toContain('·');
     expect($('.tiles .tile-quiet').tagName).toBe('DIV');
   });
@@ -62,18 +63,16 @@ describe('v21: ツールバーのポップアップ', () => {
     expect(rows.map((r) => r.querySelector('.rec-handle')!.textContent)).toEqual(['@u4', '@u3', '@u2']);
     expect(rows[0].getAttribute('title')).toBe('とても長い本文'.repeat(20));
     expect(rows[1].textContent).toContain('post 3');
-    expect(css).toMatch(/\.rec-row\{[^}]*text-overflow:ellipsis/);
+    expect(css).toMatch(/\.rec-text\{[^}]*text-overflow:ellipsis/);
     expect(css).toMatch(/\.rec-handle\{color:var\(--text-secondary\)/);
     expect($('.rec-head').textContent).toBe('最近保存した 3 件');
   });
 
-  it('buttons: 「管理画面を開く」 is the filled main one; 「サイドパネルで開く」 only with the side panel; settings is the only small one, in the Tab order main → side → settings', async () => {
+  it('buttons: 「管理画面を開く」 is the filled main one; 「サイドパネルで開く」 only with the side panel; settings icon is in the header', async () => {
     await open(true);
-    const order = $$('#app button').map((b) => b.textContent?.trim());
-    expect(order).toEqual(['管理画面を開く', 'サイドパネルで開く', '設定']);
     expect($('.main-btn').textContent).toContain('管理画面を開く');
     expect($('.sub-btn').textContent).toContain('サイドパネルで開く');
-    expect($$('.foot-row .pr.small')).toHaveLength(1);
+    expect($('.hd-settings').getAttribute('aria-label')).toBe('設定');
     expect(css).toMatch(/\.main-btn\{background:var\(--accent-strong\)/);
     expect(css).toMatch(/width:320px/);
   });
@@ -81,19 +80,25 @@ describe('v21: ツールバーのポップアップ', () => {
   it('buttons: no 「サイドパネルで開く」 without chrome.sidePanel', async () => {
     await open(false);
     expect($$('.sub-btn')).toHaveLength(0);
-    expect($$('#app button').map((b) => b.textContent?.trim())).toEqual(['管理画面を開く', '設定']);
+    expect($('.main-btn').textContent).toContain('管理画面を開く');
+    expect($('.hd-settings').getAttribute('aria-label')).toBe('設定');
   });
 
-  it('buttons keep their actions: open manager (with the #settings hash)', async () => {
+  it('buttons keep their actions: open manager, settings, and recent post search in expected Tab order', async () => {
     await open(true);
+    const btnClasses = $$('#app button').map((b) => b.className);
+    expect(btnClasses).toEqual(['hd-settings', 'rec-row', 'rec-row', 'rec-row', 'main-btn', 'sub-btn']);
     const create = vi.fn(async () => ({}));
     (globalThis as any).chrome.tabs = { create, query: async () => [] };
     await act(async () => void $<HTMLElement>('.main-btn').click());
     await flush();
-    await act(async () => void $$<HTMLElement>('.foot-row .pr')[0].click());
+    await act(async () => void $<HTMLElement>('.hd-settings').click());
+    await flush();
+    await act(async () => void $$<HTMLElement>('.rec-row')[0].click());
     await flush();
     const urls = create.mock.calls.map((c: any) => c[0]?.url as string);
     expect(urls[0]).toMatch(/manager\.html$/);
     expect(urls[1]).toMatch(/manager\.html#settings$/);
+    expect(urls[2]).toMatch(/manager\.html#q=%40u4$/);
   });
 });

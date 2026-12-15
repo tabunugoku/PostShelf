@@ -1,8 +1,9 @@
 // 版: v19-d
 import { act } from 'preact/test-utils';
 import { render } from 'preact';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installChromeMock } from './chrome-mock';
+import { spyClosedShadow } from './shadow-helper';
 import { AutoCollectDialog } from '../src/shared/AutoCollectDialog';
 import { AutoCollectPanel, viewOf } from '../src/content/autocollectPanel';
 import type { AutoCollector, CollectState } from '../src/content/autocollect';
@@ -20,13 +21,16 @@ beforeEach(() => {
   history.replaceState(null, '', '/i/history');
 });
 
+afterEach(() => vi.restoreAllMocks());
+
 describe('v19-小: 自動取り込みの停止ボタンは、赤くしない', () => {
   it('the 停止 button in the running panel has the same border and text colors as the other buttons; no button in the view is marked danger', () => {
+    const shadow = spyClosedShadow();
     expect(viewOf(st()).buttons.some((b) => b.danger)).toBe(false);
     new AutoCollectPanel(stub(), () => {}).update(st());
-    const [pause, stop] = $$<HTMLElement>('.postshelf-autocollect-panel button');
+    const [pause, stop] = [...shadow.latest().querySelectorAll<HTMLElement>('button')];
     expect(stop.textContent).toBe('停止');
-    expect(stop.style.borderColor).toBe(pause.style.borderColor);
+    expect(stop.className).toBe(pause.className);
     expect(stop.style.color).toBe(pause.style.color);
   });
 });

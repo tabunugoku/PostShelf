@@ -89,7 +89,7 @@ describe('v19-1: 「フォルダを作成」メニュー', () => {
     expect(prev().firstElementChild!.className).toContain('ti-book');
     const blue = el.querySelector<HTMLButtonElement>('button[data-color="#378ADD"]')!;
     blue.click();
-    expect(blue.style.outline).toContain('2px solid');
+    expect(blue.style.boxShadow).toContain('0 0 0 2px');
     expect((prev().firstElementChild as HTMLElement).style.color).toBe('rgb(55, 138, 221)');
     const input = el.querySelector('input')!;
     input.value = '読書';

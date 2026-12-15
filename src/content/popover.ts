@@ -160,12 +160,21 @@ export const setPopoverMode = (m: ButtonMode): void => {
   mode = m;
 };
 
-/** ポップオーバーの日本語の折り返しの規則 (:lang(ja)) を、1 度だけ <style> として入れる */
+/** ポップオーバーの日本語の折り返し規則と、開く動き・押下感・スクロールバーを 1 度だけ <style> として入れる */
 function ensureWrapStyle(): void {
   if (document.getElementById('postshelf-popover-style')) return;
   const s = document.createElement('style');
   s.id = 'postshelf-popover-style';
-  s.textContent = jaWrapRule(`.${POP_CLASS}`);
+  s.textContent = [
+    jaWrapRule(`.${POP_CLASS}`),
+    `@keyframes postshelf-pop-in{from{opacity:0;transform:translateY(4px) scale(.98)}to{opacity:1;transform:none}}`,
+    `.${POP_CLASS}{animation:postshelf-pop-in 160ms cubic-bezier(.2,0,0,1)}`,
+    `.${POP_CLASS} button:active{transform:scale(.97)}`,
+    `.${POP_CLASS} label:active{transform:scale(.99)}`,
+    `.${POP_CLASS} button:focus-visible{outline:2px solid #1d9bf0;outline-offset:-2px}`,
+    `.${POP_CLASS} [data-picker-list]{scrollbar-width:thin}`,
+    `@media (prefers-reduced-motion:reduce){.${POP_CLASS}{animation:none}.${POP_CLASS} button:active,.${POP_CLASS} label:active{transform:none}}`,
+  ].join('\n');
   document.head.append(s);
 }
 
@@ -291,19 +300,20 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   pop.className = POP_CLASS;
   pop.setAttribute('role', 'dialog');
   const th = xTheme();
+  const hairline = th.scheme === 'dark' ? 'rgba(255,255,255,.1)' : 'rgba(15,20,25,.1)';
   pop.style.cssText = `
     position:fixed;
     z-index:2147483647;
     top:0;
     left:0;
     color-scheme:${th.scheme};
-    min-width:240px;
+    min-width:260px;
     max-width:300px;
     background:${th.bg};
     color:${th.fg};
     border:1px solid ${th.border};
-    border-radius:${RADIUS_CARD}px;
-    padding:${SPACE[2]}px;
+    border-radius:16px;
+    padding:${SPACE[3]}px;
     box-shadow:${POPOVER_SHADOW[th.scheme]};
     font:14px/1.5 ${FONT_STACK};
     text-wrap:pretty
@@ -319,10 +329,11 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
     display:flex;
     gap:${SPACE[2]}px;
     align-items:center;
-    padding:2px ${SPACE[2]}px ${SPACE[2]}px;
+    padding:2px 6px 10px;
     margin-bottom:${SPACE[2]}px;
-    border-bottom:1px solid ${th.border};
-    font-size:14px;
+    border-bottom:1px solid ${hairline};
+    font-size:13px;
+    font-weight:500;
     overflow-wrap:anywhere
   `;
   if (account) {
@@ -330,11 +341,12 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
       const img = document.createElement('img');
       img.src = account.avatar;
       img.alt = '';
-      img.style.cssText = 'width:20px;height:20px;border-radius:50%;flex:none;object-fit:cover';
+      img.style.cssText = 'width:22px;height:22px;border-radius:50%;flex:none;object-fit:cover;box-shadow:0 0 0 1px rgba(128,128,128,.22)';
       head.append(img);
     }
     const label = document.createElement('span');
     label.textContent = t('saveTo', `@${account.handle}`);
+    label.style.opacity = '.92';
     head.append(label);
   } else {
     head.setAttribute('role', 'alert');
@@ -565,7 +577,7 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
     closePopovers();
   });
   const bottom = document.createElement('div');
-  bottom.style.cssText = 'box-sizing:border-box;display:flex;align-items:center;justify-content:space-between';
+  bottom.style.cssText = 'box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:4px;padding-top:2px';
   bottom.append(side);
   if (account) bottom.append(unsave);
   footer.append(divider(th), bottom);

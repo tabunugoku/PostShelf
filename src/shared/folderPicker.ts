@@ -10,7 +10,7 @@ import { createFolderMenu } from './folderCreateMenu';
 import { foldText } from './fold';
 import { ancestors, flattenFolders, leafMemberFolders, withAncestors, withoutDescendants } from './folderTree';
 import { getCollapsedFolders, setCollapsedFolders } from './storage';
-import { CHECK_MASK, CONTROL_HEIGHT, FONT_STACK, ICON, ICON_SMALL, MINUS_MASK, RADIUS_CONTROL, SPACE } from './tokens';
+import { ACCENT_FILL, CHECK_MASK, CONTROL_HEIGHT, FONT_STACK, ICON, ICON_SMALL, MINUS_MASK, RADIUS_CONTROL, SPACE } from './tokens';
 
 export interface PickerTheme {
   fg: string;
@@ -64,9 +64,11 @@ export function flatButton(th: PickerTheme, text: string, icon: string, tone: 'n
     border-radius:${RADIUS_CONTROL}px;
     cursor:pointer;
     font:14px/1.5 ${FONT_STACK};
+    font-weight:500;
     line-height:1.5;
     text-align:left;
-    opacity:${tone === 'sub' ? '.8' : '1'}
+    opacity:${tone === 'sub' ? '.8' : '1'};
+    transition:background-color 120ms cubic-bezier(.2,0,0,1)
   `;
   const ic = document.createElement('i');
   ic.className = `ti ${icon}`;
@@ -80,6 +82,7 @@ export function flatButton(th: PickerTheme, text: string, icon: string, tone: 'n
     font-size:${ICON_SMALL}px;
     line-height:1;
     font-style:normal;
+    opacity:.85;
     flex:none
   `;
   b.append(ic, document.createTextNode(text));
@@ -110,7 +113,9 @@ export function iconButton(th: PickerTheme, label: string, icon: string, tone: '
     border:0;
     border-radius:${RADIUS_CONTROL}px;
     cursor:pointer;
-    font:14px/1.5 ${FONT_STACK}
+    font:14px/1.5 ${FONT_STACK};
+    opacity:.82;
+    transition:background-color 120ms cubic-bezier(.2,0,0,1),opacity 120ms cubic-bezier(.2,0,0,1)
   `;
   const ic = document.createElement('i');
   ic.className = `ti ${icon}`;
@@ -128,15 +133,21 @@ export function iconButton(th: PickerTheme, label: string, icon: string, tone: '
     flex:none
   `;
   b.append(ic);
-  b.addEventListener('mouseenter', () => (b.style.background = th.hover));
-  b.addEventListener('mouseleave', () => (b.style.background = 'transparent'));
+  b.addEventListener('mouseenter', () => {
+    b.style.background = th.hover;
+    b.style.opacity = '1';
+  });
+  b.addEventListener('mouseleave', () => {
+    b.style.background = 'transparent';
+    b.style.opacity = '.82';
+  });
   return b;
 }
 
 /** 区切り線 */
 export function divider(th: PickerTheme): HTMLElement {
   const d = document.createElement('div');
-  d.style.cssText = `box-sizing:border-box;height:0;margin:${SPACE[1]}px 0;border:0;border-top:1px solid ${th.border}`;
+  d.style.cssText = `box-sizing:border-box;height:0;margin:6px 0;border:0;border-top:1px solid ${th.border};opacity:.5`;
   return d;
 }
 
@@ -230,14 +241,15 @@ export function createFolderPicker(opts: {
     headEl.dataset.pickerHeader = '';
     headEl.style.flexShrink = '0';
   }
+  const statusColor = th.fg === '#0f1419' || th.fg === '#000' ? ACCENT_FILL : th.accent;
   const statusEl = document.createElement('div');
   statusEl.style.cssText = `
     box-sizing:border-box;
-    padding:2px ${SPACE[2]}px ${SPACE[2]}px;
-    font-size:13px;
-    opacity:.8;
+    padding:0 ${SPACE[2]}px ${SPACE[2]}px;
+    font-size:12px;
+    font-weight:500;
     white-space:nowrap;
-    color:${th.fg}
+    color:${statusColor}
   `;
   const filterEl = document.createElement('input');
   const paintStatus = () => {
@@ -252,22 +264,32 @@ export function createFolderPicker(opts: {
     filterEl.type = 'text';
     filterEl.placeholder = t('folderFilter');
     filterEl.setAttribute('aria-label', t('folderFilter'));
+    const restShadow = 'inset 0 0 0 1px rgba(128,128,128,.22)';
+    const focusShadow = `inset 0 0 0 1.5px ${th.accent}, 0 0 0 3px rgba(29,155,240,.18)`;
     filterEl.style.cssText = `
       box-sizing:border-box;
       display:block;
       width:100%;
-      margin:0 0 ${SPACE[1]}px;
-      padding:${SPACE[2]}px ${SPACE[2]}px;
+      margin:0 0 ${SPACE[2]}px;
+      padding:0 14px;
       font:14px/1.5 ${FONT_STACK};
       color:${th.fg};
-      background:transparent;
-      border:1px solid ${th.border};
-      border-radius:${RADIUS_CONTROL}px;
-      min-height:${CONTROL_HEIGHT}px;
-      outline:none
+      background:${th.hover};
+      border:0;
+      border-radius:999px;
+      min-height:36px;
+      box-shadow:${restShadow};
+      outline:none;
+      transition:box-shadow 120ms cubic-bezier(.2,0,0,1),background-color 120ms cubic-bezier(.2,0,0,1)
     `;
-    filterEl.addEventListener('focus', () => (filterEl.style.outline = `2px solid ${th.accent}`));
-    filterEl.addEventListener('blur', () => (filterEl.style.outline = 'none'));
+    filterEl.addEventListener('focus', () => {
+      filterEl.style.boxShadow = focusShadow;
+      filterEl.style.background = 'transparent';
+    });
+    filterEl.addEventListener('blur', () => {
+      filterEl.style.boxShadow = restShadow;
+      filterEl.style.background = th.hover;
+    });
     filterEl.addEventListener('input', () => {
       query = foldText(filterEl.value.trim());
       render();
@@ -279,7 +301,7 @@ export function createFolderPicker(opts: {
   const listEl = document.createElement('div');
   if (bounded) {
     listEl.dataset.pickerList = '';
-    listEl.style.cssText = 'min-height:0;overflow-y:auto;overscroll-behavior:contain';
+    listEl.style.cssText = 'display:flex;flex-direction:column;gap:2px;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-right:2px';
     if (opts.bounded) listEl.style.minHeight = '32px';
   }
   el.append(headEl, listEl);
@@ -361,9 +383,10 @@ export function createFolderPicker(opts: {
       h.textContent = text;
       h.style.cssText = `
         box-sizing:border-box;
-        padding:${SPACE[2]}px ${SPACE[2]}px 2px;
+        padding:${SPACE[2]}px ${SPACE[2]}px 4px;
         font-size:12px;
-        opacity:.7;
+        font-weight:500;
+        opacity:.62;
         white-space:nowrap;
         color:${th.fg}
       `;
@@ -414,9 +437,11 @@ export function createFolderPicker(opts: {
       padding:${SPACE[1]}px ${SPACE[2]}px;
       border-radius:${RADIUS_CONTROL}px;
       cursor:pointer;
-      font:14px/1.5 ${FONT_STACK}
+      font:14px/1.5 ${FONT_STACK};
+      transition:background-color 120ms cubic-bezier(.2,0,0,1)
     `;
     let hovered = false;
+    let focused = false;
     const ico = document.createElement('i');
     ico.className = `ti ${f.icon}`;
     ico.style.cssText = `display:block;position:static;margin:0;padding:0;font-size:${ICON}px;line-height:1;font-style:normal`;
@@ -447,9 +472,10 @@ export function createFolderPicker(opts: {
       height:100%;
       margin:0;
       padding:0;
-      border-radius:4px;
+      border-radius:6px;
       cursor:pointer;
-      color:${th.fg}
+      color:${th.fg};
+      transition:background-color 120ms cubic-bezier(.2,0,0,1),border-color 120ms cubic-bezier(.2,0,0,1),opacity 120ms cubic-bezier(.2,0,0,1)
     `;
     const tick = document.createElement('i');
     tick.className = 'ti ti-check';
@@ -467,6 +493,9 @@ export function createFolderPicker(opts: {
       pointer-events:none
     `;
     box.append(cb, tick);
+    const name = document.createElement('span');
+    name.textContent = displayName(f);
+    name.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
     const paintRow = () => {
       const on = selected.has(f.id);
       const mixed = opts.partial?.has(f.id) ?? false;
@@ -474,13 +503,20 @@ export function createFolderPicker(opts: {
       cb.indeterminate = mixed;
       if (opts.partial) cb.setAttribute('aria-checked', mixed ? 'mixed' : String(on));
       label.setAttribute('data-checked', mixed ? 'mixed' : String(on));
-      cb.style.border = `2px solid ${on || mixed ? th.accent : th.fg}`;
-      cb.style.opacity = on || mixed ? '1' : '.6';
+      cb.style.border = `1.5px solid ${on || mixed ? th.accent : th.fg}`;
+      cb.style.opacity = on || mixed || focused ? '1' : hovered ? '.55' : '.32';
       cb.style.background = on || mixed ? th.accent : 'transparent';
+      cb.style.outline = focused ? `2px solid ${th.accent}` : 'none';
+      cb.style.outlineOffset = '2px';
       tick.className = mixed ? 'ti ti-minus' : 'ti ti-check';
       tick.style.mask = mixed ? MINUS_MASK : CHECK_MASK;
       tick.style.display = on || mixed ? 'flex' : 'none';
-      label.style.background = on || mixed || hovered ? th.hover : '';
+      label.style.background = on || mixed
+        ? (hovered ? 'rgba(29,155,240,.2)' : 'rgba(29,155,240,.14)')
+        : hovered
+          ? th.hover
+          : '';
+      name.style.fontWeight = on || mixed ? '500' : '';
     };
     label.addEventListener('mouseenter', () => {
       hovered = true;
@@ -509,11 +545,14 @@ export function createFolderPicker(opts: {
         : { added: [], removed: [...before].filter((id) => !selected.has(id)) };
       void onChange(selected, undefined, delta);
     });
-    cb.addEventListener('focus', () => (cb.style.outline = `2px solid ${th.accent}`));
-    cb.addEventListener('blur', () => (cb.style.outline = 'none'));
-    const name = document.createElement('span');
-    name.textContent = displayName(f);
-    name.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    cb.addEventListener('focus', () => {
+      focused = true;
+      paintRow();
+    });
+    cb.addEventListener('blur', () => {
+      focused = false;
+      paintRow();
+    });
     label.append(ico, name, box);
     label.style.flex = '1';
     label.style.minWidth = '0';
@@ -531,14 +570,25 @@ export function createFolderPicker(opts: {
         place-items:center;
         flex:none;
         width:20px;
-        min-height:${CONTROL_HEIGHT}px;
+        height:24px;
         padding:0;
         margin:0;
         border:0;
+        border-radius:6px;
         background:transparent;
         color:${th.fg};
-        cursor:pointer
+        opacity:.65;
+        cursor:pointer;
+        transition:background-color 120ms cubic-bezier(.2,0,0,1),opacity 120ms cubic-bezier(.2,0,0,1)
       `;
+      arrow.addEventListener('mouseenter', () => {
+        arrow.style.background = th.hover;
+        arrow.style.opacity = '1';
+      });
+      arrow.addEventListener('mouseleave', () => {
+        arrow.style.background = 'transparent';
+        arrow.style.opacity = '.65';
+      });
       const chevron = document.createElement('i');
       chevron.className = 'ti ' + (closed ? 'ti-chevron-right' : 'ti-chevron-down');
       chevron.style.cssText = 'font-size:14px;line-height:1;margin:0;padding:0';

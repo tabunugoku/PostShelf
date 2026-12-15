@@ -6,36 +6,56 @@
   /* 画面とテーマにかかわらず共通に使う尺度 */
   --sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-6:24px;--sp-8:32px;
   --h-control:32px;--h-row:36px;--h-list:40px;
-  --r-control:8px;--r-card:12px;--r-pill:999px;--icon:18px;--icon-sm:16px;
+  --r-control:8px;--r-card:12px;--r-sheet:16px;--r-pill:999px;--icon:18px;--icon-sm:16px;
   --ease:cubic-bezier(.2,0,0,1);--dur:120ms;
+  --spring-dur:280ms;--spring-ease:linear(0,0.009,0.035,0.075,0.125,0.184,0.249,0.317,0.386,0.455,0.522,0.586,0.646,0.701,0.751,0.796,0.836,0.871,0.901,0.926,0.946,0.962,0.975,0.985,0.992,0.996,0.999,1);
   /* ---- デザイントークン (X の画面に揃えた配色。manager / サイドパネル / popup で共有) ---- */
   --text-primary:#0f1419;--text-secondary:#536471;--text-muted:#536471;
-  --surface-1:#f7f9f9;--surface-2:#ffffff;--surface-3:#ffffff;
+  --surface-1:#f7f9f9;--surface-2:#ffffff;--surface-3:#ffffff;--raised:#ffffff;--seg-thumb:#ffffff;
   --border:#eff3f4;--border-strong:#cfd9de;--border-stronger:#8b98a5;
+  --hairline:rgba(15,20,25,.08);--hairline-strong:rgba(15,20,25,.16);
   --fill-ghost-hover:rgba(15,20,25,.06);--fill-ghost-selected:rgba(15,20,25,.12);--fill-control:#cfd9de;
   /* アクセント: アイコン・リンク・選択の強調は --fill-accent、文字の載る塗りは白文字で 4.5:1 以上の --accent-strong */
   --fill-accent:#1d9bf0;--on-accent:#fff;--bg-accent:#e8f5fe;--text-accent:#0f6fb3;--mark-bg:#fff0a0;
+  --sel-bg:#e8f5fe;--sel-fg:#0f6fb3;--sel-line:#8ecdf8;--focus-ring:rgba(29,155,240,.24);
+  --material:rgba(255,255,255,.64);--material-fade:rgba(15,20,25,.07);
   --accent-strong:#0f6fb3;--danger:#c0302f;--danger-solid:#c0302f;
   --warn-fg:#8a5a00;--warn-bg:#fff4d6;--ok:#00805a;
-  --shadow-popover:0 8px 24px rgba(0,0,0,.12),0 2px 6px rgba(0,0,0,.08);--radius:8px;
+  --shadow-raised:0 1px 2px rgba(15,20,25,.08),0 0 0 1px rgba(15,20,25,.06);
+  --shadow-popover:0 12px 32px rgba(15,20,25,.14),0 2px 8px rgba(15,20,25,.08),0 0 0 1px rgba(15,20,25,.08);--radius:8px;
 }
+@supports not (transition-timing-function:linear(0,1)){:root,:host{--spring-ease:var(--ease);--spring-dur:var(--dur)}}
 @media (prefers-color-scheme:dark){:root{
   --text-primary:#e7e9ea;--text-secondary:#9aa4ad;--text-muted:#9aa4ad;
-  --surface-1:#16181c;--surface-2:#000000;--surface-3:#16181c;
+  --surface-1:#16181c;--surface-2:#000000;--surface-3:#16181c;--raised:#1e2125;--seg-thumb:#2c3138;
   --border:#2f3336;--border-strong:#536471;--border-stronger:#71767b;
+  --hairline:rgba(231,233,234,.10);--hairline-strong:rgba(231,233,234,.20);
   --fill-ghost-hover:rgba(231,233,234,.08);--fill-ghost-selected:rgba(231,233,234,.16);--fill-control:#2f3336;
   --bg-accent:#031018;--text-accent:#1d9bf0;--danger:#f06a68;--mark-bg:#5c4b00;
+  --sel-bg:rgba(29,155,240,.16);--sel-fg:#5ab6f5;--sel-line:#1d6fa8;--focus-ring:rgba(29,155,240,.30);
+  --material:rgba(0,0,0,.56);--material-fade:rgba(231,233,234,.10);
   --warn-fg:#ffd277;--warn-bg:#3a2d0a;--ok:#4cd8a6;
-  --shadow-popover:0 8px 24px rgba(0,0,0,.5);
+  --shadow-raised:0 1px 3px rgba(0,0,0,.6),0 0 0 1px rgba(231,233,234,.16);
+  --shadow-popover:0 12px 32px rgba(0,0,0,.62),0 0 0 1px rgba(231,233,234,.12);
 }}
 :host([data-theme=dark]){
   --text-primary:#e7e9ea;--text-secondary:#9aa4ad;--text-muted:#9aa4ad;
-  --surface-1:#16181c;--surface-2:#000000;--surface-3:#16181c;
+  --surface-1:#16181c;--surface-2:#000000;--surface-3:#16181c;--raised:#1e2125;--seg-thumb:#2c3138;
   --border:#2f3336;--border-strong:#536471;--border-stronger:#71767b;
+  --hairline:rgba(231,233,234,.10);--hairline-strong:rgba(231,233,234,.20);
   --fill-ghost-hover:rgba(231,233,234,.08);--fill-ghost-selected:rgba(231,233,234,.16);--fill-control:#2f3336;
   --bg-accent:#031018;--text-accent:#1d9bf0;--danger:#f06a68;--mark-bg:#5c4b00;
+  --sel-bg:rgba(29,155,240,.16);--sel-fg:#5ab6f5;--sel-line:#1d6fa8;--focus-ring:rgba(29,155,240,.30);
+  --material:rgba(0,0,0,.56);--material-fade:rgba(231,233,234,.10);
   --warn-fg:#ffd277;--warn-bg:#3a2d0a;--ok:#4cd8a6;
-  --shadow-popover:0 8px 24px rgba(0,0,0,.5);
+  --shadow-raised:0 1px 3px rgba(0,0,0,.6),0 0 0 1px rgba(231,233,234,.16);
+  --shadow-popover:0 12px 32px rgba(0,0,0,.62),0 0 0 1px rgba(231,233,234,.12);
+}
+@media (prefers-reduced-transparency:reduce){:root,:host{--material:var(--surface-2)}}
+@media (prefers-contrast:more){
+  :root,:host{--hairline:rgba(15,20,25,.24);--hairline-strong:rgba(15,20,25,.42);--material:var(--surface-2)}
+  @media (prefers-color-scheme:dark){:root{--hairline:rgba(231,233,234,.26);--hairline-strong:rgba(231,233,234,.46)}}
+  :host([data-theme=dark]){--hairline:rgba(231,233,234,.26);--hairline-strong:rgba(231,233,234,.46)}
 }
 /* x.com 側の描画先。ホスト要素に効く x.com の CSS から継ぐ値を all:initial で断ち、X の文字と同じ大きさ・色で描く (管理画面には無い要素) */
 .ac-root{all:initial;display:block;color:var(--text-primary);font:14px/1.5 system-ui,"Hiragino Sans","Yu Gothic",sans-serif;color-scheme:light}
@@ -43,38 +63,58 @@
 .ac-dialog:focus{outline:none}
 .dialog button{white-space:normal;min-width:0;overflow-wrap:anywhere}
 *{box-sizing:border-box}
-button,input{min-height:var(--h-control);font:inherit;color:inherit;background:transparent;border:1px solid var(--border-strong);border-radius:var(--r-control);padding:var(--sp-1) var(--sp-2);cursor:pointer}
+button,input{min-height:var(--h-control);font:inherit;color:inherit;background:transparent;border:1px solid var(--hairline-strong);border-radius:var(--r-control);padding:var(--sp-1) var(--sp-3);cursor:pointer;transition:transform var(--spring-dur) var(--spring-ease),background var(--dur) var(--ease),border-color var(--dur) var(--ease)}
 input{cursor:text;background:var(--surface-2)}
 input[type=checkbox],input[type=radio]{min-height:0}
 button:hover{background:var(--fill-ghost-hover)}
+button:active:not(:disabled){transform:scale(.97);transition:none}
 button:disabled{cursor:not-allowed}
 :focus-visible{outline:2px solid var(--fill-accent);outline-offset:2px}
 .muted{color:var(--text-secondary)}
 .error{color:var(--danger);margin:0 0 var(--sp-2)}
-.overlay{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45)}
-.dialog{width:min(460px,calc(100vw - 32px));padding:var(--sp-6);background:var(--surface-3);border:1px solid var(--border-strong);border-radius:var(--r-card);box-shadow:var(--shadow-popover)}
+.overlay{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.44)}
+.dialog{width:min(460px,calc(100vw - 32px));padding:var(--sp-6);background:var(--raised);border:1px solid var(--hairline);border-radius:var(--r-sheet);box-shadow:var(--shadow-popover);animation:ps-pop-in var(--spring-dur) var(--spring-ease)}
+@keyframes ps-pop-in{from{opacity:0;transform:scale(.96)}}
 .dialog p{margin:0 0 var(--sp-4);text-wrap:balance}
-.dialog-title{font-size:16px;margin:0 0 var(--sp-2)}
-.dialog-actions{display:flex;gap:var(--sp-2);justify-content:flex-end}
-.primary{background:var(--accent-strong);color:#fff;border-color:transparent}.primary:hover{background:var(--accent-strong);opacity:.9}
+.dialog-title{font-size:18px;line-height:1.3;letter-spacing:-.015em;margin:0 0 var(--sp-2)}
+.dialog-actions{display:flex;gap:var(--sp-2);justify-content:flex-end;padding-top:var(--sp-3);border-top:1px solid var(--hairline)}
+.primary{background:var(--accent-strong);color:#fff;border-color:transparent}.primary:hover{background:var(--accent-strong);opacity:.92}
 .setting{display:flex;gap:var(--sp-2);align-items:flex-start;padding:var(--sp-2) 0;cursor:pointer}
-.setting input{min-height:0;width:20px;height:20px;margin-top:var(--sp-1);accent-color:var(--accent-strong);flex:none}
-.dialog-wide{width:min(640px,calc(100vw - 32px))}
+.setting input[type=checkbox],.setting input[type=radio]{min-height:0;width:18px;height:18px;margin-top:2px;accent-color:var(--accent-strong);flex:none}
+.dialog-wide{width:min(540px,calc(100vw - 32px))}
 .dialog .error{margin:0 0 var(--sp-4)}
 .danger-solid:disabled,.primary:disabled,.danger-solid:disabled:hover,.primary:disabled:hover{opacity:.45}
-select{font:inherit;color:inherit;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:var(--r-control);min-height:var(--h-control);padding:2px var(--sp-2)}
+select{font:inherit;color:inherit;background:var(--surface-2);border:1px solid var(--hairline-strong);border-radius:var(--r-control);min-height:var(--h-row);padding:2px var(--sp-3)}
 input[type=number]{width:110px}
-.ac-alert{background:var(--warn-bg);color:var(--warn-fg);border-radius:var(--r-card);padding:var(--sp-2) var(--sp-3);font-size:14px}
-.ac-dialog{display:grid;gap:var(--sp-3);max-height:calc(100vh - 32px);overflow:auto}
+.ac-alert{background:var(--warn-bg);color:var(--warn-fg);border-radius:var(--r-card);padding:var(--sp-3) 14px;font-size:13px;line-height:1.6;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn-fg) 22%,transparent);display:grid;gap:var(--sp-1)}
+.ac-dialog{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--sp-4);max-height:calc(100vh - 32px);overflow-y:auto;overflow-x:hidden}
+.ac-dialog>*{min-width:0}
 .ac-dialog p,.ac-dialog .dialog-title{margin:0}
-.ac-field{border:0;margin:0;padding:0;display:grid;gap:2px}
-.ac-field legend{font-weight:500;padding:0 0 2px}
-.ac-cap{display:flex;gap:var(--sp-2);align-items:center;flex-wrap:wrap}
-.ac-cap select{font:inherit;color:inherit;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:var(--r-control);min-height:var(--h-control);padding:2px var(--sp-2)}
-.ac-order{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-2);font-size:14px}
-.ac-order>div{border:1px solid var(--border);border-radius:var(--r-card);padding:var(--sp-2) var(--sp-3);background:var(--surface-1)}
-.ac-order ol{margin:var(--sp-1) 0 0;padding-left:20px}
+.ac-dialog p{text-wrap:pretty;word-break:auto-phrase;line-height:1.6}
+.ac-intro{display:grid;gap:2px}
+.ac-line{display:block;word-break:auto-phrase}
+.ac-field{border:0;margin:0;padding:0;display:grid;gap:var(--sp-2);min-width:0}
+.ac-field legend{font-weight:500;font-size:13px;padding:0 0 var(--sp-1)}
+.ac-speed-opts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-3)}
+.ac-opt{position:relative;display:grid;gap:4px;min-width:0;padding:var(--sp-3) 14px;border-radius:var(--r-card);border:1px solid var(--hairline-strong);cursor:pointer;transition:background var(--dur) var(--ease),border-color var(--dur) var(--ease)}
+.ac-opt:hover{background:var(--fill-ghost-hover);border-color:var(--border-strong)}
+.ac-opt input{position:absolute;top:12px;right:12px;margin:0;width:18px;height:18px;accent-color:var(--accent-strong)}
+.ac-opt b{font-weight:500;padding-right:24px;font-size:13px}
+.ac-opt .muted{font-size:12px}
+.ac-opt:has(input:checked),.ac-opt:has(input:checked):hover{background:var(--sel-bg);border-color:var(--sel-line)}
+.ac-opt:has(input:focus-visible){outline:2px solid var(--fill-accent);outline-offset:2px}
+.ac-cap{display:flex;gap:var(--sp-3);align-items:center;justify-content:space-between;flex-wrap:wrap;min-width:0}
+.ac-cap strong{font-size:13px}
+.ac-cap select{font:inherit;color:inherit;background:var(--surface-1);border:1px solid var(--hairline-strong);border-radius:var(--r-control);min-height:var(--h-row);min-width:0;max-width:100%;flex:1 1 180px;padding:0 var(--sp-3)}
+.ac-order{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);flex-wrap:wrap;padding:10px var(--sp-3);border-radius:var(--r-card);background:var(--surface-1);border:1px solid var(--hairline);font-size:13px}
 .ac-ok{color:var(--ok);font-weight:500}
-@media (max-width:480px){.ac-order{grid-template-columns:1fr}}
+.ac-consent{align-items:center;gap:10px;padding:var(--sp-3) 14px;border-radius:var(--r-card);border:1px solid var(--hairline-strong);transition:background var(--dur) var(--ease),border-color var(--dur) var(--ease)}
+.ac-consent input[type=checkbox]{margin-top:0}
+.ac-consent:hover{background:var(--fill-ghost-hover)}
+.ac-consent:has(input:checked),.ac-consent:has(input:checked):hover{background:var(--sel-bg);border-color:var(--sel-line)}
+.ac-dialog .dialog-actions{position:sticky;bottom:calc(0px - var(--sp-6));margin:0 calc(0px - var(--sp-6)) calc(0px - var(--sp-6));padding:var(--sp-3) var(--sp-6) var(--sp-4);background:var(--raised);z-index:1}
+.ac-dialog .dialog-actions button{min-height:var(--h-row);padding:0 var(--sp-4);font-weight:500}
+@media (max-width:480px){.ac-speed-opts{grid-template-columns:1fr}.ac-dialog.dialog-wide{padding:var(--sp-4);gap:var(--sp-3)}.ac-dialog .dialog-actions{bottom:calc(0px - var(--sp-4));margin:0 calc(0px - var(--sp-4)) calc(0px - var(--sp-4));padding:var(--sp-3) var(--sp-4) var(--sp-4)}}
+@media (prefers-reduced-motion:reduce){button:active:not(:disabled){transform:none}.dialog{animation:none}}
 
 b,strong,.dialog-title{font-weight:500}

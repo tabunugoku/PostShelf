@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { Icon } from '../shared/Icon';
 import { getHealth, onHealthChanged, type Health } from '../shared/settings';
 import { t } from '../shared/strings';
+import { Sentences } from './ui';
 
 export function useHealth(): [Health | null, boolean] {
   const [h, setH] = useState<Health | null>(null);
@@ -28,12 +29,17 @@ export function HealthNotice(props: { showOk?: boolean; onDiagnose?: () => void 
   return (
     <div class={`health health-${h.state}`} role={broken ? 'alert' : 'status'}>
       <Icon name={broken ? 'ti-alert-triangle' : 'ti-info-circle'} />
-      <span>{t(broken ? 'healthBroken' : 'healthDegraded')}</span>
-      {broken && props.onDiagnose && (
-        <button class="health-btn" onClick={props.onDiagnose}>
-          {t('copyDiag')}
-        </button>
-      )}
+      <div class="health-body">
+        <div class="health-msg">
+          <Sentences text={t(broken ? 'healthBroken' : 'healthDegraded')} />
+        </div>
+        {broken && props.onDiagnose && (
+          <button class="health-btn" onClick={props.onDiagnose}>
+            <Icon name="ti-stethoscope" />
+            {t('copyDiag')}
+          </button>
+        )}
+      </div>
     </div>
   );
 }

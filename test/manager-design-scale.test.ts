@@ -62,27 +62,27 @@ describe('管理画面と確認ダイアログの尺度', () => {
     expect(rule('.mk.v')).toContain('background:var(--accent-strong)');
   });
 
-  it('スイッチは 36×20、つまみは 16 で transform だけで動かす', () => {
-    expect(rule('.setting>input[role=switch]')).toContain('width:36px;height:20px;min-height:20px');
-    expect(rule('.setting>input[role=switch]::after')).toContain('width:16px;height:16px');
+  it('スイッチは 40×24、つまみは 20 で transform だけで動かす', () => {
+    expect(rule('.setting>input[role=switch]')).toContain('width:40px;height:24px;min-height:24px');
+    expect(rule('.setting>input[role=switch]::after')).toContain('width:20px;height:20px');
     const checked = rule('.setting>input[role=switch]:checked::after');
     expect(checked).toContain('transform:translateX(16px)');
     expect(checked).not.toContain('left:');
     expect(css).toMatch(/prefers-reduced-motion:reduce[^}]+transition:none/);
   });
 
-  it('動かす値と速さをそろえ、進行中の棒は transform で流す', () => {
+  it('動かす値と速さをそろえ、進行中の棒は transform で流す (点滅ドットは使わない)', () => {
     for (const match of css.matchAll(/transition:([^;}]+)/g)) {
       if (match[1] === 'none') continue;
       expect(match[1]).not.toMatch(/\b(all|width|left)\b/);
-      expect(match[1]).toContain('var(--dur)');
-      expect(match[1]).toContain('var(--ease)');
+      expect(match[1]).toMatch(/var\(--(?:spring-)?dur\)/);
+      expect(match[1]).toMatch(/var\(--(?:spring-)?ease\)/);
     }
     // 止まった棒は「35% まで進んだ」に見えるので、流す動きは残す
     expect(css).toContain('.ac-bar.ind i{animation:ac-slide');
     expect(css).toMatch(/@keyframes ac-slide\{0%\{transform:translateX\(-100%\)\}/);
     expect(css).not.toMatch(/@keyframes ac-slide[^@]*margin-left/);
-    expect(css).toContain('.ac-dot.run{animation:ac-pulse');
+    expect(css).not.toContain('ac-pulse');
   });
 
   it('設定は面と行の罫線にし、サイドパネルの上二段は 36、操作は 32 にする', () => {
