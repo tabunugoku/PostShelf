@@ -126,7 +126,7 @@ export function FullTextSection({ reloadKey = 0 }: { reloadKey?: number }) {
         {speed === 'standard' && <div class="ft-tab-setting">
           <strong>{t('fullTextTabs')}</strong>
           <div key={radioKey} class="ft-speed-options" role="radiogroup" aria-label={t('fullTextTabs')}>
-            {([1, 2, 3] as const).map(value => <label class="setting ft-choice">
+            {([1, 2, 3, 4, 5] as const).map(value => <label class="setting ft-choice">
               <input type="radio" name="ft-tabs" value={value} checked={tabs === value} disabled={changing}
                 onChange={() => void change({ fullTextTabs: value })} />
               <span>{t('fullTextTabsN', value)}</span>
