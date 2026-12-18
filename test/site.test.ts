@@ -171,7 +171,7 @@ describe('紹介サイト', () => {
   });
 
   it('ships the films, captions, logo and backgrounds with the page', () => {
-    const files = ['en.mp4', 'ja.mp4', 'en.vtt', 'ja.vtt', 'logo.svg', 'lake.jpg', 'pier.jpg', 'stars.jpg', 'sunset.jpg'];
+    const files = ['en.mp4', 'ja.mp4', 'en.vtt', 'ja.vtt', 'logo.svg', 'lake.jpg', 'pier.jpg', 'stars.jpg', 'sunset.jpg', 'coffee.jpg', 'city.jpg', 'jp-head.ttf', 'instrument.woff2'];
     for (const file of files) expect(statSync(resolve('site/assets', file)).size, file).toBeGreaterThan(0);
   });
 
@@ -191,13 +191,111 @@ describe('紹介サイト', () => {
     dom.window.close();
   });
 
-  it('marks only the selected backdrop as active', () => {
+  it('marks only the selected folder filter as active', () => {
     const dom = page();
     const d = dom.window.document;
     const choices = d.querySelectorAll<HTMLButtonElement>('.strip button');
     expect(choices).toHaveLength(4);
     choices[2].click();
     expect([...d.querySelectorAll('.strip [aria-pressed="true"]')]).toEqual([choices[2]]);
+    dom.window.close();
+  });
+
+  it('sorts the selected post, advances and restores it on undo', () => {
+    const dom = page();
+    const d = dom.window.document;
+    const cards = d.querySelectorAll<HTMLButtonElement>('.collection .post');
+    cards[2].click();
+    d.querySelector<HTMLButtonElement>('.destinations button')!.click();
+    expect(cards[3].getAttribute('aria-pressed')).toBe('true');
+    expect(cards[2].querySelector('.saved')!.textContent).toBe('Travel');
+    d.querySelector<HTMLButtonElement>('.undo')!.click();
+    expect(cards[2].getAttribute('aria-pressed')).toBe('true');
+    expect(cards[2].querySelector('.saved')!.textContent).toBe('');
+    dom.window.close();
+  });
+
+  it('shows a post in both selected folders and clears the demo on reset', () => {
+    const dom = page();
+    const d = dom.window.document;
+    const inputs = d.querySelectorAll<HTMLInputElement>('.folders input');
+    const filters = d.querySelectorAll<HTMLButtonElement>('.strip button');
+    inputs[0].click();
+    inputs[1].click();
+    for (const i of [1, 2]) {
+      filters[i].click();
+      expect(d.querySelectorAll('.post:not([hidden])')).toHaveLength(1);
+    }
+    filters[3].click();
+    expect(d.querySelector<HTMLButtonElement>('.destinations button')!.disabled).toBe(true);
+    d.querySelector<HTMLButtonElement>('#reset')!.click();
+    expect(d.querySelectorAll('.post:not([hidden])')).toHaveLength(6);
+    expect(d.querySelector('.summary')!.textContent).toBe('Unsorted');
+    dom.window.close();
+  });
+
+  it('finds a sample by the handle shown on the card', () => {
+    const dom = page();
+    const d = dom.window.document;
+    const query = d.querySelector<HTMLInputElement>('#query')!;
+    query.value = '@sample_surf';
+    query.dispatchEvent(new dom.window.Event('input'));
+    const matches = d.querySelectorAll('.post:not([hidden])');
+    expect(matches).toHaveLength(1);
+    expect(matches[0].textContent).toContain(query.value);
+    dom.window.close();
+  });
+
+  it('removes archived posts from all folders and restores them to Unsorted', () => {
+    const dom = page();
+    const d = dom.window.document;
+    const click = (selector: string) => d.querySelector<HTMLButtonElement>(selector)!.click();
+    const visible = () => [...d.querySelectorAll('.post:not([hidden])')];
+    const post = d.querySelector('.post[aria-pressed="true"]')!;
+    click('.folders input');
+    click('#archive-action');
+    expect(visible()).not.toContain(post);
+    expect(d.querySelectorAll('.strip small')[1].textContent).toBe('0');
+    click('#archived');
+    expect(visible()).toEqual([post]);
+    click('#archive-action');
+    expect(d.querySelector('#unsorted')!.getAttribute('aria-pressed')).toBe('true');
+    expect(visible()).toContain(post);
+    expect(post.querySelector('.saved')!.textContent).toBe('');
+    dom.window.close();
+  });
+
+  it('offers separate local and Tailscale setup instructions', () => {
+    const dom = page();
+    const clients = [...dom.window.document.querySelectorAll('#connect details')];
+    const client = (name: string) => clients.find(el => el.querySelector('summary')?.textContent === name)!;
+    const config = JSON.parse(client('Antigravity').querySelector('.command code')!.textContent!);
+    expect(config.mcpServers.postshelf).toEqual({ command: 'npx', args: ['-y', 'postshelf-mcp', 'stdio'] });
+    expect(client('Muse').textContent).toMatch(/Tailscale.*Streamable HTTP.*Authorization: Bearer/s);
+    dom.window.close();
+  });
+
+  it('copies the selected MCP setup command without any labels', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const dom = page(w => Object.defineProperty(w.navigator, 'clipboard', { value: { writeText } }));
+    const commands = dom.window.document.querySelectorAll<HTMLButtonElement>('#connect .command');
+    expect(commands).toHaveLength(4);
+    for (const button of commands) {
+      button.click();
+      await settle();
+      expect(writeText).toHaveBeenLastCalledWith(button.querySelector('code')!.textContent);
+    }
+    dom.window.close();
+  });
+
+  it('uses number keys only in the sorting demo', () => {
+    const dom = page();
+    const d = dom.window.document;
+    const press = () => new dom.window.KeyboardEvent('keydown', { key: '2', bubbles: true });
+    d.body.dispatchEvent(press());
+    expect(d.querySelector('.saved')!.textContent).toBe('');
+    d.querySelector('.post')!.dispatchEvent(press());
+    expect(d.querySelector('.saved')!.textContent).toBe('Photos');
     dom.window.close();
   });
 
