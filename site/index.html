@@ -44,17 +44,16 @@
       font-display: swap;
     }
     :root {
-      --ink: #102845;
-      --body: #405978;
+      --ink: #0f1419;
+      --chosen: #e8f5fe;
+      --body: #536471;
       --accent: #086dcc;
       --button: #096bcd;
       --brand: #1d9bf0;
       --paper: #fff;
-      --surface: #f2f8ff;
-      --line: #d6e2ef;
-      --sky: #cbeaff;
-      --air: #f5fbff;
-      --shadow: 0 25px 55px -16px #16477b38, 0 5px 13px -5px #184c7421;
+      --surface: #f7f9f9;
+      --line: #e1e6e9;
+      --shadow: 0 12px 32px -10px #0f141921;
       --ease: cubic-bezier(.16,1,.3,1);
       color-scheme: light;
       scroll-behavior: smooth;
@@ -62,29 +61,27 @@
     :root[data-theme=dark] {
       color-scheme: dark;
       --ink: #f1f7ff;
+      --chosen: #143752;
       --body: #bbcee3;
       --accent: #73c7ff;
       --button: #0864c1;
-      --paper: #122338;
-      --surface: #0a1626;
-      --line: #30455f;
-      --sky: #154774;
-      --air: #08192e;
-      --shadow: 0 22px 56px -8px #020b1c80;
+      --paper: #15202b;
+      --surface: #101921;
+      --line: #334452;
+      --shadow: 0 12px 36px #0004;
     }
     @media(prefers-color-scheme:dark) {
       :root[data-theme=auto] {
       color-scheme: dark;
       --ink: #f1f7ff;
+      --chosen: #143752;
       --body: #bbcee3;
       --accent: #73c7ff;
       --button: #0864c1;
-      --paper: #122338;
-      --surface: #0a1626;
-      --line: #30455f;
-      --sky: #154774;
-      --air: #08192e;
-      --shadow: 0 22px 56px -8px #020b1c80;
+      --paper: #15202b;
+      --surface: #101921;
+      --line: #334452;
+      --shadow: 0 12px 36px #0004;
     }
     }
     * { box-sizing: border-box; }
@@ -126,7 +123,7 @@
       inset: 0 0 auto;
       z-index: 6;
       justify-content: space-between;
-      color: white;
+      color: var(--ink);
       height: clamp(72px,10svh,100px);
     }
     .logo { font-size: 26px; letter-spacing: -.035em; gap: 10px; font-weight: 700; }
@@ -135,10 +132,10 @@
     .controls button, .github { width: 42px; }
     #theme, .github { font-size: 18px; }
     .languages { font-size: 14px; margin-right: 8px; }
-    .languages button { width: 34px; color: #acbbd3; }
-    .languages [aria-pressed=true] { color: white; text-decoration: underline; text-underline-offset: 6px; }
+    .languages button { width: 34px; color: var(--body); }
+    .languages [aria-pressed=true] { color: var(--accent); text-decoration: underline; text-underline-offset: 6px; }
     #menu { display: none; }
-    .story { --height: max(650px,100svh); height: calc(var(--height) + 140svh); position: relative; background: #030817; }
+    .story { --height: max(650px,100svh); height: calc(var(--height) + 140svh); position: relative; background: var(--surface); }
     #try { position: absolute; height: var(--height); bottom: 0; pointer-events: none; width: 100%; }
     .scene {
       height: var(--height);
@@ -148,74 +145,29 @@
       overflow: hidden;
       display: grid;
       place-items: center;
-      background:
-        radial-gradient(ellipse 65% 58% at 54% 115%, #3299e4 0%, #174d99 31%, transparent 80%),
-        radial-gradient(ellipse 69% 62% at 50% 50%, #123975 0%, #081a3c 58%, transparent 95%),
-        #040a1a;
+      background: var(--surface);
     }
-    .universe, .intro, .scroll, .workspace { position: absolute; }
-    .universe {
-      inset: 0;
-      background: linear-gradient(#02091c,transparent 28%,transparent 78%,#0e328350),
-        radial-gradient(ellipse 48% 52% at 50% 49%,#030d27ab,transparent);
-      pointer-events: none;
-    }
-    .universe::before {
-      content: '';
-      position: absolute;
-      inset: 0;
-      background: url(assets/stars.jpg) center 27%/cover;
-      mix-blend-mode: screen;
-      opacity: .24;
-      mask-image: linear-gradient(transparent 1%,black 35%,black 74%,transparent);
-    }
-    .orbit {
-      width: 92vw;
-      height: 58%;
-      position: absolute;
-      left: 50%;
-      top: 54%;
-      border: 1px solid #9ddaff36;
-      border-radius: 100%;
-      transform: translate(-50%,-50%) rotate(-16deg);
-    }
-    .orbit:nth-child(2) { width: 120vw; height: 78%; transform: translate(-50%,-50%) rotate(-16deg); opacity: .65; }
-    .orbit:nth-child(3) { width: 144vw; height: 99%; opacity: .5; }
-    .orbit::before {
-      content: '';
-      width: 5px;
-      height: 5px;
-      position: absolute;
-      border-radius: 50%;
-      background: #dcf6ff;
-      box-shadow: 0 0 9px 3px #6edbffbd;
-      offset-path: ellipse(50% 50% at 50% 50%);
-      offset-distance: 19%;
-      animation: orbit 4.8s var(--ease) both;
-    }
-    .orbit:nth-child(2)::before { animation-direction: reverse; }
-    @keyframes orbit { from { offset-distance: 60%; } }
-    .intro, .scroll { z-index: 3; text-align: center; color: white; }
+    .intro, .scroll, .workspace { position: absolute; }
+    .intro, .scroll { z-index: 3; text-align: center; color: var(--ink); }
     .intro { max-width: 62%; }
     h1, h2 { margin: 0; letter-spacing: -.035em; text-wrap: balance; font-weight: 700; }
-    h1 { font-size: min(7.6vw,11.4svh,112px); line-height: .99; text-shadow: 0 6px 42px #020c2050; }
+    h1 { font-size: min(7.6vw,11.4svh,112px); line-height: .99; }
     html[lang=ja] :is(h1,h2) { font-family: Instrument,ShelfJP,"Hiragino Sans",Meiryo,sans-serif; font-weight: 800; }
     html[lang=ja] h1 { font-size: min(7.3vw,11.6svh,108px); line-height: 1.18; padding-left: .65em; }
-    em { font-style: normal; color: #81caff; }
+    em { font-style: normal; color: var(--accent); }
     p { color: var(--body); line-height: 1.9; }
-    .intro p { margin: clamp(15px,3.5svh,34px) auto; font-size: clamp(16px,1.4vw,21px); color: #e7f2ff; line-height: 1.7; }
+    .intro p { margin: clamp(15px,3.5svh,34px) auto; font-size: clamp(16px,1.4vw,21px); color: var(--body); line-height: 1.7; }
     .actions { gap: 24px; justify-content: center; }
     .button {
       background: var(--button);
       color: white;
       min-height: 54px;
       padding: 0 26px;
-      border-radius: 30px;
+      border-radius: 12px;
       font-size: 17px;
     }
-    .intro .button { color: #07152e; background: #fff; box-shadow: 0 8px 27px #0003; }
     .watch .icon { width: 25px; height: 25px; stroke-width: 1.7; }
-    .scroll { bottom: 3svh; flex-direction: column; font-size: 13px; gap: 6px; color: #e3efff; }
+    .scroll { bottom: 3svh; flex-direction: column; font-size: 13px; gap: 6px; color: var(--body); }
     .scroll .icon { animation: cue 1.6s ease-in-out 3; }
     @keyframes cue { 50% { transform: translateY(5px); } }
     .workspace { width: min(1130px,90vw,138svh); }
@@ -226,18 +178,17 @@
       inset: 0;
       border-radius: 24px;
       background: var(--paper);
-      box-shadow: 0 38px 90px -15px #020818aa;
+      box-shadow: var(--shadow),0 0 0 1px var(--line);
       z-index: -1;
     }
-    .frame::before, .bar, .strip, .tray { opacity: var(--appear,0); }
+    .frame::before, .bar, .rail, .tray { opacity: var(--appear,0); }
     .bar { gap: 20px; height: 68px; border-bottom: 1px solid var(--line); }
     .bar strong { display: flex; gap: 6px; align-items: center; font-size: 20px; letter-spacing: -.03em; }
     #demo-name { color: var(--body); margin-right: auto; font-size: 14px; }
     .undo, #reset, .text-link { color: var(--accent); }
     .undo, #reset { font-size: 14px; gap: 5px; }
     .body { display: grid; grid-template-columns: 18% 1fr; }
-    .strip { padding: 20px 16px 0 0; border-right: 1px solid var(--line); }
-    .strip button {
+    .rail button {
       padding: 0 10px;
       font-size: 15px;
       width: 100%;
@@ -245,8 +196,8 @@
       border-radius: 10px;
       margin-bottom: 4px;
     }
-    .strip small { margin-left: auto; }
-    .strip [aria-pressed=true] { background: var(--surface); color: var(--accent); }
+    .rail small { margin-left: auto; }
+    .rail [aria-pressed=true] { background: var(--chosen); color: var(--accent); }
     .desk { padding: 18px 0 18px 18px; position: relative; }
     .collection {
       position: relative;
@@ -270,25 +221,20 @@
       transition: box-shadow .25s;
       transform-origin: center;
     }
-    .travelling .post {
-      color: #f5faff;
-      background: linear-gradient(145deg,#203c63ed,#0d1e39f7);
-      box-shadow: inset 0 0 0 1px #b2daff44, 0 22px 40px -12px #0107148a;
-    }
+    .travelling .post { box-shadow: var(--shadow),0 0 0 1px var(--line); }
     .ready .post { transition: box-shadow .25s, background-color .32s, color .32s; }
     .ready .post[aria-pressed=true] { box-shadow: 0 0 0 3px var(--brand); }
     .author { gap: 7px; }
     .author img { border-radius: 50%; width: 27px; height: 27px; object-fit: cover; }
     .author b { font-size: 14px; white-space: nowrap; }
     .author small { overflow: hidden; text-overflow: ellipsis; font-size: 11px; color: var(--body); font-weight: 500; }
-    .travelling .author small { color: #bfd0e9; }
     .author .icon { margin-left: auto; color: var(--brand); fill: currentColor; width: 16px; }
     .caption { font-size: 13px; font-weight: 500; line-height: 1.45; }
     .photo { flex: 1; min-height: 0; width: 100%; object-fit: cover; border-radius: 9px; }
     .saved { position: absolute; bottom: 20px; left: 20px; padding: 3px 7px; color: white; background: #051326dc; font-size: 11px; border-radius: 6px; }
     .saved:empty { display: none; }
     .empty { position: absolute; inset: 25% 8% auto; text-align: center; }
-    .tray { border-top: 1px solid var(--line); justify-content: space-between; gap: 10px; min-height: 114px; }
+    .tray { border-top: 1px solid var(--line); justify-content: space-between; gap: 10px; min-height: 86px; }
     .selection { position: relative; padding-left: 14px; }
     .summary { gap: 8px; font-size: 14px; color: var(--body); }
     .folder-trigger { width: 44px; font-size: 19px; color: var(--accent); }
@@ -297,51 +243,20 @@
     .folders label { clear: both; display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
     input { accent-color: var(--accent); width: 18px; height: 18px; }
     .destinations { gap: clamp(10px,2vw,32px); }
-    .destinations button { font-size: 14px; position: relative; gap: 8px; min-width: 84px; }
+    .destinations button { font-size: 14px; gap: 6px; }
     kbd { font: 600 12px/19px Instrument,sans-serif; width: 20px; border-radius: 5px; border: 1px solid var(--line); }
-    .memory { position: relative; }
-    .memory img { width: 100%; height: auto; display: block; border-radius: 23px; object-fit: cover; }
-    .memory div { display: flex; align-items: center; gap: 9px; position: absolute; bottom: 7%; left: 5%; padding: 13px 20px; border-radius: 16px; color: white; background: #12192ac9; backdrop-filter: blur(18px); }
-    .memory .icon:last-of-type { margin-left: 12px; }
     @keyframes pop { from { transform: translateY(10px) scale(.92); } }
-    .tab {
-      display: grid;
-      width: 51px;
-      height: 35px;
-      grid-template: 100% / 100%;
-      position: relative;
-      isolation: isolate;
-      background: var(--edge);
-      border-radius: 6px 10px 10px;
-      place-items: center;
-      color: white;
-      margin-top: 5px;
-      transition: transform .3s var(--ease);
-      box-shadow: 0 9px 13px -7px color-mix(in srgb,var(--edge) 55%,transparent);
-    }
-    .tab::before, .tab::after { content: ''; position: absolute; z-index: -1; }
-    .tab::before { background: var(--edge); width: 43%; height: 24%; left: 0; top: -12%; border-radius: 7px 9px 0 0; }
-    .tab::after {
-      inset: 9% -1% 0;
-      background: linear-gradient(var(--lit),var(--edge));
-      box-shadow: inset 0 1px 1px #ffffff90, 0 -4px 0 -1px #fff;
-      border-radius: 8px;
-      transform-origin: bottom;
-      transition: transform .28s var(--ease);
-    }
-    .tab .icon { width: 39%; height: 55%; margin-top: 5%; stroke-width: 1.9; }
-    .destinations button:first-child { --edge: #1388e7; --lit: #62caff; }
-    .destinations button:nth-child(2) { --edge: #7761da; --lit: #b6a7ff; }
-    .destinations button:last-child { --edge: #e4763a; --lit: #ffbf75; }
+    .tab { display: grid; place-items: center; color: var(--accent); font-size: 16px; }
+    .destinations button:nth-child(2) .tab { color: #9464d0; }
+    .destinations button:nth-child(3) .tab { color: #dc563e; }
+    .destinations button { border-radius: 9px; padding: 0 10px; background: var(--surface); }
     h2 { font-size: clamp(38px,4vw,58px); line-height: 1.18; }
     html[lang=ja] h2 { line-height: 1.4; }
     .paper { background: var(--paper); }
-    .pair, .benefits { display: grid; align-items: center; gap: 7%; padding-block: clamp(80px,9vw,145px); }
+    .pair { display: grid; align-items: center; gap: 7%; padding-block: clamp(80px,9vw,145px); }
     .pair { grid-template-columns: 4fr 5fr; }
     .pair p { margin: 20px 0 24px; max-width: 28em; font-size: 17px; }
     .text-link { color: var(--accent); }
-    .benefits { grid-template-columns: repeat(3,1fr); align-items: start; padding-top: 64px; border-top: 1px solid var(--line); }
-    .benefits .icon { color: var(--accent); width: 32px; height: 32px; }
     h3 { margin: 14px 0 10px; font-size: 22px; line-height: 1.35; }
     .setup small { display: block; margin-top: 12px; color: var(--body); }
     ol { padding: 0; list-style: none; counter-reset: step; }
@@ -371,10 +286,7 @@
     @media (hover:hover) {
       button:hover, a:hover, summary:hover { color: var(--accent); }
       .button:hover { color: white; background: #0558b7; transform: translateY(-2px); }
-      header :is(a,button):hover, .watch:hover, .scroll:hover { color: #94ddff; }
-      .intro .button:hover { background: #c8efff; color: #041225; }
-      .destinations button:hover .tab { transform: translateY(-4px); }
-      .destinations button:hover .tab::after { transform: perspective(130px) rotateX(-15deg); }
+      header :is(a,button):hover, .watch:hover, .scroll:hover { color: var(--accent); }
       .post:hover { box-shadow: 0 0 0 2px var(--accent); }
     }
     @keyframes arrive {
@@ -387,24 +299,12 @@
     .enter .post { animation: arrive 1.25s var(--ease) backwards; }
     .enter .post:nth-child(even) { animation-delay: .09s; }
     .enter .post:nth-child(3n) { animation-delay: .17s; }
-    .memory { overflow: hidden; border-radius: 23px; }
-    @supports (animation-timeline: view()) {
-      @keyframes approach { from { transform: scale(1.25); } }
-      .memory img {
-        animation: approach linear both;
-        animation-timeline: view();
-        animation-range: entry 0% cover 65%;
-      }
-    }
     .destinations button:disabled, .folder-trigger:disabled { opacity: .48; cursor: default; }
-    .scene :focus-visible, header :focus-visible { outline-color: #80dbff; }
-    .ready :focus-visible { outline-color: var(--accent); }
     @media (max-width:1050px), (max-height:700px) {
       .workspace { width: min(96vw,1000px); }
-      .strip button { font-size: 14px; padding: 0 6px; gap: 5px; }
+      .rail button { font-size: 14px; padding: 0 6px; gap: 5px; }
       .frame { padding-inline: 15px; }
       .bar { height: 58px; }
-      .tray { min-height: 96px; }
       .post { padding: 10px; gap: 6px; }
       .author small { display: none; }
       .destinations { gap: 12px; }
@@ -416,27 +316,22 @@
     @media (max-width:890px) {
       header { height: 74px; }
       #menu { display: inline-flex; }
-      nav { display: none; position: absolute; inset: 69px 0 auto; background: #0d203c; border-radius: 16px; padding: 14px 20px; box-shadow: var(--shadow); }
+      nav { display: none; position: absolute; inset: 69px 0 auto; background: var(--paper); border-radius: 16px; padding: 14px 20px; box-shadow: var(--shadow); }
       nav.open { display: grid; gap: 2px; }
       nav a { justify-content: start; }
       .body { display: block; }
       .desk { padding: 8px 0 16px; }
-      .strip { display: flex; padding: 6px 0; border: 0; }
-      .strip button { justify-content: center; padding: 0; margin: 0; }
-      .strip small { margin-left: 2px; }
+      .rail { display: flex; padding: 6px 0; border: 0; }
+      .rail button { justify-content: center; padding: 0; margin: 0; }
+      .rail small { margin-left: 2px; }
       .selection { padding: 0; }
-      .destinations button { flex-direction: column; gap: 1px; }
-      .pair, .benefits { grid-template-columns: 1fr; gap: 36px; max-width: 600px; padding-block: 72px; }
-      .benefits > div { position: relative; padding-left: 48px; }
-      .benefits .icon { position: absolute; left: 0; }
+      .destinations button { padding: 0 7px; }
+      .pair { grid-template-columns: 1fr; gap: 36px; max-width: 600px; padding-block: 72px; }
       h3 { margin-top: 0; }
       .questions { gap: 14px; }
       .intro { max-width: 80%; }
       .intro p { font-size: 15px; }
       .actions { gap: 18px; }
-      .orbit { width: 140vw; }
-      .orbit:nth-child(2) { width: 180vw; }
-      .orbit:nth-child(3) { width: 230vw; }
     }
     @media (max-width:680px) {
       .story { --height: max(677px,100svh); }
@@ -464,9 +359,9 @@
       .bar strong { font-size: 17px; margin-right: auto; }
       #demo-name { display: none; }
       #reset, .undo { font-size: 12px; gap: 2px; }
-      .strip { gap: 2px; }
-      .strip button { font-size: 12px; gap: 2px; }
-      .strip .icon { display: none; }
+      .rail { gap: 2px; }
+      .rail button { font-size: 12px; gap: 2px; }
+      .rail .icon { display: none; }
       .collection {
         grid-template-columns: repeat(2,minmax(0,1fr));
         grid-template-rows: repeat(3,clamp(125px,18.1svh,195px));
@@ -487,7 +382,7 @@
       .saved { bottom: 11px; left: 11px; font-size: 10px; }
       .destinations { justify-content: space-evenly; }
       .destinations button { font-size: 12px; gap: 4px; }
-      .pair p, .benefits p, li { font-size: 15px; }
+      .pair p, li { font-size: 15px; }
       .setup { gap: 24px; }
       footer { gap: 10px; font-size: 14px; }
       summary { font-size: 16px; }
@@ -501,7 +396,7 @@
       .watch { font-size: 13px; }
       .selection { flex-wrap: wrap; }
       .summary { max-width: 90px; flex-wrap: wrap; }
-      .strip button { font-size: 11px; }
+      .rail button { font-size: 11px; }
       footer .logo { font-size: 18px; }
     }
     @media (max-height:550px) and (min-width:681px) {
@@ -512,14 +407,155 @@
       :root { scroll-behavior: auto; }
       .story { height: calc(var(--height) * 2); }
       .scene { position: static; height: 100%; display: flex; flex-direction: column; }
-      .universe { pointer-events: none; }
       .intro, .workspace { position: relative; inset: auto; }
       .intro { height: var(--height); display: flex; flex-direction: column; justify-content: center; }
       .workspace { margin-block: auto; }
       .scroll { display: none; }
       .frame { --appear: 1; }
-      .universe { overflow: hidden; }
       *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+    .rail { display: flex; flex-direction: column; background: var(--surface); padding: 14px 10px; border-right: 1px solid var(--line); margin-left: -20px; }
+    .strip { display: contents; }
+    .rail-head { font-size: 12px; color: var(--body); margin: 15px 10px 6px; }
+    .rail .folders-title { order: 2; }
+    .strip button:not(:first-child) { order: 3; }
+    .strip button:nth-child(2) .icon { color: #eb792c; }
+    .strip button:nth-child(3) .icon { color: #9671e7; }
+    .strip button:nth-child(4) .icon { color: #e34270; }
+    .profile { display: flex; gap: 8px; align-items: center; font-size: 14px; font-weight: 650; }
+    .profile img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; }
+    .profile small { color: var(--body); font-weight: 450; }
+    .profile .icon { margin-left: auto; }
+    .lookup, .sample-search { display: flex; align-items: center; gap: 8px; background: var(--surface); border: 1px solid var(--line); color: var(--body); border-radius: 24px; padding: 0 14px; font-size: 14px; }
+    .lookup { width: 40%; margin-right: auto; }
+    .lookup:focus-within { outline: 2px solid var(--accent); }
+    .lookup input { width: 100%; min-width: 0; background: none; color: var(--ink); border: 0; height: 36px; font: inherit; outline: none; margin: 0; }
+    .lookup input::placeholder { color: var(--body); }
+    .rail .profile { padding-left: 7px; }
+    #archive-action { color: var(--body); margin-left: auto; font-size: 14px; }
+    #archive-action:hover { color: var(--accent); }
+    .feature-start { padding-top: 110px; }
+    .feature-start h2, #mcp-setup h2 { font: 700 clamp(34px,4.6vw,62px)/1.2 Instrument,"Yu Gothic UI",Meiryo,sans-serif; letter-spacing: -.035em; }
+    html[lang=ja] :is(.feature-start,#mcp-setup) h2 { font-family: "Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif; }
+    .index { display: flex; flex-wrap: wrap; position: static; gap: 8px 30px; padding: 20px 0; box-shadow: none; background: none; }
+    .index a { color: var(--accent); border-bottom: 2px solid transparent; }
+    .index a:hover { border-color: currentColor; }
+    .feature { padding-block: clamp(60px,7vw,100px); border-top: 1px solid var(--line); }
+    .feature h3 { margin: 0 0 22px; line-height: 1.36; font-size: clamp(30px,3vw,42px); letter-spacing: -.025em; text-wrap: balance; }
+    .feature h4, .extras h4 { margin: 0 0 12px; font-size: 21px; }
+    .reverse { grid-template-columns: 5fr 4fr; }
+    .reverse > :first-child { order: 2; }
+    .feature p { margin: 12px 0; line-height: 1.85; }
+    .version { display: inline-block; margin-bottom: 10px; color: var(--accent); }
+    .sample { margin: 0; background: var(--surface); padding: clamp(22px,3.4vw,54px); border-radius: 18px; position: relative; }
+    .sample :is(p,small), .setting { font-size: 14px; line-height: 1.55; }
+    .sample p { color: var(--ink); }
+    .setting, .picker, .sample-post { background: var(--paper); padding: 20px; border-radius: 14px; border: 1px solid var(--line); }
+    .sample-post { max-width: 450px; margin: auto; }
+    .coast { display: block; border-radius: 10px; max-width: 100%; object-fit: cover; width: 100%; }
+    .post-icons { display: flex; justify-content: end; gap: 16px; padding-top: 14px; color: var(--body); }
+    .post-icons .icon:nth-child(2), .picker .icon:last-child, .restore-label, .extras > div > .icon { color: var(--accent); }
+    .picker { position: absolute; right: 6%; bottom: 24%; min-width: 205px; padding: 12px 16px; box-shadow: var(--shadow); }
+    .picker > *, .setting strong, .chips, .line, .count, .restore-label, .saved-row, .chips > span {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .picker > * { min-height: 37px; font-size: 14px; }
+    .picker strong, .setting strong { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+    .picker .icon:last-child { margin-left: auto; }
+    .picker div:last-child { border-top: 1px solid var(--line); }
+    .imports, .extras { display: grid; gap: 5%; grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .imports { margin-top: 42px; }
+    .imports > div { display: flex; flex-direction: column; }
+    .imports p { margin: 0 0 18px; }
+    .imports .sample { margin-top: auto; padding: 26px; }
+    .imports .setting { min-height: 182px; }
+    .count, .line { justify-content: space-between; margin: 18px 0; }
+    .progress { height: 6px; border-radius: 4px; background: var(--line); }
+    .progress::before { content: ''; display: block; height: 100%; width: 64%; background: var(--brand); border-radius: inherit; }
+    .chips { flex-wrap: wrap; margin: 14px 0; }
+    .chips > span, .mini { border-radius: 8px; background: var(--surface); padding: 6px 10px; font-size: 13px; }
+    .mini { flex-shrink: 0; color: var(--accent); }
+    .switch { background: var(--brand); border-radius: 14px; padding: 3px; min-width: 36px; }
+    .switch::after { content: ''; display: block; width: 15px; height: 15px; border-radius: 50%; background: white; margin-left: auto; }
+    .feature .note { margin: 24px 0 0; font-size: 14px; }
+    .setting .profile { margin-top: 15px; }
+    .setting small { color: var(--body); font-size: 12px; }
+    .setting kbd { display: inline-block; text-align: center; }
+    .sample-search { min-height: 38px; }
+    .sample mark { background: #ffe184; color: #101010; }
+    .saved-row { margin: 14px 0; padding-bottom: 15px; border-bottom: 1px solid var(--line); }
+    .saved-row img { width: 68px; height: 60px; object-fit: cover; border-radius: 7px; }
+    .saved-row small { display: block; }
+    .saved-row .icon { margin-left: auto; color: var(--body); }
+    .extras { grid-template-columns: repeat(3,1fr); padding-block: 65px 100px; border-top: 1px solid var(--line); }
+    .extras .icon { width: 28px; height: 28px; margin-bottom: 14px; }
+    #mcp-setup { border-bottom: 1px solid var(--line); }
+    .requests { padding: 32px; border-radius: 18px; background: var(--surface); }
+    .requests h3 { font-size: 20px; }
+    .requests > div { display: flex; gap: 15px; padding-block: 18px; border-top: 1px solid var(--line); }
+    .requests .icon { color: var(--accent); margin-top: 4px; }
+    .requests small { display: block; color: var(--body); margin-top: 5px; }
+    #connect { align-items: start; }
+    #connect > div { position: sticky; top: 48px; }
+    #connect li::before { background: var(--chosen); }
+    #connect p { font-size: 16px; max-width: none; }
+    #connect strong { display: block; font-size: 14px; margin-top: 16px; }
+    .command { display: flex; justify-content: space-between; text-align: left; background: var(--surface); width: 100%; padding: 13px; border-radius: 9px; margin-top: 7px; overflow-wrap: anywhere; font-size: 14px; }
+    .command .icon { color: var(--accent); }
+    .command + small { color: var(--accent); }
+    @media(max-width:1050px) {
+      .rail { margin-left: -15px; }
+      .rail .profile { font-size: 12px; padding: 0; }
+      .rail .profile .icon { display: none; }
+      .rail button { font-size: 13px; }
+      .tray { gap: 6px; }
+      .selection { padding: 0; font-size: 14px; }
+      .destinations { gap: 5px; }
+      .destinations button { padding: 0 8px; }
+    }
+    @media(max-width:890px) {
+      .rail { flex-direction: row; flex-wrap: wrap; border: 0; padding: 3px 0; background: none; margin: 0; }
+      .rail button { width: auto; flex: 1; margin: 0; }
+      .rail .profile, .rail-head, .destinations .icon { display: none; }
+      .pair.feature, .imports, .extras { grid-template-columns: 1fr; gap: 32px; }
+      .extras, #import { max-width: 600px; }
+      .reverse > :first-child { order: 0; }
+      #connect > div { position: static; }
+      .feature-start { max-width: 600px; padding-top: 65px; }
+      .index { gap: 0 18px; }
+      .lookup { width: 37%; }
+    }
+    @media(max-width:680px) {
+      .bar { flex-wrap: wrap; height: auto; gap: 0 10px; padding-bottom: 6px; }
+      .lookup { width: 100%; order: 4; font-size: 13px; }
+      .lookup input { height: 30px; }
+      .rail { flex-wrap: nowrap; overflow-x: auto; gap: 4px; }
+      .rail button { min-width: max-content; min-height: 37px; padding: 0 5px; }
+      .rail small { display: none; }
+      .collection { grid-template-rows: repeat(3,clamp(106px,16svh,177px)); }
+      .tray { display: grid; grid-template-columns: 1fr auto; gap: 0; }
+      .destinations { grid-column: 1 / -1; }
+      .destinations button { padding-inline: 6px; gap: 4px; flex: 1; }
+      .destinations .icon { display: block; }
+      .selection { font-size: 12px; flex-wrap: wrap; }
+      .summary { display: none; }
+      #archive-action { font-size: 12px; gap: 3px; }
+      .folders { left: 0; right: auto; }
+      .feature-start h2, html[lang=ja] .feature-start h2 { font-size: 8vw; }
+      .feature h3 { font-size: 27px; }
+      .sample, .imports .sample, .requests { padding: 14px; }
+      .picker { right: 7%; bottom: 22%; min-width: 174px; }
+      .picker > * { font-size: 13px; min-height: 33px; }
+      .setting, .sample-post { padding: 14px; }
+      .setting .chips { gap: 4px; }
+      .chips > span { padding: 5px; font-size: 12px; gap: 4px; }
+      .requests h3 { font-size: 18px; }
+      #connect p { font-size: 15px; }
+      .requests > div { font-size: 15px; gap: 8px; }
+      .command { font-size: 13px; }
+      .coast { max-height: 194px; }
     }
   </style>
   <noscript>
@@ -535,6 +571,14 @@
   <svg aria-hidden="true" width="0" height="0" style="position:absolute">
     <!-- Keyline Icons, assets/keyline-LICENSE.txt -->
     <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M5 12.1229L11.5875 18.8261C11.8153 19.058 12.1847 19.058 12.4125 18.8261L19 12.1229M12 5V18.0587"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="M6 9L12 15L18 9"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 24 24"><path d="M4 4L20 4C21.1046 4 22 4.8954 22 6L22 7C22 8.1046 21.1046 9 20 9L4 9C2.8954 9 2 8.1046 2 7L2 6C2 4.8954 2.8954 4 4 4ZM4 9L4 17C4 18.6569 5.3431 20 7 20L17 20C18.6569 20 20 18.6569 20 17L20 9M10 13L14 13"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12L9.66667 17L19 7"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><path d="M6 3L18 3C19.6569 3 21 4.3431 21 6L21 18C21 19.6569 19.6569 21 18 21L6 21C4.3431 21 3 19.6569 3 18L3 6C3 4.3431 4.3431 3 6 3ZM3 18L7.9393 13.0607C8.5251 12.4749 9.4749 12.4749 10.0607 13.0607L12.0801 15.0801C12.6079 15.6079 13.4436 15.6673 14.0408 15.2194L15.9592 13.7806C16.5564 13.3327 17.3921 13.3921 17.9199 13.9199L21 17"/><path d="M9.5 7.5C9.5 8.3284 8.8284 9 8 9C7.1716 9 6.5 8.3284 6.5 7.5C6.5 6.6716 7.1716 6 8 6C8.8284 6 9.5 6.6716 9.5 7.5Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><path d="M5 12L13 12C14.6569 12 16 13.3431 16 15L16 18C16 19.6569 14.6569 21 13 21L5 21C3.3431 21 2 19.6569 2 18L2 15C2 13.3431 3.3431 12 5 12ZM16 15L20.5528 12.7236C21.2177 12.3912 22 12.8747 22 13.618L22 19.382C22 20.1253 21.2177 20.6088 20.5528 20.2764L16 18M8 5.5C8 6.8807 6.8807 8 5.5 8C4.1193 8 3 6.8807 3 5.5C3 4.1193 4.1193 3 5.5 3C6.8807 3 8 4.1193 8 5.5ZM17 5.5C17 6.8807 15.8807 8 14.5 8C13.1193 8 12 6.8807 12 5.5C12 4.1193 13.1193 3 14.5 3C15.8807 3 17 4.1193 17 5.5Z"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M8.1883 18.4383C7.5084 19.1181 6.5864 19.5 5.625 19.5C4.6636 19.5 3.7416 19.1181 3.0617 18.4383C2.3819 17.7584 2 16.8364 2 15.875C2 14.9136 2.3819 13.9916 3.0617 13.3117L8.1867 8.1867C8.8666 7.5069 9.7886 7.125 10.75 7.125C11.7114 7.125 12.6334 7.5069 13.3133 8.1867C13.9931 8.8666 14.375 9.7886 14.375 10.75C14.375 11.7114 13.9931 12.6334 13.3133 13.3133M15.8117 5.5617C16.4916 4.8819 17.4136 4.5 18.375 4.5C19.3364 4.5 20.2584 4.8819 20.9383 5.5617C21.6181 6.2416 22 7.1636 22 8.125C22 9.0864 21.6181 10.0084 20.9383 10.6883L15.8133 15.8133C15.1334 16.4931 14.2114 16.875 13.25 16.875C12.2886 16.875 11.3666 16.4931 10.6867 15.8133C10.0069 15.1334 9.625 14.2114 9.625 13.25C9.625 12.2886 10.0069 11.3666 10.6867 10.6867" fill="none"/></symbol>
+    <symbol id="i-inbox-arrow-up" viewBox="0 0 24 24"><path d="M18.9923 7.2487L21.5574 11.4317C21.8468 11.9036 22 12.4464 22 13L22 17C22 18.6569 20.6569 20 19 20L5 20C3.3431 20 2 18.6569 2 17L2 13C2 12.4464 2.1532 11.9036 2.4426 11.4317L5.0077 7.2487M2 13L8 13L10 16L14 16L16 13L22 13M12 11V4M9 7L12 4L15 7"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><path d="M11 13H13C16.3137 13 19 15.6863 19 19V20C19 20.5523 18.5523 21 18 21H6C5.44772 21 5 20.5523 5 20V19C5 15.6863 7.68629 13 11 13ZM12 3C13.6569 3 15 4.34315 15 6C15 7.65685 13.6569 9 12 9C10.3431 9 9 7.65685 9 6C9 4.34315 10.3431 3 12 3Z"/></symbol>
     <symbol id="i-layers-2" viewBox="0 0 24 24"><path d="M9.7599 12L2.5618 15.582C1.8127 15.955 1.8127 17.045 2.5618 17.418L11.5618 21.897C11.8384 22.034 12.1616 22.034 12.4382 21.897L21.4382 17.418C22.1873 17.045 22.1873 15.955 21.4382 15.582L14.2401 12M14.2401 12L12.4382 12.897C12.1616 13.034 11.8384 13.034 11.5618 12.897L9.7599 12L2.5618 8.418C1.8127 8.045 1.8127 6.955 2.5618 6.582L11.5618 2.103C11.8384 1.966 12.1616 1.966 12.4382 2.103L21.4381 6.582C22.1872 6.955 22.1872 8.045 21.4381 8.418L14.2401 12Z"/></symbol>
     <symbol id="i-folder-check" viewBox="0 0 24 24"><path d="M10 20L6 20C4.3431 20 3 18.6569 3 17L3 7C3 5.3431 4.3431 4 6 4L8.6716 4C9.202 4 9.7107 4.2107 10.0858 4.5858L11.4142 5.9142C11.7893 6.2893 12.298 6.5 12.8284 6.5L18 6.5C19.6569 6.5 21 7.8431 21 9.5L21 10M15 17L17 19L21 15"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12C21 16.9706 16.9706 21 12 21C7.0294 21 3 16.9706 3 12C3 7.0294 7.0294 3 12 3C9.9618 5.5477 10.1652 9.2206 12.4723 11.5277C14.7794 13.8348 18.4523 14.0382 21 12Z" fill="none"/></symbol>
@@ -567,6 +611,7 @@
       <nav id="nav">
         <a href="#try"><span class="ja">仕分け体験</span><span class="en">Try it</span></a>
         <a href="#features"><span class="ja">機能</span><span class="en">Features</span></a>
+        <a href="#mcp-setup">MCP</a>
         <a href="#install"><span class="ja">インストール</span><span class="en">Install</span></a>
         <a href="#faq"><span class="ja">よくある質問</span><span class="en">FAQ</span></a>
       </nav>
@@ -583,11 +628,6 @@
     <main>
       <section class="story" id="story">
         <div class="scene">
-          <div class="universe" aria-hidden="true">
-            <div class="orbit"></div>
-            <div class="orbit"></div>
-            <div class="orbit"></div>
-          </div>
           <div class="intro">
             <h1><span class="ja">保存した、<br><em>その先へ。</em></span><span class="en">Beyond the<br><em>Bookmark.</em></span></h1>
             <p><span class="ja">X のブックマークを、フォルダに仕分け。<br>PostShelf は無料の Chrome 拡張機能です。</span><span class="en">Organize your X bookmarks into folders.<br>Free for Chrome, even with a free X account.</span></p>
@@ -607,19 +647,27 @@
               <div class="bar">
                 <strong><img src="assets/logo.svg" width="26" height="26" alt="">PostShelf</strong>
                 <span id="demo-name"><span class="ja">仕分け体験</span><span class="en">Sorting demo</span></span>
+                <label class="lookup"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="query" autocomplete="off"></label>
                 <button class="undo" hidden><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg><span class="ja">戻す</span><span class="en">Undo</span></button>
                 <button id="reset"><svg class="icon" aria-hidden="true"><use href="#i-rotate-ccw"/></svg><span class="ja">やり直す</span><span class="en">Reset</span></button>
               </div>
               <div class="body">
-                <div class="strip">
+                <div class="rail">
+                  <div class="profile"><img src="assets/pier.jpg" alt="">@sample_me <svg class="icon" aria-hidden="true"><use href="#i-chevron-down"/></svg></div>
+                  <div class="rail-head"><span class="ja">スマートビュー</span><span class="en">Smart views</span></div>
+                  <div class="strip">
                   <button><svg class="icon" aria-hidden="true"><use href="#i-layers-2"/></svg><span class="ja">すべて</span><span class="en">All</span><small></small></button>
                   <button><svg class="icon" aria-hidden="true"><use href="#i-map-pin"/></svg><span class="ja">旅行</span><span class="en">Travel</span><small></small></button>
                   <button><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span class="ja">写真</span><span class="en">Photos</span><small></small></button>
                   <button><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span class="ja">お気に入り</span><span class="en">Favorites</span><small></small></button>
+                  </div>
+                  <button id="unsorted"><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg><span class="ja">未分類</span><span class="en">Unsorted</span><small></small></button>
+                  <button id="archived"><svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg><span class="ja">アーカイブ</span><span class="en">Archive</span><small></small></button>
+                  <div class="rail-head folders-title"><span class="ja">フォルダ</span><span class="en">Folders</span></div>
                 </div>
                 <div class="desk">
                   <div class="collection"></div>
-                  <p class="empty" hidden><span class="ja">まだ空です。「すべて」に戻ってポストを仕分けてみましょう。</span><span class="en">Nothing here yet. Return to All and sort a post.</span></p>
+                  <p class="empty" hidden></p>
                 </div>
               </div>
               <div class="tray">
@@ -636,6 +684,7 @@
                     <label><input type="checkbox"><span class="ja">お気に入り</span><span class="en">Favorites</span></label>
                   </fieldset>
                 </div>
+                <button id="archive-action"><svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg><span class="ja">アーカイブする</span><span class="en">Archive post</span></button>
                 <div class="destinations">
                   <button><span class="tab"><svg class="icon" aria-hidden="true"><use href="#i-map-pin"/></svg></span><span class="ja">旅行</span><span class="en">Travel</span></button>
                   <button><span class="tab"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg></span><span class="ja">写真</span><span class="en">Photos</span></button>
@@ -648,27 +697,137 @@
         <div id="try" aria-hidden="true"></div>
       </section>
       <section id="features" class="paper">
-        <div class="wrap pair">
-          <div class="explain">
-            <h2><span class="ja">あの日の夕焼け、<br>どこに？</span><span class="en">Where did that<br>sunset go?</span></h2>
-            <p><span class="ja">「旅行」だったかな。それとも「写真」？ ポストを両方のフォルダに入れておけば、どちらを開いても見つかります。</span><span class="en">Was it in Travel or Photos? Save the post to both folders and find it either way.</span></p>
+        <div class="wrap feature-start">
+          <h2 id="feature-title"><span class="ja">保存から、読み返すまで。</span><span class="en">From saving to finding.</span></h2>
+          <nav class="index" aria-labelledby="feature-title">
+            <a href="#save"><span class="ja">ポストの追加</span><span class="en">Save</span></a>
+            <a href="#import"><span class="ja">取り込み</span><span class="en">Import</span></a>
+            <a href="#organize"><span class="ja">仕分け</span><span class="en">Sort</span></a>
+            <a href="#find"><span class="ja">検索</span><span class="en">Search</span></a>
+            <a href="#archive"><span class="ja">アーカイブ</span><span class="en">Archive</span></a>
+            <a href="#mcp-setup"><span class="ja">AI 連携</span><span class="en">AI integration</span></a>
+          </nav>
+        </div>
+
+        <section class="wrap pair feature" id="save">
+          <div>
+            <h3><span class="ja">X を見ながら、その場で保存。</span><span class="en">Save without leaving X.</span></h3>
+            <p><span class="ja">ポストのブックマークボタンの横にあるフォルダを押して、保存先にチェック。「旅行」と「写真」の両方に入れれば、どちらからでも見つかります。</span><span class="en">Click the folder beside the bookmark on X. Check Travel and Photos to find the same post in either folder.</span></p>
+            <p><span class="ja">フォルダはその場で追加できます。引用ポストなら、画面から読み取れた引用元も一緒に保存します。サイドパネルからも保存できます。</span><span class="en">Create folders on the spot or save from the side panel. For quote posts, PostShelf also saves the quoted post when it’s visible on X.</span></p>
             <a class="text-link" href="#try" id="multi"><span class="ja">複数のフォルダに入れてみる</span><span class="en">Try saving to two folders</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></a>
           </div>
-          <div class="memory">
-            <img src="assets/sunset.jpg" alt="" loading="lazy" width="640" height="410">
-            <div><svg class="icon" aria-hidden="true"><use href="#i-map-pin"/></svg><span class="ja">旅行</span><span class="en">Travel</span><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span class="ja">写真</span><span class="en">Photos</span></div>
+          <figure class="sample save-shot">
+            <div class="sample-post">
+              <div class="profile"><img src="assets/pier.jpg" alt=""><span class="ja">波の音</span><span class="en">Tidal Journal</span> <small>@sample_surf</small></div>
+              <p><span class="ja">日が沈む直前、波の先までオレンジに染まった。</span><span class="en">Even the tips of the waves turned gold.</span></p>
+              <img class="coast" src="assets/sunset.jpg" alt="" loading="lazy" width="500" height="249">
+              <div class="post-icons"><svg class="icon" aria-hidden="true"><use href="#i-bookmark"/></svg><svg class="icon" aria-hidden="true"><use href="#i-folder-check"/></svg><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg></div>
+            </div>
+            <div class="picker">
+              <strong><img src="assets/logo.svg" width="23" height="23" alt=""> PostShelf</strong>
+              <div><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg><span class="ja">未分類</span><span class="en">Unsorted</span></div>
+              <div><svg class="icon" aria-hidden="true"><use href="#i-map-pin"/></svg><span class="ja">旅行</span><span class="en">Travel</span><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></div>
+              <div><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span class="ja">写真</span><span class="en">Photos</span><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></div>
+              <div><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span class="ja">お気に入り</span><span class="en">Favorites</span></div>
+              <div><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span class="ja">フォルダを追加</span><span class="en">Add folder</span></div>
+            </div>
+          </figure>
+        </section>
+
+        <section class="wrap feature" id="import">
+          <h3><span class="ja">すでに保存したポストも、まとめて。</span><span class="en">Bring over your existing bookmarks.</span></h3>
+          <div class="imports">
+            <div>
+              <h4><span class="ja">ブックマークの自動取り込み</span><span class="en">Automatic import</span></h4>
+              <p><span class="ja">X の「履歴」から「ブックマーク」を開き、「自動で取り込む…」を選びます。上限と注意事項を確認して開始すると、一覧を自動でスクロールし、取り込んだポストを「未分類」に入れます。</span><span class="en">On X, open History, then Bookmarks. Select “Import automatically…”, review the limit and confirm. PostShelf scrolls the page and adds imported posts to Unsorted.</span></p>
+              <p><span class="ja">いつでも一時停止・停止できます。別のタブに切り替えると一時停止し、X の制限を検知すると停止します。</span><span class="en">Pause or stop at any time. Switching tabs pauses the import. It stops if PostShelf detects a limit from X.</span></p>
+              <p><span class="ja">手動で取り込むには、一覧を自分でスクロールして、右下の「未取り込み N 件」を押します。</span><span class="en">For manual import, scroll through your bookmarks yourself and click the count of unimported posts at the bottom right.</span></p>
+              <figure class="sample">
+                <div class="setting">
+                  <strong><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg><span class="ja">ブックマークの自動取り込み</span><span class="en">Automatic bookmark import</span></strong>
+                  <div class="count"><span class="ja">取り込み中</span><span class="en">Importing</span><b><span class="ja">128 件</span><span class="en">128 posts</span></b></div>
+                  <div class="progress"></div>
+                  <div class="chips"><span><span class="ja">一時停止</span><span class="en">Pause</span></span><span><span class="ja">停止</span><span class="en">Stop</span></span></div>
+                </div>
+              </figure>
+            </div>
+            <div>
+              <h4><span class="ja">長いポストの全文取得</span><span class="en">Full text for long posts</span></h4>
+              <p><span class="ja">「長いポストの全文を取得する」は初期設定でオンです。「さらに表示」で省略されたポストを保存すると、裏のタブでそのポストを開き、全文を読み取って閉じます。</span><span class="en">“Fetch the full text of long posts” is on by default. When X hides text behind “Show more”, PostShelf opens the saved post in a background tab, reads the text and closes the tab.</span></p>
+              <p><span class="ja">保存済みで全文がまだないものは「いま取得する」から。自動取り込みでは1回30件、手動では50件まで取得できます。</span><span class="en">For posts already saved, use “Fetch now”. PostShelf fetches up to 30 full texts per automatic import or 50 per manual run.</span></p>
+              <figure class="sample">
+                <div class="setting">
+                  <strong><span class="ja">長いポストの全文</span><span class="en">Full text of long posts</span></strong>
+                  <div class="line"><span class="ja">長いポストの全文を取得する</span><span class="en">Fetch the full text of long posts</span><i class="switch"></i></div>
+                  <div class="line"><span class="ja">全文を取得していないポスト: 12 件</span><span class="en">Posts without full text: 12</span><span class="mini"><span class="ja">いま取得する</span><span class="en">Fetch now</span></span></div>
+                </div>
+              </figure>
+            </div>
           </div>
-        </div>
-        <div class="wrap benefits">
-          <div><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg><h3><span class="ja">これまでの分もまとめて</span><span class="en">Bring your bookmarks</span></h3>
-            <p><span class="ja">X のブックマーク一覧から取り込めます。量が多いときは、自動取り込みを途中で止めて、あとで再開できます。</span><span class="en">Import from your bookmarks page on X. For a long list, start automatic import, pause when you need to and resume later.</span></p>
+          <p class="note"><span class="ja">自動取り込みは同意して開始したときだけ動きます。自動スクロールと全文取得は X から自動アクセスとみなされる可能性があります。どちらも設定でオフにできます。</span><span class="en">Automatic import runs only after you confirm. X may treat automated scrolling and full-text retrieval as automated access. You can disable either feature in Settings.</span></p>
+        </section>
+        <section class="wrap pair feature" id="organize">
+          <div>
+            <h3><span class="ja">たまった未分類を、数字キーで仕分け。</span><span class="en">Sort a backlog with number keys.</span></h3>
+            <p><span class="ja">拡張機能のポップアップから「未分類を仕分ける」を選びます。仕分けモードでは、よく使うフォルダに 1〜9 のキーを割り当てて、ポストを順番に整理できます。</span><span class="en">Choose “Sort unsorted posts” in the extension popup. In sorting mode, assign keys 1–9 to your favorite folders and work through posts one by one.</span></p>
+            <p><span class="ja">フォルダは3段まで入れ子にできます。色やアイコンを変えたり、管理画面でドラッグして親フォルダを変えたりできます。</span><span class="en">Nest folders up to three levels deep. Give each one a color and icon, and drag it under another folder in the manager.</span></p>
+            <a class="text-link" href="#try"><span class="ja">サンプルを仕分ける</span><span class="en">Sort sample posts</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></a>
           </div>
-          <div><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg><h3><span class="ja">数字キーで次々と</span><span class="en">Keep your hands on the keys</span></h3>
-            <p><span class="ja">仕分けモードでは、よく使うフォルダに数字キーを割り当てられます。マウスに持ち替えずに整理できます。</span><span class="en">In sorting mode, assign number keys to the folders you use most. Sort a whole batch without reaching for the mouse.</span></p>
+          <figure class="sample sort-shot">
+            <div class="setting">
+              <strong><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg><span class="ja">仕分けモード</span><span class="en">Sorting mode</span></strong>
+              <div class="profile"><img src="assets/lake.jpg" alt=""><span class="ja">旅のノート</span><span class="en">Field Notes</span> <small>@sample_trips</small></div>
+              <p><span class="ja">朝の湖は、山がふたつ。次の旅も早起きしよう。</span><span class="en">Two mountains for the price of one. Worth the early start.</span></p>
+              <img class="coast" src="assets/lake.jpg" loading="lazy" width="500" height="180" alt="">
+              <div class="chips">
+                <span><kbd>1</kbd><svg class="icon" aria-hidden="true"><use href="#i-map-pin"/></svg><span class="ja">旅行</span><span class="en">Travel</span></span>
+                <span><kbd>2</kbd><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span class="ja">写真</span><span class="en">Photos</span></span>
+                <span><kbd>3</kbd><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span class="ja">お気に入り</span><span class="en">Favorites</span></span>
+              </div>
+            </div>
+          </figure>
+        </section>
+
+        <section class="wrap pair feature reverse" id="find">
+          <div>
+            <h3><span class="ja">あの日の夕焼け、どこに？</span><span class="en">Where did that sunset go?</span></h3>
+            <p><span class="ja">本文の一部や @ユーザー名で検索できます。覚えているのが写真だけなら「画像あり」で絞り込み。動画やリンクの有無、投稿者でも絞れます。</span><span class="en">Search the text or an @handle. If you remember only the photo, filter for posts with images. You can also filter by author, video or link.</span></p>
+            <p><span class="ja">写真を眺めるならグリッド、一覧を見渡すならリスト、本文を読むならポスト表示。保存日と投稿日、どちらでも並べ替えられます。</span><span class="en">Scan photos in a grid, skim a list or read full posts. Sort by the date you saved a post or the date it was published.</span></p>
+            <a class="text-link" id="find-sample" href="#try"><span class="ja">「波」で検索してみる</span><span class="en">Search for “waves”</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></a>
           </div>
-          <div><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><h3><span class="ja">うろ覚えでも探せる</span><span class="en">Find it from a few words</span></h3>
-            <p><span class="ja">本文の一部や投稿者名で検索。写真しか覚えていないときは、画像付きのポストに絞れます。</span><span class="en">Search by text or author. Only remember the photo? Filter down to posts with images.</span></p>
+          <figure class="sample">
+            <div class="setting">
+              <div class="sample-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span class="ja">波</span><span class="en">waves</span></div>
+              <div class="chips"><span><svg class="icon" aria-hidden="true"><use href="#i-image"/></svg><span class="ja">画像あり</span><span class="en">Images</span></span><span><svg class="icon" aria-hidden="true"><use href="#i-video"/></svg><span class="ja">動画あり</span><span class="en">Video</span></span><span><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span class="ja">リンクあり</span><span class="en">Links</span></span></div>
+              <div class="profile"><img src="assets/pier.jpg" alt=""><span class="ja">波の音</span><span class="en">Tidal Journal</span> <small>@sample_surf</small></div>
+              <p><span class="ja">日が沈む直前、<mark>波</mark>の先までオレンジに染まった。</span><span class="en">Even the tips of the <mark>waves</mark> turned gold.</span></p>
+              <img class="coast" loading="lazy" src="assets/sunset.jpg" alt="" width="500" height="180">
+            </div>
+          </figure>
+        </section>
+
+        <section class="wrap pair feature" id="archive">
+          <div>
+            <strong class="version"><span class="ja">v2.1.0 で追加予定</span><span class="en">Coming in v2.1.0</span></strong>
+            <h3><span class="ja">読み終えたら、アーカイブへ。</span><span class="en">Keep it, but clear it from view.</span></h3>
+            <p><span class="ja">ポストのアーカイブボタンを押すと、すべてのフォルダから外れ、通常の一覧や検索には出なくなります。「アーカイブ」を開けば、あとで検索して読み返せます。X のブックマークは変わりません。</span><span class="en">Archive a post to remove it from every folder and regular search. Find it again by searching inside Archive. Your bookmarks on X stay unchanged.</span></p>
+            <p><span class="ja">複数選択でまとめて移動でき、仕分け中は E キーでも操作できます。直後に取り消すと元のフォルダに戻ります。あとで解除した場合は「未分類」に戻ります。</span><span class="en">Archive a selection or press E in sorting mode. Undo immediately to restore the original folders. Unarchive later to return the post to Unsorted.</span></p>
+            <a class="text-link" href="#try" id="try-archive"><span class="ja">デモでアーカイブを試す</span><span class="en">Try archiving a post</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></a>
           </div>
+          <figure class="sample">
+            <div class="setting">
+              <strong><svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg><span class="ja">アーカイブ</span><span class="en">Archive</span> <small><span class="ja">2 件</span><span class="en">2 posts</span></small></strong>
+              <div class="saved-row"><img loading="lazy" src="assets/city.jpg" alt=""><div><span class="ja">街角散歩</span><span class="en">City Walk</span><small><span class="ja">夜の街をもう一駅だけ。</span><span class="en">One more stop on foot.</span></small></div><svg class="icon" aria-hidden="true"><use href="#i-inbox-arrow-up"/></svg></div>
+              <div class="saved-row"><img loading="lazy" src="assets/stars.jpg" alt=""><div><span class="ja">星空観測室</span><span class="en">Night Sky</span><small><span class="ja">丘まで歩いたら、天の川が見えた。</span><span class="en">The Milky Way from the hill.</span></small></div><svg class="icon" aria-hidden="true"><use href="#i-inbox-arrow-up"/></svg></div>
+              <small class="restore-label"><svg class="icon" aria-hidden="true"><use href="#i-inbox-arrow-up"/></svg><span class="ja">アーカイブを解除して未分類に戻す</span><span class="en">Unarchive and return to Unsorted</span></small>
+            </div>
+          </figure>
+        </section>
+
+        <div class="wrap extras">
+          <div><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><h4><span class="ja">アカウントごとに管理</span><span class="en">Separate accounts</span></h4><p><span class="ja">複数の X アカウントを使っていても、ポストとフォルダはアカウントごとに保存されます。</span><span class="en">Posts and folders stay separate for each X account.</span></p></div>
+          <div><svg class="icon" aria-hidden="true"><use href="#i-image"/></svg><h4><span class="ja">画像も手元に</span><span class="en">Keep local images</span></h4><p><span class="ja">画像キャッシュをオンにすると、ブラウザ内や指定したフォルダに画像を保存できます。動画はサムネイルのみです。</span><span class="en">Optionally cache images in your browser or a folder you pick. For videos, only thumbnails are saved.</span></p></div>
+          <div><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><h4><span class="ja">バックアップと移行</span><span class="en">Back up or move</span></h4><p><span class="ja">設定の「データ」から JSON に書き出しておけば、別のパソコンでも取り込めます。</span><span class="en">Export JSON from Data in Settings and import it on another computer.</span></p></div>
         </div>
       </section>
       <section class="wrap pair setup" id="install">
@@ -685,7 +844,56 @@
             <small role="status" id="copy-result"></small>
           </li>
           <li><span class="ja">「パッケージ化されていない拡張機能を読み込む」を押し、展開したフォルダを選びます。</span><span class="en">Click “Load unpacked” and choose the folder you unzipped.</span></li>
+          <li><span class="ja">X のタブを再読み込みし、ポストのブックマークボタンの横にフォルダが表示されたら準備完了です。</span><span class="en">Reload X. Look for the folder beside the bookmark button on a post.</span></li>
         </ol>
+      </section>
+      <section class="paper" id="mcp-setup">
+        <div class="wrap pair feature">
+          <div>
+            <h2><span class="ja">AI と探す、<br>AI と整理する。</span><span class="en">Search and sort<br>with AI.</span></h2>
+            <p><span class="ja">MCP は PostShelf と AI エージェントをつなぐ仕組みです。Codex や Claude Code から、保存したポストを検索して本文を読んだり、関連するポストをまとめたりできます。</span><span class="en">MCP connects PostShelf to AI assistants such as Codex and Claude Code. They can search your saved posts, read the text and group related posts.</span></p>
+            <p><span class="ja">連携は初期設定ではオフです。ホストは同じパソコン上で動きますが、連携先の AI がポストの内容を外部サービスに送る場合があります。</span><span class="en">Integration is off by default. The host runs on your computer, but your AI assistant may send post content to an external service.</span></p>
+            <a class="text-link" href="#connect"><span class="ja">MCP の設定手順へ</span><span class="en">Set up MCP</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-down"/></svg></a>
+          </div>
+          <div class="requests">
+            <h3><span class="ja">こんなふうに頼めます</span><span class="en">Things to ask your assistant</span></h3>
+            <div><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><div><span class="ja">「保存したポストから京都の宿を探して」</span><span class="en">“Find posts about places to stay in Kyoto in my bookmarks.”</span><small><span class="ja">読み取りのみ</span><span class="en">Read-only access</span></small></div></div>
+            <div><svg class="icon" aria-hidden="true"><use href="#i-folder-plus"/></svg><div><span class="ja">「その中から駅近の宿を『京都旅行』フォルダに入れて」</span><span class="en">“Add the ones near a station to my Kyoto trip folder.”</span><small><span class="ja">フォルダ分けの許可が必要</span><span class="en">Requires permission to organize folders</span></small></div></div>
+            <div><svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg><div><span class="ja">「『京都旅行』フォルダのポストをアーカイブして」</span><span class="en">“Archive the posts in my Kyoto trip folder.”</span><small><span class="ja">v2.1.0 で追加予定。アーカイブの許可が必要</span><span class="en">Coming in v2.1.0 with separate archive permission</span></small></div></div>
+          </div>
+        </div>
+        <div id="connect" class="wrap pair feature">
+          <div>
+            <h3><span class="ja">MCP のセットアップ</span><span class="en">Set up MCP</span></h3>
+            <p><span class="ja">先に PostShelf を Chrome に追加し、同じパソコンに Node.js 20 以上と、使いたい MCP クライアントを用意します。ここではローカル接続（stdio）を使います。</span><span class="en">Install PostShelf in Chrome, then make sure you have Node.js 20 or later and an MCP client on the same computer. This guide uses local stdio.</span></p>
+            <a class="text-link" href="#install"><span class="ja">Chrome への追加手順</span><span class="en">Install in Chrome</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></a><br>
+            <a class="text-link" id="mcp" href="https://github.com/tabunugoku/PostShelf#ai-agent-integration-mcp"><span class="ja">接続できないとき・ホストの更新</span><span class="en">Troubleshooting and host updates</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"/></svg></a>
+          </div>
+          <ol>
+            <li><b><span class="ja">ホストを登録</span><span class="en">Register the host</span></b>
+              <p><span class="ja">ターミナルで次のコマンドを実行します。</span><span class="en">Run this command in a terminal.</span></p>
+              <button class="command"><code>npx postshelf-mcp install</code><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+            </li>
+            <li><b><span class="ja">Chrome で連携を許可</span><span class="en">Enable the integration in Chrome</span></b>
+              <p><span class="ja">管理画面の「設定」→「AI エージェント連携 (MCP)」で「AI エージェント連携を使う」をオンにします。Chrome の権限リクエストを許可し、「つながっています」と表示されることを確認します。</span><span class="en">Open Settings → AI agent integration (MCP) in PostShelf. Turn on “Enable AI agent integration”, grant Chrome’s native messaging permission and check the connection status.</span></p>
+            </li>
+            <li><b><span class="ja">使うクライアントを登録</span><span class="en">Configure your client</span></b>
+              <p><span class="ja">次のうち、使うクライアントのコマンドを1つだけ実行します。</span><span class="en">Run the command for your client.</span></p>
+              <strong>Codex</strong>
+              <button class="command"><code>codex mcp add postshelf -- npx -y postshelf-mcp stdio</code><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+              <strong>Claude Code</strong>
+              <button class="command"><code>claude mcp add postshelf -- npx -y postshelf-mcp stdio</code><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+              <p><span class="ja">ほかのクライアントでは、stdio サーバー名を postshelf、コマンドを npx、引数を -y、postshelf-mcp、stdio の順に設定します。認証トークンの転記は不要です。</span><span class="en">For other clients, add a stdio server named postshelf with command npx and separate arguments -y, postshelf-mcp and stdio. No token needs to be copied.</span></p>
+            </li>
+            <li><b><span class="ja">接続を確認</span><span class="en">Check the connection</span></b>
+              <p><span class="ja">Chrome を開いたまま、エージェントに「PostShelf の list_accounts を実行して」と頼みます。アカウント一覧が返れば接続完了です。</span><span class="en">Keep Chrome open and ask your assistant to run list_accounts on PostShelf. A list of accounts confirms the connection.</span></p>
+            </li>
+            <li><b><span class="ja">必要な操作だけを許可</span><span class="en">Choose what the agent can change</span></b>
+              <p><span class="ja">検索だけなら追加の許可は不要です。フォルダを作成したりポストを移したりするときだけ、設定で「AI エージェントにフォルダ分けを許す」をオンにします。</span><span class="en">Search needs no further permission. To let your assistant create folders or change membership, turn on “Allow AI agents to organize folders”.</span></p>
+              <p><span class="ja">v2.1.0 の公開後、アーカイブと解除を任せるには、拡張機能とホストの両方を更新し、「AI エージェントにアーカイブと解除を許す」を別にオンにします。</span><span class="en">Once v2.1.0 is released, update both the extension and host, then enable “Allow AI agents to archive and unarchive posts” separately.</span></p>
+            </li>
+          </ol>
+        </div>
       </section>
       <section class="paper" id="faq">
         <div class="wrap pair questions">
@@ -702,7 +910,7 @@
             <details>
               <summary><span class="ja">動画で見た AI 連携も使えますか？</span><span class="en">Can I use the AI integration from the film?</span><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></summary>
               <p><span class="ja">はい。専用の MCP ホストを導入して連携をオンにすると、AI に検索を頼めます。フォルダ分けには別途許可が必要です。連携は初期設定ではオフで、オンにすると接続先の AI サービスにポストの内容が送られる場合があります。</span><span class="en">Yes. Install the MCP host and enable the integration to let your AI assistant search your posts. Sorting requires separate permission. The integration is off by default. If enabled, your assistant may send post content to its AI service.</span></p>
-              <a class="text-link" id="mcp" href="https://github.com/tabunugoku/PostShelf#ai-agent-integration-mcp"><span class="ja">AI 連携の設定方法</span><span class="en">Set up AI integration</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"/></svg></a>
+              <a class="text-link" href="#mcp-setup"><span class="ja">AI 連携の設定方法</span><span class="en">Set up AI integration</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></a>
             </details>
             <details>
               <summary><span class="ja">サイトのデモは自分の X と連動しますか？</span><span class="en">Is the demo connected to my X account?</span><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></summary>
@@ -739,7 +947,7 @@
     const picker = one('#folder-list');
     const inputs = all('.folders input');
     const actions = all('.destinations button');
-    const filters = all('.strip button');
+    const filters = [...all('.strip button'), one('#unsorted'), one('#archived')];
     const dialog = one('dialog');
     const video = one('video');
     const posts = [
@@ -847,7 +1055,6 @@
     const story = one('#story');
     const intro = one('.intro');
     const scrollLink = one('.scroll');
-    const sky = one('.universe');
 
     function measure() {
       const width = scene.clientWidth;
@@ -892,7 +1099,6 @@
       intro.inert = scrollLink.inert = fade >= .98;
       intro.style.opacity = scrollLink.style.opacity = 1 - fade;
       intro.style.transform = 'translateY(' + (-fade * 54) + 'px) scale(' + (1 - fade * .1) + ')';
-      sky.style.transform = 'scale(' + (1 + .25 * (reduced.matches ? 0 : distance)) + ')';
       workspace.style.setProperty('--appear', done ? 1 : smooth(progress((distance - .48) / .49)));
       cells.forEach((cell, i) => {
         if (done) {
@@ -909,20 +1115,78 @@
       });
     }
 
+    const query = one('#query');
+    const archiveAction = one('#archive-action');
+    const archived = new Set();
+    const unsortedView = 4;
+    const archiveView = 5;
+
+    function belongs(i, view) {
+      if (view === archiveView) return archived.has(i);
+      if (archived.has(i)) return false;
+      if (view === unsortedView) return !labels[i].size;
+      return !view || labels[i].has(view - 1);
+    }
+
+    function matches(i) {
+      const term = query.value.trim().toLowerCase();
+      const post = posts[i];
+      return belongs(i, filter) && (!term || ['@sample_' + post.handle, ...post.name, ...post.body, ...post.title]
+        .some(text => text.toLowerCase().includes(term)));
+    }
+
     function updateGrid() {
+      const returning = filter === archiveView;
       let visible = 0;
       cells.forEach((cell, i) => {
-        cell.hidden = ready && filter > 0 && !labels[i].has(filter - 1);
+        cell.hidden = ready && !matches(i);
         if (!cell.hidden) visible++;
         cell.setAttribute('aria-pressed', String(current === i));
         cell.querySelector('.saved').textContent = ready ? names(i).join(' · ') : '';
       });
       one('.empty').hidden = visible !== 0;
+      one('.empty').textContent = query.value.trim()
+        ? t('該当するポストがありません。検索する言葉を変えてみてください。', 'No matches. Try another search.')
+        : t('まだ空です。「すべて」からポストを選びましょう。', 'Nothing here yet. Choose a post in All.');
       filters.forEach((button, i) => {
         button.setAttribute('aria-pressed', String(i === filter));
-        button.querySelector('small').textContent = i ? labels.filter(group => group.has(i - 1)).length : posts.length;
+        button.querySelector('small').textContent = posts.filter((post, index) => belongs(index, i)).length;
       });
+      one('.destinations').hidden = returning;
+      one('.assignment').hidden = returning;
+      archiveAction.disabled = !visible;
+      archiveAction.querySelector('use').setAttribute('href', returning ? '#i-inbox-arrow-up' : '#i-archive');
+      archiveAction.querySelector('.ja').textContent = returning ? '未分類に戻す' : 'アーカイブ';
+      archiveAction.querySelector('.en').textContent = returning ? 'Unarchive' : 'Archive';
+      archiveAction.title = returning
+        ? t('アーカイブを解除して未分類に戻す', 'Move back to Unsorted')
+        : t('全フォルダから外してアーカイブする', 'Remove from all folders and archive');
     }
+
+    function changeView(view, clear = true) {
+      filter = view;
+      if (clear) query.value = '';
+      showPost(Math.max(0, posts.findIndex((post, i) => matches(i))));
+    }
+
+    query.oninput = () => changeView(filter, false);
+    filters.forEach((button, i) => {
+      button.onclick = () => changeView(i);
+    });
+    archiveAction.onclick = () => {
+      remember();
+      if (archived.has(current)) {
+        archived.delete(current);
+        filter = unsortedView;
+        query.value = '';
+        showPost(current);
+      } else {
+        archived.add(current);
+        labels[current].clear();
+        changeView(filter, false);
+      }
+      if (archiveAction.disabled) one('.undo').focus({ preventScroll: true });
+    };
 
     function render() {
       cells.forEach((cell, i) => {
@@ -934,15 +1198,19 @@
         input.checked = labels[current].has(i);
         actions[i].title = t(folders[i][0] + 'に仕分ける', 'Sort into ' + folders[i][1]);
       });
+      query.placeholder = t('本文、@ユーザー名で検索', 'Search text or @handle');
+      query.setAttribute('aria-label', query.placeholder);
       const selected = names(current);
       const summary = one('.summary');
       summary.replaceChildren(...selected.map(name => element('span', name)));
-      if (!selected.length) summary.textContent = t('未分類', 'Unsorted');
+      if (archived.has(current)) summary.textContent = t('アーカイブ', 'Archived');
+      else if (!selected.length) summary.textContent = t('未分類', 'Unsorted');
       trigger.querySelector('use').setAttribute('href', selected.length ? '#i-folder-check' : '#i-folder-plus');
       trigger.setAttribute('aria-label', t('複数のフォルダを選ぶ', 'Choose multiple folders'));
-      const count = labels.filter(group => group.size).length;
+      const count = labels.filter(group => group.size).length + archived.size;
       const status = one('#status');
       status.textContent = t('「' + posts[current].title[0] + '」の保存先', 'Sort “' + posts[current].title[1] + '”');
+      if (filter === archiveView) status.textContent = t('アーカイブ', 'Archived');
       if (count === posts.length) {
         const install = element('a', t('全6件完了。Chrome で使う', 'All sorted! Get PostShelf'));
         install.href = '#install';
@@ -952,14 +1220,14 @@
       one('.undo').hidden = !edits.length;
       updateGrid();
       const empty = !one('.empty').hidden;
-      if (empty) status.textContent = t('ポストがありません', 'No posts');
-      trigger.disabled = empty;
+      if (empty && count < posts.length) status.textContent = t('ポストがありません', 'No posts');
+      trigger.disabled = empty || filter === archiveView;
       summary.hidden = empty;
-      actions.forEach(button => { button.disabled = empty; });
+      actions.forEach(button => { button.disabled = empty || filter === archiveView; });
     }
 
     function remember() {
-      edits.push({ index: current, before: new Set(labels[current]) });
+      edits.push({ index: current, before: new Set(labels[current]), archived: archived.has(current) });
     }
 
     function sortInto(id) {
@@ -970,9 +1238,12 @@
       if (!labels[current].has(id)) remember();
       labels[current].add(id);
       filter = 0;
-      let next = (current + 1) % posts.length;
+      query.value = '';
+      let next = current;
       for (let step = 1; step < posts.length; step++) {
         const i = (current + step) % posts.length;
+        if (archived.has(i)) continue;
+        if (next === current) next = i;
         if (!labels[i].size) {
           next = i;
           break;
@@ -1013,25 +1284,24 @@
         if (input.checked) labels[current].add(i);
         else labels[current].delete(i);
         filter = 0;
+        query.value = '';
         render();
-      };
-    });
-    filters.forEach((button, i) => {
-      button.onclick = () => {
-        filter = i;
-        const first = labels.findIndex(group => !i || group.has(i - 1));
-        showPost(Math.max(0, first));
       };
     });
     one('.undo').onclick = () => {
       const edit = edits.pop();
       labels[edit.index] = edit.before;
-      filter = 0;
+      if (edit.archived) archived.add(edit.index);
+      else archived.delete(edit.index);
+      filter = edit.archived ? archiveView : 0;
+      query.value = '';
       showPost(edit.index);
-      if (!edits.length) trigger.focus({ preventScroll: true });
+      if (!edits.length) cells[current].focus({ preventScroll: true });
     };
     one('#reset').onclick = () => {
       labels.forEach(group => group.clear());
+      archived.clear();
+      query.value = '';
       edits.length = 0;
       filter = 0;
       showPost(0);
@@ -1051,10 +1321,23 @@
       focusTarget = undefined;
     }
     let openMultiple = false;
+    one('#find-sample').onclick = () => {
+      query.value = t('波', 'waves');
+      changeView(archived.has(0) ? archiveView : 0, false);
+      focusTarget = query;
+    };
+    one('#try-archive').onclick = () => {
+      changeView(archived.size === posts.length ? archiveView : 0);
+      focusTarget = archiveAction;
+    };
     one('#multi').onclick = () => {
-      filter = 0;
-      showPost(0);
-      openMultiple = true;
+      if (archived.size === posts.length) {
+        changeView(archiveView);
+        focusTarget = archiveAction;
+        return;
+      }
+      changeView(0);
+      openMultiple = !trigger.disabled;
     };
     if (scene.clientHeight) {
       measure();
@@ -1069,7 +1352,9 @@
     }
     // 数字キーの割り当ては体験エリア内にフォーカスがある間だけ有効にする。
     one('.workspace').addEventListener('keydown', event => {
+      if (event.target === query) return;
       if (event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (picker.hidden && event.key.toLowerCase() === 'e' && filter !== archiveView) archiveAction.click();
       if (picker.hidden && /^[123]$/.test(event.key)) sortInto(Number(event.key) - 1);
     });
     trigger.onclick = () => openPicker(picker.hidden);
@@ -1116,8 +1401,9 @@
       one('#copy').setAttribute('aria-label', t('chrome://extensions をコピー', 'Copy chrome://extensions'));
       scrollLink.setAttribute('aria-label', t('スクロールして整える', 'Scroll to organize'));
       one('dialog button').setAttribute('aria-label', t('閉じる', 'Close'));
-      one('#copy-result').textContent = '';
-      one('#share-result').textContent = '';
+      all('#copy-result, #share-result, .command + small').forEach(message => {
+        message.textContent = '';
+      });
       theme();
       render();
     }
@@ -1163,16 +1449,17 @@
       if (event.target === dialog) dialog.close();
     };
 
-    async function copy(id, address) {
-      const result = one(id + '-result');
+    async function copy(result, value, isCommand = false) {
       try {
-        await navigator.clipboard.writeText(address);
+        await navigator.clipboard.writeText(value);
         result.textContent = t('コピーしました', 'Copied');
       } catch {
-        result.textContent = t('このアドレスをコピーしてください ', 'Copy this address manually ') + address;
+        result.textContent = isCommand
+          ? t('コマンドを選択してコピーしてください', 'Select the command and copy it manually')
+          : t('このアドレスをコピーしてください ', 'Copy this address manually ') + value;
       }
     }
-    one('#copy').onclick = () => copy('#copy', 'chrome://extensions');
+    one('#copy').onclick = () => copy(one('#copy-result'), 'chrome://extensions');
     one('#share').onclick = async () => {
       const url = location.href;
       if (navigator.share) {
@@ -1183,8 +1470,14 @@
           if (e.name === 'AbortError') return;
         }
       }
-      await copy('#share', url);
+      await copy(one('#share-result'), url);
     };
+    all('.command').forEach(button => {
+      const message = element('small');
+      message.setAttribute('role', 'status');
+      button.after(message);
+      button.onclick = () => copy(message, button.querySelector('code').textContent, true);
+    });
     language();
   </script>
 </body>
