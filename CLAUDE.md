@@ -22,7 +22,7 @@ v2〜v86 は実装済み。バージョン 2.0.5 の変更点と更新手順は 
 - サイドパネル: manager と同じコード (`src/manager`) の、狭い画面向けの表示。サイドバーの幅は変えられない
 
 ## 技術スタック
-- アイコンは Tabler Icons (outline) をローカル同梱 (CDN 禁止: MV3 の CSP とプライバシーのため)
+- アイコンは Keyline Icons (stroke、vendor/keyline/stroke.json) と GitHub マーク (Octicons) をローカル同梱 (CDN 禁止: MV3 の CSP とプライバシーのため)
 - テスト: Vitest の `node` と `jsdom` を使う。新規のテストは原則 `.test.ts` (Node)、DOM が必要なら `.dom.test.ts` または `.test.tsx` (jsdom) にする。既存の例外は `vitest.config.ts` の `jsdomTests` を参照。環境別に実行するときは `npm test -- --project node` または `npm test -- --project jsdom`。x.com の DOM は `test/fixtures/*.html` に固定して検証
 - 権限は最小: `storage`, `unlimitedStorage`, `sidePanel`、host `https://x.com/*` `https://twitter.com/*`。画像キャッシュ用の `https://pbs.twimg.com/*` と、AI エージェント連携 (MCP) 用の `nativeMessaging` は、利用者が許可したときだけ使う任意の権限。`tabs` の権限は使わない。リモートコード/外部通信は禁止 (例外は「守ること」の更新の確認だけ。`npm run release:check` が検査する)
 

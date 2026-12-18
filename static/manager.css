@@ -1,4 +1,4 @@
-@import url("icons/tabler-icons.min.css");
+@import url("icons/keyline.css");
 @import url("autocollect-dialog.css");
 :root{
   /* ポスト表示 (X 風カード) の列の上限幅。広い画面で横に伸びすぎて読みづらくならないよう、ここ 1 か所で調整する (設定画面と同じ 960px) */
@@ -161,7 +161,7 @@ h1{font-size:16px;font-weight:500;margin:0 0 var(--sp-1)}
 .sel{appearance:none;-webkit-appearance:none;position:relative;width:32px;height:32px;min-height:var(--h-control);margin:0;padding:0;border:0;flex:none;background:transparent;cursor:pointer}
 .sel::before{content:'';position:absolute;inset:7px;border:2px solid var(--text-secondary);border-radius:4px;background:var(--surface-2)}
 .sel:checked::before{background:var(--accent-strong);border-color:var(--accent-strong)}
-.sel:checked::after{content:'';position:absolute;inset:8px;background:#fff;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l4 4L19 6'/%3E%3C/svg%3E") center/contain no-repeat}
+.sel:checked::after{content:'';position:absolute;inset:8px;background:#fff;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12L9.66667 17L19 7'/%3E%3C/svg%3E") center/contain no-repeat}
 .layout-wide .sel{opacity:0}
 .layout-wide .post:hover .sel,.layout-wide .mini:hover .sel,.layout-wide .gc:hover .sel,.layout-wide .sel:focus-visible,.layout-wide .sel:checked,.layout-wide .rows.has-selection .sel{opacity:1}
 .row-actions{display:flex;gap:2px;margin-left:auto;align-items:center;flex:none}

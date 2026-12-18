@@ -8,9 +8,9 @@ import { crc32, extensionIdFromKey, idFromDoc, listZip, makeZip } from '../scrip
 import { bundledNotices } from '../scripts/notices.mjs';
 import {
   ALLOWED_NATIVE_HOST, ALLOWED_NETWORK_URLS, LOCALES, OPTIONAL_HOST_PERMISSIONS, OPTIONAL_PERMISSIONS,
-  REQUIRED_HOST_PERMISSIONS, REQUIRED_PERMISSIONS, checkCssFontsInZip, checkKeyId, checkLocales,
+  REQUIRED_HOST_PERMISSIONS, REQUIRED_PERMISSIONS, checkKeyId, checkLocales,
   checkManifestFilesInZip, checkMcpVersion, checkNativeMessaging, checkNoRemoteCode, checkPermissions,
-  checkReleaseNotes, checkVersion, cssFontUrls, manifestFiles,
+  checkReleaseNotes, checkVersion, manifestFiles,
 } from '../scripts/checks.mjs';
 
 const read = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8');
@@ -160,26 +160,12 @@ describe('v13-C-3: release checks', () => {
   it('manifest files are checked against the zip entries', () => {
     const files = manifestFiles(manifest);
     expect(files).toEqual(expect.arrayContaining(['brand/icon-128.png', 'popup.html', 'background.js', 'content.js', 'sidepanel.html']));
-    const names = ['manifest.json', '_locales/en/messages.json', 'brand/icon-16.png', 'brand/icon-32.png', 'brand/icon-48.png', 'brand/icon-128.png', 'popup.html', 'background.js', 'content.js', 'sidepanel.html', 'icons/tabler-icons.min.css', 'icons/fonts/a.woff2'];
+    const names = ['manifest.json', '_locales/en/messages.json', 'brand/icon-16.png', 'brand/icon-32.png', 'brand/icon-48.png', 'brand/icon-128.png', 'popup.html', 'background.js', 'content.js', 'sidepanel.html', 'icons/keyline.css'];
     expect(checkManifestFilesInZip(manifest, names)).toEqual([]);
+    expect(checkManifestFilesInZip(manifest, names.filter((n) => n !== 'icons/keyline.css'))).toHaveLength(1);
     expect(checkManifestFilesInZip(manifest, names.filter((n) => n !== 'brand/icon-48.png'))).toHaveLength(1);
     expect(checkManifestFilesInZip(manifest, [...names, 'content.js.map', 'node_modules/x/a.js'])).toHaveLength(2);
     expect(checkManifestFilesInZip(manifest, names.map((n) => `postshelf/${n}`))[0]).toContain('manifest.json'); // 直下に無い
-  });
-  it('finds the fonts that the icon CSS loads, without query strings or duplicates', () => {
-    const css = '@font-face{src:url("./fonts/a.core.woff2?h1") format("woff2")}'
-      + '@font-face{src:url(\'./fonts/a.text.woff2#x\'),url("./fonts/a.core.woff2?h2"),url(data:font/woff2;base64,AA)}';
-    expect(cssFontUrls(css)).toEqual(['fonts/a.core.woff2', 'fonts/a.text.woff2']);
-    expect(checkCssFontsInZip(css, ['icons/fonts/a.core.woff2', 'icons/fonts/a.text.woff2'])).toEqual([]);
-    expect(checkCssFontsInZip(css, ['icons/fonts/a.core.woff2'])).toHaveLength(1);
-    expect(checkCssFontsInZip('.ti{}', [])).toHaveLength(1);
-  });
-  it('every font the bundled Tabler Icons CSS loads exists in the package (Tabler 3.50 split the font)', () => {
-    const dir = 'node_modules/@tabler/icons-webfont/dist';
-    const fonts = cssFontUrls(read(`${dir}/tabler-icons.min.css`));
-    expect(fonts.length).toBeGreaterThan(0);
-    const present = new Set(readdirSync(resolve(process.cwd(), `${dir}/fonts`)).map((name) => `fonts/${name}`));
-    expect(fonts.filter((font) => !present.has(font))).toEqual([]);
   });
   it('the zip writer produces a valid archive (names, CRC, content)', async () => {
     const entries = [
@@ -204,12 +190,11 @@ describe('v13-C-3: release checks', () => {
     const notices = bundledNotices();
     const { packages } = JSON.parse(read('package-lock.json'));
     const preact = packages['node_modules/preact'].version;
-    const tabler = packages['node_modules/@tabler/icons-webfont'].version;
     expect(notices).toContain(`| Preact | ${preact} | MIT |`);
-    expect(notices).toContain(`| Tabler Icons (webfont, outline) | ${tabler} | MIT |`);
+    expect(notices).toContain(read('site/assets/keyline-LICENSE.txt').trim());
     expect(notices).not.toContain('package-lock.json');
   });
-  it.each(['preact', '@tabler/icons-webfont'])('bundled notices include the current license of %s', (name) => {
+  it.each(['preact'])('bundled notices include the current license of %s', (name) => {
     const normalize = (text: string) => text.trim().replace(/\s+/g, ' ');
     const license = read(`node_modules/${name}/LICENSE`);
     expect(normalize(bundledNotices())).toContain(normalize(license));

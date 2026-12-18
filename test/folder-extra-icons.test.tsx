@@ -76,9 +76,9 @@ it('creates a new folder with its drafted extra icon only on Create',async()=>{
   expect(create).toHaveBeenCalledExactlyOnceWith({name:'Sample new icon',icon:'ti-rocket',color:undefined});
   expect((await storage.listFolders()).find(f=>f.name==='Sample new icon')?.icon).toBe('ti-rocket');
 });
-it('uses only icons available in the bundled Tabler font',()=>{
-  const css=readFileSync('node_modules/@tabler/icons-webfont/dist/tabler-icons.min.css','utf8');
-  for(const icon of extra)expect(css).toContain(`.${icon}:before`);
+it('uses only icons available in the bundled Keyline set', () => {
+  const icons = JSON.parse(readFileSync('vendor/keyline/stroke.json', 'utf8'));
+  for (const icon of extra) expect(icons[icon].svg).toContain('<svg');
 });
 it('defines a nine-column grid and a dashed More button inside the editor',async()=>{
   await mount(); await click(more());
