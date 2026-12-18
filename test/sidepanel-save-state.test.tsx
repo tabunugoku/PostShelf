@@ -4,7 +4,7 @@ import { render } from 'preact';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { installChromeMock, installPanelMock } from './chrome-mock';
 import { App } from '../src/manager/App';
-import { createFolder, getBookmark, noteAccount, setAccountScope } from '../src/shared/storage';
+import { createFolder, getBookmark, noteAccount, setAccountScope, setArchived, setBookmarkFolders } from '../src/shared/storage';
 
 const flush = (ms = 30) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
 const tick = (ms = 10) => new Promise<void>((r) => setTimeout(r, ms));
@@ -50,6 +50,27 @@ describe('v35-D: the side panel save state is per post', () => {
     await act(() => void render(<App surface="sidepanel" />, $('#app')));
     for (let i = 0; i < 3; i++) await flush(60);
   };
+
+  it('表示中のポストを別画面でアーカイブすると保存先のチップが消える', async () => {
+    tabs(0);
+    const folder = await createFolder({ name: 'Sample' });
+    await setBookmarkFolders('1111', [folder.id], snap('1111'));
+    await mount();
+    expect($$('.ap-chip')).toHaveLength(1);
+    await act(async () => {
+      await setArchived(['1111'], true);
+    });
+    await flush();
+    expect($$('.ap-chip')).toHaveLength(0);
+    expect($$('.ap-del')).toHaveLength(0);
+    await act(async () => {
+      await setArchived(['1111'], false);
+    });
+    await flush();
+    // 一覧の更新後に、表示中のタブからポストを読み直す。
+    await flush();
+    expect($('.ap-chip').getAttribute('aria-pressed')).toBe('false');
+  });
 
   it('switching to another (unsaved) post while saving: the first post keeps its folder and the second post is not written', async () => {
     const dev = await createFolder({ name: 'Dev' });

@@ -1,10 +1,12 @@
 import { ALL_FOLDER_ID, INBOX_ID, type Bookmark } from './models';
 import { foldText } from './fold';
 
-export type SortKey = 'savedDesc' | 'savedAsc' | 'postedDesc' | 'postedAsc';
+export type SortKey = 'savedDesc' | 'savedAsc' | 'postedDesc' | 'postedAsc' | 'archivedDesc';
 
 /** スマートビュー「直近 7 日」。保存データには無い仮想の絞り込み */
 export const RECENT_ID = '@recent';
+/** 所属先に指定できないアーカイブ専用の仮想ビュー */
+export const ARCHIVE_ID = '@archive';
 export const RECENT_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface Filters {
@@ -59,6 +61,8 @@ export function inView(
   now = Date.now(),
   descendantsOf?: DescendantsOf,
 ): boolean {
+  if (folderId === ARCHIVE_ID) return b.archived === true;
+  if (b.archived) return false;
   if (folderId === ALL_FOLDER_ID) return true;
   if (folderId === RECENT_ID) return b.savedAt >= now - RECENT_MS;
   if (!b.folderIds.includes(folderId)) return false;
@@ -118,9 +122,11 @@ const sortedCache = new WeakMap<Bookmark[], SortedCache>();
 const sortKeyOf = (sort: SortKey): ((b: Bookmark) => number) =>
   sort === 'postedDesc' || sort === 'postedAsc' ? posted : savedAtOf;
 
+const archivedAtOf = (b: Bookmark) => b.archivedAt ?? b.savedAt;
+
 /** all を sort で並べ替えた配列。同じ all と sort なら、中身が変わっていない限り前回の結果を使い回す (安定ソート) */
 function sortedAll(all: Bookmark[], sort: SortKey): Bookmark[] {
-  const keyOf = sortKeyOf(sort);
+  const keyOf = sort === 'archivedDesc' ? archivedAtOf : sortKeyOf(sort);
   const hit = sortedCache.get(all);
   if (hit && hit.sort === sort && hit.source.length === all.length && hit.sorted.length === all.length) {
     let intact = true;
@@ -132,7 +138,7 @@ function sortedAll(all: Bookmark[], sort: SortKey): Bookmark[] {
     }
     if (intact) return hit.sorted;
   }
-  const direction = sort === 'savedDesc' || sort === 'postedDesc' ? -1 : 1;
+  const direction = sort.endsWith('Desc') ? -1 : 1;
   const entries = all.map((bookmark) => ({ bookmark, key: keyOf(bookmark) }));
   entries.sort((a, b) => direction * (a.key - b.key));
   const sorted = entries.map((e) => e.bookmark);
@@ -184,20 +190,25 @@ export function countFolders(
   all: Bookmark[],
   descendantsOf?: DescendantsOf,
 ): Map<string, number> {
-  const counts = new Map<string, number>([[ALL_FOLDER_ID, all.length]]);
+  const counts = new Map<string, number>([[ALL_FOLDER_ID, 0]]);
   const bump = (id: string) => counts.set(id, (counts.get(id) ?? 0) + 1);
   for (const bookmark of all) {
+    if (bookmark.archived) {
+      bump(ARCHIVE_ID);
+      continue;
+    }
+    bump(ALL_FOLDER_ID);
     const ids = bookmark.folderIds;
     // 所属が 1 つなら、重複の除去も、ほかの所属先との照合も要らない
     if (ids.length === 1) {
       const id = ids[0];
-      if (id === ALL_FOLDER_ID || id === RECENT_ID) continue;
+      if (id === ALL_FOLDER_ID || id === RECENT_ID || id === ARCHIVE_ID) continue;
       const descendants = id === INBOX_ID ? undefined : descendantsOf?.get(id);
       if (!descendants || !descendants.has(id)) bump(id);
       continue;
     }
     for (const id of new Set(ids)) {
-      if (id === ALL_FOLDER_ID || id === RECENT_ID) continue;
+      if (id === ALL_FOLDER_ID || id === RECENT_ID || id === ARCHIVE_ID) continue;
       // 時刻に依存する「直近 7 日」は除外済み。所属は id に含まれるので、inView と同じく、子孫のどれかを持てば数えない
       if (id === INBOX_ID) {
         bump(id);

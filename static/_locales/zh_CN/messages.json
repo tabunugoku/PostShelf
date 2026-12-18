@@ -11,6 +11,43 @@
   "allFolderName": {
     "message": "全部"
   },
+  "archiveName": {
+    "message": "归档"
+  },
+  "archivePost": {
+    "message": "归档"
+  },
+  "unarchivePost": {
+    "message": "取消归档并移至未分类"
+  },
+  "archivedCount": {
+    "message": "已归档 $COUNT$ 条",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "unarchivedCount": {
+    "message": "已将 $COUNT$ 条移至未分类",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "sortArchivedDesc": {
+    "message": "最近归档优先"
+  },
+  "archivedHint": {
+    "message": "已归档。要添加到文件夹，请先在管理页面的“归档”中取消归档。"
+  },
+  "mcpAllowArchive": {
+    "message": "允许 AI 智能体归档和取消归档"
+  },
+  "mcpAllowArchiveDesc": {
+    "message": "归档会从所有文件夹中移除帖子。取消归档会将其移至未分类。"
+  },
   "inboxName": {
     "message": "未分类"
   },

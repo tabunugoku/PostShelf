@@ -220,14 +220,14 @@ export async function openPopover(article: Element, anchor: HTMLElement): Promis
   try {
     return await buildPopover(article, anchor);
   } catch {
-    return openErrorPopover(article, anchor, tweetId);
+    return openMessagePopover(article, anchor, tweetId, t('errorStorage'));
   } finally {
     opening = false;
   }
 }
 
-/** 保存データを読めなかったとき、同じ位置に失敗の表示だけの小さなポップオーバーを出す。閉じ方は通常のものと同じ (installGlobalHandlers) */
-function openErrorPopover(article: Element, anchor: HTMLElement, tweetId: string | null): HTMLElement {
+/** フォルダを選択できない理由を通常のポップオーバーと同じ位置に表示する */
+function openMessagePopover(article: Element, anchor: HTMLElement, tweetId: string | null, message: string): HTMLElement {
   closePopovers();
   const th = xTheme();
   const pop = document.createElement('div');
@@ -251,7 +251,7 @@ function openErrorPopover(article: Element, anchor: HTMLElement, tweetId: string
     font:14px/1.5 ${FONT_STACK};
     overflow-wrap:anywhere
   `;
-  pop.textContent = t('errorStorage');
+  pop.textContent = message;
   pop.addEventListener('click', (e) => e.stopPropagation());
   document.body.append(pop);
   trackPopover(pop, article, anchor, tweetId);
@@ -271,6 +271,7 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
     getSettings(),
   ]);
   const existing = resolvedState?.bookmark;
+  if (existing?.archived) return openMessagePopover(article, anchor, tweetId, t('archivedHint'));
   const folders = allFolders.filter((f) => !isBuiltinFolder(f.id));
   const owner = Symbol('popover');
   const queueKey = `${account?.id ?? ''}:${tweetId}`;
@@ -397,6 +398,10 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
         isSaved = false;
         showUnsave(false);
         rebuildSelection();
+        return;
+      }
+      if (saved.bookmark.archived) {
+        openMessagePopover(article, anchor, tweetId, t('archivedHint'));
         return;
       }
       committedFolders = [...saved.bookmark.folderIds];

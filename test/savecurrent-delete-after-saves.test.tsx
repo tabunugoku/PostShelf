@@ -40,7 +40,7 @@ async function mount() {
 it('waits for all queued saves before deleting and does not save the deleted post again', async () => {
   const saving = deferred();
   vi.mocked(active.requestNativeSync).mockImplementation(async (_tab, _id, want) => { if (want) await saving.promise; });
-  const remove = vi.spyOn(storage, 'removeBookmark');
+  const remove = vi.spyOn(storage, 'removeBookmarkChecked');
   const save = vi.spyOn(storage, 'setBookmarkFolders');
   await mount();
   await click('.ap-chip');
@@ -64,10 +64,14 @@ it.each(['success', 'failure'])('does not overwrite the new post after deletion 
   await storage.setBookmarkFolders('111', [folder.id], snap('111'));
   await storage.setBookmarkFolders('222', [folder.id], snap('222'));
   const deleting = deferred();
-  const original = storage.removeBookmark;
-  vi.spyOn(storage, 'removeBookmark').mockImplementation(async (id) => { await deleting.promise; await original(id); });
+  const original = storage.removeBookmarkChecked;
+  const remove = vi.spyOn(storage, 'removeBookmarkChecked').mockImplementation(async (id) => {
+    await deleting.promise;
+    return original(id);
+  });
   await mount();
   await click('.ap-del');
+  expect(remove).toHaveBeenCalledWith('111');
   await act(() => void go({ tabId: 1, tweetId: '222' }));
   await flush();
   if (outcome === 'success') deleting.resolve();

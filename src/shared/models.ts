@@ -85,6 +85,9 @@ export interface Bookmark {
   accountId: string;
   tweetId: string;
   folderIds: string[];
+  /** アーカイブ中だけ所属を空にし、保存日時とは別に操作日時を持つ */
+  archived?: boolean;
+  archivedAt?: number;
   savedAt: number;
   snapshot: Snapshot;
 }

@@ -11,6 +11,43 @@
   "allFolderName": {
     "message": "Tous"
   },
+  "archiveName": {
+    "message": "Archives"
+  },
+  "archivePost": {
+    "message": "Archiver"
+  },
+  "unarchivePost": {
+    "message": "Désarchiver et déplacer vers Non classés"
+  },
+  "archivedCount": {
+    "message": "Éléments archivés : $COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "unarchivedCount": {
+    "message": "Éléments déplacés vers Non classés : $COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "sortArchivedDesc": {
+    "message": "Derniers éléments archivés"
+  },
+  "archivedHint": {
+    "message": "Pour ajouter ce post à un dossier, désarchivez-le dans les archives du gestionnaire."
+  },
+  "mcpAllowArchive": {
+    "message": "Autoriser les agents IA à archiver et désarchiver des posts"
+  },
+  "mcpAllowArchiveDesc": {
+    "message": "L’archivage retire les posts de tous les dossiers. Le désarchivage les déplace vers Non classés."
+  },
   "inboxName": {
     "message": "Non classés"
   },

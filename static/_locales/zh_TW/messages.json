@@ -11,6 +11,43 @@
   "allFolderName": {
     "message": "全部"
   },
+  "archiveName": {
+    "message": "封存"
+  },
+  "archivePost": {
+    "message": "封存"
+  },
+  "unarchivePost": {
+    "message": "取消封存並移至未分類"
+  },
+  "archivedCount": {
+    "message": "已封存 $COUNT$ 則",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "unarchivedCount": {
+    "message": "已將 $COUNT$ 則移至未分類",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "sortArchivedDesc": {
+    "message": "最近封存優先"
+  },
+  "archivedHint": {
+    "message": "已封存。若要加入資料夾，請先在管理頁面的「封存」中取消封存。"
+  },
+  "mcpAllowArchive": {
+    "message": "允許 AI 代理程式封存及取消封存"
+  },
+  "mcpAllowArchiveDesc": {
+    "message": "封存會將貼文從所有資料夾移除。取消封存會移至未分類。"
+  },
   "inboxName": {
     "message": "未分類"
   },

@@ -24,6 +24,8 @@ export function BulkMenu(props: {
   folders: Folder[];
   bookmarks: Bookmark[];
   onConfirm: (addIds: string[], removeIds: string[]) => Promise<boolean>;
+  archived?: boolean;
+  onArchive?: () => void;
   onDelete: () => void;
   onSelectAll: () => void;
   allSelected: boolean;
@@ -121,7 +123,21 @@ export function BulkMenu(props: {
         fitHeight={view === 'folders'}
       >
         {view === 'main' ? <>
-          <button class="menu-item" onClick={folders}><Icon name="ti-folder-plus" /> {t('changeFolder')}</button>
+          {!props.archived && (
+            <button class="menu-item" onClick={folders}><Icon name="ti-folder-plus" /> {t('changeFolder')}</button>
+          )}
+          {props.onArchive && (
+            <button
+              class="menu-item"
+              onClick={() => {
+                close();
+                props.onArchive?.();
+              }}
+            >
+              <Icon name={props.archived ? 'ti-archive-off' : 'ti-archive'} />
+              {t(props.archived ? 'unarchivePost' : 'archivePost')}
+            </button>
+          )}
           <button class="menu-item danger-text" onClick={() => { close(); props.onDelete(); }}><Icon name="ti-trash" /> {t('delete')}</button>
           <button class="menu-item" disabled={props.allSelected} onClick={() => { close(); props.onSelectAll(); }}><Icon name="ti-checks" /> {t('selectAll')}</button>
           <button class="menu-item" onClick={() => { close(); props.onClear(); }}><Icon name="ti-x" /> {t('clearSelection')}</button>

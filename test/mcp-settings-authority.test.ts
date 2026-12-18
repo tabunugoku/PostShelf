@@ -9,6 +9,16 @@ beforeEach(() => {
 });
 
 describe('MCP 設定の正 (mcpSettings)', () => {
+  it('アーカイブは正本で明示した true だけを許可する', async () => {
+    data.settings = { mcpAllowArchive: true };
+    expect((await getSettings()).mcpAllowArchive).toBe(false);
+    data.mcpSettings = { mcpAllowWrite: true, mcpAllowArchive: 'true' };
+    expect((await getSettings()).mcpAllowArchive).toBe(false);
+    await updateSettings({ mcpAllowArchive: true });
+    data.settings = {};
+    expect((await getSettings()).mcpAllowArchive).toBe(true);
+  });
+
   it('古い settings が書かれても、mcpSettings の MCP 項目は巻き戻らない (最近使ったフォルダの更新の競合)', async () => {
     await updateSettings({ mcpBridge: true, mcpAllowWrite: true, mcpPort: 17400 });
     // 別の文脈が、MCP 項目が古い (false) まま settings を丸ごと書いた

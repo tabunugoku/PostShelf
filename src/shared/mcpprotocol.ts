@@ -22,7 +22,7 @@ export const MCP_MAX_PORT = 65535;
 export const MCP_SEARCH_DEFAULT_LIMIT = 50;
 export const MCP_SEARCH_MAX_LIMIT = 200;
 
-/** 書き込みツール (`add_to_folders` / `remove_from_folders`) で 1 回に扱えるポスト数の上限 */
+/** 書き込みツールで 1 回に扱えるポスト数の上限 */
 export const MCP_WRITE_MAX_POSTS = 500;
 
 /** ホスト → 拡張の 1 RPC 要求のタイムアウト (ms) */
@@ -62,6 +62,7 @@ export interface McpFolderSummary {
 export interface McpSearchPostsParams {
   accountId?: string;
   folderId?: string;
+  archiveStatus?: 'active' | 'archived' | 'all';
   query?: string;
   author?: string;
   since?: string;
@@ -77,6 +78,8 @@ export interface McpPostSummary {
   tweetId: string;
   folderIds: string[];
   savedAt: number;
+  archived: boolean;
+  archivedAt?: number;
   text: string;
   author: string;
   handle: string;
@@ -123,6 +126,8 @@ export interface McpPostDetail {
   tweetId: string;
   folderIds: string[];
   savedAt: number;
+  archived: boolean;
+  archivedAt?: number;
   snapshot: {
     text: string;
     author: string;
@@ -150,15 +155,19 @@ export interface McpCreateFolderParams {
   color?: string;
 }
 
-/** `add_to_folders` / `remove_from_folders` の入力パラメータ */
-export interface McpChangeFoldersParams {
+/** アーカイブと解除の対象 */
+export interface McpChangeArchiveParams {
   accountId: string;
   tweetIds: string[];
+}
+
+/** フォルダ分けの対象と所属先 */
+export interface McpChangeFoldersParams extends McpChangeArchiveParams {
   folderIds: string[];
 }
 
-/** `add_to_folders` / `remove_from_folders` の戻り値 */
-export interface McpChangeFoldersResult {
+/** フォルダ分け・アーカイブ・解除の結果 */
+export interface McpChangePostsResult {
   updated: number;
   missingTweetIds: string[];
 }
@@ -197,13 +206,21 @@ export interface McpRpcMap {
     params: McpCreateFolderParams;
     result: { folder: McpFolderSummary };
   };
+  archive_posts: {
+    params: McpChangeArchiveParams;
+    result: McpChangePostsResult;
+  };
+  unarchive_posts: {
+    params: McpChangeArchiveParams;
+    result: McpChangePostsResult;
+  };
   add_to_folders: {
     params: McpChangeFoldersParams;
-    result: McpChangeFoldersResult;
+    result: McpChangePostsResult;
   };
   remove_from_folders: {
     params: McpChangeFoldersParams;
-    result: McpChangeFoldersResult;
+    result: McpChangePostsResult;
   };
 }
 

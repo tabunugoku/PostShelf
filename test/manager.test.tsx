@@ -3,6 +3,7 @@ import { act } from 'preact/test-utils';
 import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { installChromeMock } from './chrome-mock';
+import { t } from '../src/shared/strings';
 import { App } from '../src/manager/App';
 import { MIME_FOLDER, MIME_POSTS } from '../src/manager/selection';
 import { createFolder, getBookmark, listBookmarks, listFolders, setBookmarkFolders } from '../src/shared/storage';
@@ -332,8 +333,8 @@ describe('v7 manager layout', () => {
     expect(css).toMatch(/\.view-grid\{display:grid;grid-template-columns:repeat\(auto-fill,minmax\(\d+px,1fr\)\);grid-auto-rows:1fr/);
   });
 
-  it('hover actions exist on every card: change folders / open original / delete', () => {
+  it('hover actions exist on every card: change folders / open original / archive / delete', () => {
     const acts = $$('[data-row="4"] .row-actions .icon-btn');
-    expect(acts.map((x) => x.getAttribute('aria-label') ?? x.getAttribute('title'))).toEqual(['フォルダを変更', 'X で開く', 'PostShelf から削除']);
+    expect(acts.map((x) => x.getAttribute('aria-label') ?? x.getAttribute('title'))).toEqual(['フォルダを変更', 'X で開く', t('archivePost'), 'PostShelf から削除']);
   });
 });

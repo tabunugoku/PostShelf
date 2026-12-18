@@ -61,7 +61,7 @@ it('prevents a second confirmation while the bulk save is pending',async()=>{
 });
 it('returns to the main menu and retains the four actions without unused translations',async()=>{
   await mount(); await click(byText(t('back')));
-  expect([...document.querySelectorAll('.menu-bulk .menu-item')].map(b=>b.textContent?.trim())).toEqual([t('changeFolder'),t('delete'),t('selectAll'),t('clearSelection')]);
+  expect([...document.querySelectorAll('.menu-bulk .menu-item')].map(b=>b.textContent?.trim())).toEqual([t('changeFolder'),t('archivePost'),t('delete'),t('selectAll'),t('clearSelection')]);
   for(const locale of ['ja','en','zh_CN','zh_TW','ko','es','pt_BR','fr']){
     const d=JSON.parse(readFileSync('static/_locales/'+locale+'/messages.json','utf8')); expect(d.bulkAdd).toBeUndefined();expect(d.bulkRemove).toBeUndefined();
   }

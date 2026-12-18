@@ -181,7 +181,7 @@ describe('HTTP の入口 (実際の接続)', () => {
   it('すべての公開スキーマで余分なキーを拒否する', async () => {
     const response = await rpc(harness, 'tools/list', {});
     const { tools } = JSON.parse(response.body).result;
-    expect(tools).toHaveLength(7);
+    expect(tools).toHaveLength(9);
     for (const tool of tools) {
       expect(tool.inputSchema.additionalProperties, tool.name).toBe(false);
     }
@@ -222,6 +222,8 @@ describe('ツールの呼び出し', () => {
           return { ok: true, result: { post: { accountId: 'acc-me', tweetId: '1001', folderIds: [], savedAt: 1, snapshot: { text: '架空の本文', author: 'テスト', handle: '@me', media: [], url: 'https://x.com/me/status/1001' } } } };
         case 'create_folder':
           return { ok: true, result: { folder: FAKE_FOLDER } };
+        case 'archive_posts':
+        case 'unarchive_posts':
         case 'add_to_folders':
         case 'remove_from_folders':
           return { ok: true, result: { updated: 1, missingTweetIds: [] } };
@@ -287,6 +289,25 @@ describe('ツールの呼び出し', () => {
     const result = await callTool(harness, 'create_folder', { accountId: 'acc-me', name: '参考', parentId: 'f-0' });
     expect(result.isError).toBe(false);
     expect(seen.at(-1)?.params).toEqual({ accountId: 'acc-me', name: '参考', parentId: 'f-0' });
+  });
+
+  it.each(['archive_posts', 'unarchive_posts'])('%s は対象の ID と件数を検査する', async (name) => {
+    const params = { accountId: 'acc-me', tweetIds: Array.from({ length: 500 }, (_, i) => String(i)) };
+    expect((await callTool(harness, name, params)).isError).toBe(false);
+    expect(seen.at(-1)).toMatchObject({ method: name, params });
+    const count = seen.length;
+    for (const tweetIds of [[], ['bad:id'], [...params.tweetIds, '500']]) {
+      expect((await callTool(harness, name, { ...params, tweetIds })).isError).toBe(true);
+    }
+    expect(seen).toHaveLength(count);
+  });
+
+  it('search_posts の archiveStatus は指定の 3 値だけを通す', async () => {
+    for (const archiveStatus of ['active', 'archived', 'all']) {
+      expect((await callTool(harness, 'search_posts', { archiveStatus })).isError).toBe(false);
+      expect(seen.at(-1)).toMatchObject({ params: { archiveStatus } });
+    }
+    expect((await callTool(harness, 'search_posts', { archiveStatus: 'other' })).isError).toBe(true);
   });
 
   it('add_to_folders は 500 件まで通し、501 件は拒否する', async () => {

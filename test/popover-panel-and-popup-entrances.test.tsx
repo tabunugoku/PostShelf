@@ -12,7 +12,7 @@ import { createFolderPicker, FILTER_MIN_FOLDERS, RECENT_MIN_FOLDERS } from '../s
 import { AutoCollectPanel, resetCollapsed } from '../src/content/autocollectPanel';
 import type { AutoCollector, CollectState } from '../src/content/autocollect';
 import { App } from '../src/manager/App';
-import { createFolder, getBookmark, noteAccount, setAccountScope, setBookmarkFolders } from '../src/shared/storage';
+import { createFolder, getBookmark, noteAccount, setAccountScope, setArchived, setBookmarkFolders } from '../src/shared/storage';
 import { RECENT_FOLDERS, getSettings, pushRecentFolders, updateSettings } from '../src/shared/settings';
 import { INBOX_ID } from '../src/shared/models';
 
@@ -41,6 +41,29 @@ describe('v28-A: the x.com save popover', () => {
     setCurrentAccount({ id: 'me', handle: 'me', lastSeenAt: 0 });
     setAccountScope('me');
     document.body.innerHTML = html;
+  });
+
+  it('アーカイブ中はフォルダ選択を出さず管理画面での解除を案内する', async () => {
+    await setBookmarkFolders('1234567890', [], {
+      text: 'サンプル', author: 'Sample', handle: '@sample_a', media: [], url: 'https://x.com/sample_a/status/1234567890',
+    });
+    await setArchived(['1234567890'], true);
+    const pop = await open();
+    expect(pop.textContent).toContain('アーカイブ済み');
+    expect(pop.querySelector('input')).toBeNull();
+    pop.remove();
+  });
+
+  it('開いた後にアーカイブされたポストを古い削除ボタンで消さない', async () => {
+    await setBookmarkFolders('1234567890', [], {
+      text: 'サンプル', author: 'Sample', handle: '@sample_a', media: [], url: 'https://x.com/sample_a/status/1234567890',
+    });
+    const pop = await open();
+    await setArchived(['1234567890'], true);
+    pop.querySelector<HTMLButtonElement>('button[aria-label="PostShelf から削除"]')!.click();
+    await tick();
+    expect((await getBookmark('1234567890'))?.archived).toBe(true);
+    expect($('.postshelf-popover').textContent).toContain('アーカイブ済み');
   });
 
   it('delete: no confirmation, removes the save and closes; side panel: sends the request and closes; both have aria-label and title', async () => {

@@ -38,12 +38,14 @@ function Popup() {
       if (mine !== generation) return;
       setAccount(last);
       setAccountScope(last?.id ?? UNKNOWN_ACCOUNT_ID);
-      const [b, f] = await Promise.all([listBookmarks(), listFolders()]);
+      const [all, f] = await Promise.all([listBookmarks(), listFolders()]);
       if (mine !== generation) return;
-      setCounts({ posts: b.length, inbox: countFolder(b, INBOX_ID, Date.now()) }); // 管理画面の左のメニューの「未分類」と同じ関数で数える
+      let posts = 0;
       setFolders(f);
       const newest: Bookmark[] = [];
-      for (const bookmark of b) {
+      for (const bookmark of all) {
+        if (bookmark.archived) continue;
+        posts++;
         // 同時刻は先に読んだものを優先し、安定な並べ替えと同じ順番にする。
         const index = newest.findIndex((item) => bookmark.savedAt > item.savedAt);
         if (index < 0) {
@@ -53,6 +55,7 @@ function Popup() {
           if (newest.length > 3) newest.pop();
         }
       }
+      setCounts({ posts, inbox: countFolder(all, INBOX_ID) });
       setRecent(newest);
       setFailed(false);
       } catch {

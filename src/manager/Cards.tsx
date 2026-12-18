@@ -60,6 +60,7 @@ export interface CardProps {
   onFocus: () => void;
   onRemoveFromFolder: (folderId: string) => void;
   onTogglePicker: () => void;
+  onArchive?: () => void;
   onDelete: () => void;
   onDragStart: (e: DragEvent) => void;
   /** 画像をクリック (index は 0 始まり)。ビューアを開く */
@@ -104,6 +105,21 @@ function Actions(props: CardProps) {
   const { b } = props;
   const s = b.snapshot;
   const [more, setMore] = useState(false);
+  const archiveLabel = t(b.archived ? 'unarchivePost' : 'archivePost');
+  const archiveAction = props.onArchive && (
+    <button
+      class={props.compact ? 'menu-item' : 'icon-btn'}
+      title={archiveLabel}
+      aria-label={archiveLabel}
+      onClick={() => {
+        setMore(false);
+        props.onArchive?.();
+      }}
+    >
+      <Icon name={b.archived ? 'ti-archive-off' : 'ti-archive'} />
+      {props.compact && archiveLabel}
+    </button>
+  );
   if (props.compact) {
     return (
       <span class="row-actions compact">
@@ -113,36 +129,54 @@ function Actions(props: CardProps) {
           </button>
           {more && (
             <Dropdown fixed onClose={() => setMore(false)} label={t('cardMenu')} class="menu-card">
-              <button class="menu-item" onClick={() => { setMore(false); props.onTogglePicker(); }}>
-                <Icon name="ti-folder-plus" /> {t('changeFolder')}
-              </button>
+              {!b.archived && (
+                <button
+                  class="menu-item"
+                  onClick={() => {
+                    setMore(false);
+                    props.onTogglePicker();
+                  }}
+                >
+                  <Icon name="ti-folder-plus" /> {t('changeFolder')}
+                </button>
+              )}
               <a class="menu-item" href={s.url} target="_blank" rel="noopener noreferrer" onClick={() => setMore(false)}>
                 <Icon name="ti-external-link" /> {t('openOnX')}
               </a>
               <button class="menu-item" onClick={() => { setMore(false); props.onSelect(false); }}>
                 <Icon name="ti-checkbox" /> {t('selectMode')}
               </button>
+              {archiveAction}
               <button class="menu-item danger-text" onClick={() => { setMore(false); props.onDelete(); }}>
                 <Icon name="ti-trash" /> {t('deletePost')}
               </button>
             </Dropdown>
           )}
-          {props.pickerNode}
+          {!b.archived && props.pickerNode}
         </span>
       </span>
     );
   }
   return (
     <span class="row-actions">
-      <span class="menu-anchor">
-        <button class="icon-btn" aria-label={t('changeFolder')} title={t('changeFolder')} aria-expanded={props.pickerOpen} onClick={props.onTogglePicker}>
-          <Icon name="ti-folder-plus" />
-        </button>
-        {props.pickerNode}
-      </span>
+      {!b.archived && (
+        <span class="menu-anchor">
+          <button
+            class="icon-btn"
+            aria-label={t('changeFolder')}
+            title={t('changeFolder')}
+            aria-expanded={props.pickerOpen}
+            onClick={props.onTogglePicker}
+          >
+            <Icon name="ti-folder-plus" />
+          </button>
+          {props.pickerNode}
+        </span>
+      )}
       <a class="icon-btn" href={s.url} target="_blank" rel="noopener noreferrer" title={t('openOnX')} aria-label={t('openOnX')}>
         <Icon name="ti-external-link" />
       </a>
+      {archiveAction}
       <button class="icon-btn" aria-label={t('deletePost')} title={t('deletePost')} onClick={props.onDelete}>
         <Icon name="ti-trash" />
       </button>
@@ -245,6 +279,7 @@ function FolderChips(props: {
   removable: boolean;
   onRemove: (id: string) => void;
 }) {
+  if (props.b.archived) return null;
   const folders = props.folders ?? props.b.folderIds.map(props.folderOf).filter((f): f is Folder => !!f);
   const members = props.leafMembers
     ? props.leafMembers(props.b.folderIds)
@@ -264,12 +299,13 @@ export interface RowHandlers {
   focus(id: string): void;
   removeFromFolder(id: string, folderId: string): void;
   togglePicker(id: string): void;
+  archive?(id: string): void;
   del(id: string): void;
   dragStart(id: string, e: DragEvent): void;
   openImage(id: string, index: number): void;
   openVideo(id: string): void;
 }
-type HandlerKeys = 'onSelect' | 'onFocus' | 'onRemoveFromFolder' | 'onTogglePicker' | 'onDelete' | 'onDragStart' | 'onOpenImage' | 'onOpenVideo';
+type HandlerKeys = 'onSelect' | 'onFocus' | 'onRemoveFromFolder' | 'onTogglePicker' | 'onArchive' | 'onDelete' | 'onDragStart' | 'onOpenImage' | 'onOpenVideo';
 export type CardOuterProps = Omit<CardProps, HandlerKeys> & { h: RowHandlers };
 
 /**
@@ -299,6 +335,7 @@ function CardView(outer: CardOuterProps) {
     onFocus: () => h.focus(id),
     onRemoveFromFolder: (fid) => h.removeFromFolder(id, fid),
     onTogglePicker: () => h.togglePicker(id),
+    onArchive: h.archive && (() => h.archive?.(id)),
     onDelete: () => h.del(id),
     onDragStart: (e) => h.dragStart(id, e),
     onOpenImage: (index) => hasMedia && h.openImage(id, index),
@@ -325,8 +362,8 @@ function CardView(outer: CardOuterProps) {
     class: cls,
     role: 'listitem',
     tabIndex: props.tabbable ? 0 : -1,
-    draggable: !compact,
-    onDragStart: props.onDragStart,
+    draggable: !compact && !b.archived,
+    onDragStart: b.archived ? undefined : props.onDragStart,
     onFocus: props.onFocus,
     ...(compact ? long : {}),
   } as JSX.HTMLAttributes<HTMLElement>;

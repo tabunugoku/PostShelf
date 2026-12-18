@@ -13,7 +13,10 @@
 - 取り込み時の検証 (**v65**): `icon` が候補 (`ICONS`) に無ければ既定の `ti-folder` にし、`color` が許可リストに無ければ外す。CSS に入る値なので。フォルダ自体は取り込む (`cleanFolderLook`)
 
 ## `bm:<accountId>:<tweetId>`: Bookmark (1 件ずつのキー)
-`{ accountId, tweetId, folderIds, savedAt, snapshot }`
+`{ accountId, tweetId, folderIds, savedAt, snapshot, archived?, archivedAt? }`
+- **v90** アーカイブ中は `archived: true`、`archivedAt` は操作時刻（Unix ミリ秒）、`folderIds: []`。通常は両項目を省略する。保存日時は変えない。
+- 専用ビュー `@archive` だけに表示する。解除時は未分類に戻す。操作直後の取り消しでは残存する元の所属を復元する。X から再取り込みしても解除しない。JSON バックアップはアーカイブも含み、同じキーは従来どおり取り込み側の状態を使う。
+- アカウントを統合するとき、同じ投稿が両方にあれば通常状態を優先して所属を残す。両方がアーカイブ済みなら新しい方のアーカイブ日時を採用する。
 - **v83**: 1 件ごとに `bm:<accountId>:<tweetId>` のキーへ保存する。値の `Bookmark` の型は変わらない。同じポストを別アカウントで保存すると別のキーになる
 - キーの一覧は Chrome 130 以降の `chrome.storage.local.getKeys()` で読み、`bm:` または `bm:<accountId>:` で絞る。目次のキーは持たない。更新は変わったポストのキーだけを保存する
 - `folderIds` が空になる操作 (manager の「フォルダから外す」) では、ポストを消さず `['inbox']` に移す。削除は明示的な「削除」だけ
@@ -54,7 +57,7 @@
 - **v46**: `triageKeyMode` (`'auto' | 'manual'`)、`triageKeyFolders` (手動の数字キー 1〜9 に入れるフォルダの ID。最大 9 件。空きは `''` で、後ろを詰めない)、`folderTreeCollapsed` (たたんだ親の ID)、`sidebarWidth` (タブの管理画面のサイドバーの幅 px。初期値 240、180 以上)。いずれも端末ごとで、設定の初期化の対象
 - **v24 / v43**: `fullText` (長いポストの全文を取得する。既定オン。無ければオンとして扱う)、`fullTextSpeed` (`'slow'` = 既定、4〜8 秒・1 タブ / `'standard'` = 2〜5 秒・同時に 1〜5 タブ)、`fullTextTabs` (`1 | 2 | 3 | 4 | 5`。「標準」のときだけ使う)。いずれも設定の初期化の対象
 - `triageMulti` (仕分けで複数のフォルダを選び、Enter で確定する。既定オフ)、`showInAncestors` (親・祖先のフォルダにも表示する。既定オン。保存済みの所属は変えない)。端末ごとで、設定の初期化の対象
-- **v86** (AI エージェント連携 (MCP)。既定はすべてオフ): `mcpBridge` (boolean、既定 false。オンで Native Messaging のホストを起動する)、`mcpAllowWrite` (boolean、既定 false。オンでフォルダ分けを許す)、`mcpTailscale` (boolean、既定 false。オンで Tailscale の IP でも待ち受ける)、`mcpPort` (number、既定 17322。`MCP_MIN_PORT`〜`MCP_MAX_PORT` の整数。不正な値は既定に戻す)。この 4 項目は `settings` に加えて、別のキー `mcpSettings` にも保存する (別の文脈が古い `settings` を丸ごと書いても、MCP の設定が巻き戻らないため)。`mcpSettings` があれば、その 4 項目を正とする
+- **v86** (AI エージェント連携 (MCP)。既定はすべてオフ): `mcpBridge` (boolean、既定 false。オンで Native Messaging のホストを起動する)、`mcpAllowWrite` (boolean、既定 false。オンでフォルダ分けを許す)、`mcpAllowArchive`（v90、既定 false。アーカイブと解除を独立して許す）、`mcpTailscale` (boolean、既定 false。オンで Tailscale の IP でも待ち受ける)、`mcpPort` (number、既定 17322。`MCP_MIN_PORT`〜`MCP_MAX_PORT` の整数。不正な値は既定に戻す)。この 5 項目は `settings` に加えて、別のキー `mcpSettings` にも保存する (別の文脈が古い `settings` を丸ごと書いても、MCP の設定が巻き戻らないため)。`mcpSettings` があれば、その 5 項目を正とする。アーカイブの許可は正本にない場合は常にオフとする。
 - **認証トークンは、ホスト側 (`~/.postshelf-mcp/config-<プロファイルID>.json`) だけに Chrome プロファイルごとに分けて保存する**。拡張機能の `chrome.storage` (`settings` と `mcpSettings` を含む) にも、`exportData()` (JSON の書き出し) にも入れない。拡張機能の background では、トークンをメモリにだけ置く (`src/background/mcpbridge.ts`)。`chrome.storage.local` の `mcpProfileId` はプロファイル識別のための非秘密 UUID のみで、`exportData()` には含まれない
 - 全文の取得の状態: `fullTextRun` (進み具合。`chrome.storage.local`) と `fullTextTries` (自動の再試行の記録)。取得のために開いた裏のタブの記録 `fullTextTab` は、ブラウザの終了で消える **`chrome.storage.session`** に置く (**v65**。タブ ID は 1 回の起動の中でだけ一意なので、起動をまたぐと別のタブを指しうる。旧版が `storage.local` に残した記録は、閉じずに捨てる)
 - 不正値は読み込み時に既定値へ戻す

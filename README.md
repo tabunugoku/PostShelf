@@ -28,7 +28,8 @@ A Chrome extension (Manifest V3) that lets you sort your X (formerly Twitter) bo
 - The interface is available in 8 languages
 - Data is stored in `chrome.storage.local` only. No data is sent out. No analytics. No tracking.
 - Check for new versions (in Settings, **off by default**): when on, PostShelf asks GitHub for the latest version number when you open the manager or the side panel, at most once a day, and shows a link to the release page if a newer one exists. No data is sent, but GitHub sees the time of the check, your IP address, your browser type, and that the request comes from PostShelf. Updates are never installed automatically.
-- AI agent integration via MCP (in Settings, **off by default**): lets Claude Code, Codex, Antigravity, Muse, and other MCP clients search your saved posts and optionally sort them into folders over a local Native Messaging host (`127.0.0.1`, or Tailscale only if you enable it). Requests `nativeMessaging` only when turned on. See [AI agent integration (MCP)](#ai-agent-integration-mcp).
+- **Archive** removes a post from every folder and keeps it in the Archive view. Press **E** while sorting or use the archive action on one or more posts. **Undo** restores the previous folders. Unarchiving later moves the post to Unsorted. This leaves your X bookmarks unchanged.
+- AI agent integration via MCP (in Settings, **off by default**): lets Claude Code, Codex, Antigravity, Muse, and other MCP clients search your saved posts and optionally organize them into folders or archive them with separate permissions over a local Native Messaging host (`127.0.0.1`, or Tailscale only if you enable it). Requests `nativeMessaging` only when turned on. See [AI agent integration (MCP)](#ai-agent-integration-mcp).
 
 ## Screens
 

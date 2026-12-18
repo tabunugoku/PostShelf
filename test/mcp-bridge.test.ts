@@ -335,6 +335,90 @@ describe('再接続', () => {
   });
 });
 
+describe('アーカイブの RPC', () => {
+  const target = { accountId: 'sample_a', tweetIds: ['1'] };
+
+  async function connect(allowArchive: boolean, allowWrite = false) {
+    await updateSettings({ mcpBridge: true, mcpAllowArchive: allowArchive, mcpAllowWrite: allowWrite });
+    const { deps, ports } = setup();
+    const readSettings = vi.fn(getSettings);
+    await connectListening(new McpBridge({ ...deps, getSettings: readSettings }), ports);
+    return { readSettings, port: ports[0] };
+  }
+
+  it.each(['archive_posts', 'unarchive_posts'])('フォルダ分けだけの許可では %s を拒否する', async (method) => {
+    const { port } = await connect(false, true);
+    expect(await rpc(port, 'deny', method, target)).toMatchObject({ ok: false, error: { code: 'WRITE_DISABLED' } });
+  });
+
+  it('保存前に許可が失われたらアーカイブしない', async () => {
+    const { port, readSettings } = await connect(true, true);
+    const settings = await getSettings();
+    readSettings.mockResolvedValueOnce(settings).mockResolvedValue({ ...settings, mcpAllowArchive: false });
+    expect(await rpc(port, 'deny', 'archive_posts', target)).toMatchObject({ error: { code: 'WRITE_DISABLED' } });
+    expect(data['bm:sample_a:1'].folderIds).toEqual(['sample_p']);
+  });
+
+  it('ID と重複を含む入力件数を拡張でも検査する', async () => {
+    const { port } = await connect(true);
+    const invalid = [
+      { ...target, accountId: 'bad:id' },
+      { ...target, tweetIds: [] },
+      { ...target, tweetIds: ['1', 'bad:id'] },
+      { ...target, tweetIds: Array(501).fill('1') },
+    ];
+    for (const [index, params] of invalid.entries()) {
+      const res = await rpc(port, String(index), 'archive_posts', params);
+      expect(res).toMatchObject({ error: { code: 'INVALID_PARAMS' } });
+    }
+    expect(data['bm:sample_a:1'].archived).toBeUndefined();
+  });
+
+  it('指定したアカウントだけを変更し、解除すると未分類に戻る', async () => {
+    const { port } = await connect(true);
+    data['bm:sample_b:1'] = bookmark('1', 'sample_b', ['sample_x'], 60);
+    const params = { ...target, tweetIds: ['1', '1', '9'] };
+    const result = await rpc(port, 'archive', 'archive_posts', params);
+    expect(result.result).toEqual({ updated: 1, missingTweetIds: ['9'] });
+    expect(data['bm:sample_b:1'].folderIds).toEqual(['sample_x']);
+    const post = { accountId: 'sample_a', tweetId: '1' };
+    const detail = await rpc(port, 'detail', 'get_post', post);
+    expect(detail.result.post).toMatchObject({ archived: true, archivedAt: expect.any(Number), folderIds: [] });
+    const add = await rpc(port, 'add', 'add_to_folders', { ...target, folderIds: ['sample_p'] });
+    expect(add.error.code).toBe('WRITE_DISABLED');
+    expect((await rpc(port, 'restore', 'unarchive_posts', target)).result.updated).toBe(1);
+    const restored = await rpc(port, 'restored', 'get_post', post);
+    expect(restored.result.post).toMatchObject({ archived: false, folderIds: ['inbox'] });
+    expect(restored.result.post.archivedAt).toBeUndefined();
+  });
+
+  it('フォルダ分けではアーカイブを解除しない', async () => {
+    const { port } = await connect(true, true);
+    await rpc(port, 'archive', 'archive_posts', target);
+    const add = await rpc(port, 'add', 'add_to_folders', { ...target, folderIds: ['sample_c'] });
+    expect(add.result.updated).toBe(0);
+    expect(data['bm:sample_a:1']).toMatchObject({ archived: true, folderIds: [] });
+  });
+
+  it('通常の件数と検索から除き、状態を指定して取り出せる', async () => {
+    const { port } = await connect(true);
+    await rpc(port, 'archive', 'archive_posts', target);
+    await updateSettings({ mcpAllowArchive: false });
+    const accounts = await rpc(port, 'accounts', 'list_accounts');
+    expect(accounts.result.accounts).toContainEqual(expect.objectContaining({ id: 'sample_a', postCount: 2 }));
+    const search = { accountId: 'sample_a' };
+    expect((await rpc(port, 'default', 'search_posts', search)).result.total).toBe(2);
+    const active = await rpc(port, 'active', 'search_posts', { ...search, archiveStatus: 'active' });
+    expect(active.result.total).toBe(2);
+    const archived = await rpc(port, 'archived', 'search_posts', { archiveStatus: 'archived' });
+    expect(archived.result.posts).toMatchObject([{ tweetId: '1', archived: true, archivedAt: expect.any(Number) }]);
+    const all = await rpc(port, 'all', 'search_posts', { ...search, archiveStatus: 'all' });
+    expect(all.result.total).toBe(3);
+    const invalid = await rpc(port, 'bad', 'search_posts', { archiveStatus: null });
+    expect(invalid.error.code).toBe('INVALID_PARAMS');
+  });
+});
+
 describe('読み取りの RPC', () => {
   it('list_accounts は件数とフォルダ数を返す', async () => {
     await updateSettings({ mcpBridge: true });
