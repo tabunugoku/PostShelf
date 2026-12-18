@@ -4,6 +4,7 @@ import { render } from 'preact';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { installChromeMock } from './chrome-mock';
+import { t } from '../src/shared/strings';
 import { App } from '../src/manager/App';
 import { createFolder, noteAccount, setAccountScope, setBookmarkFolders } from '../src/shared/storage';
 import { recordPending } from '../src/shared/settings';
@@ -188,7 +189,7 @@ describe('v19-6: 管理画面の上部', () => {
     void rowsTop;
     await click($('.bulk-btn'));
     const items = $$('.menu-bulk .menu-item').map((i) => i.textContent!.trim());
-    expect(items).toEqual(['フォルダを変更', '削除', 'すべて選択', '選択解除']);
+    expect(items).toEqual(['フォルダを変更', t('archivePost'), '削除', 'すべて選択', '選択解除']);
     expect($('.menu-bulk .danger-text').textContent).toContain('削除');
     // フォルダを変更 → 一覧が切り替わる
     await click(byText('.menu-bulk .menu-item', 'フォルダを変更'));

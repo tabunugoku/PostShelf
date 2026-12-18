@@ -4,7 +4,7 @@ import { act } from 'preact/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { installChromeMock, installPanelMock } from './chrome-mock';
-import { createFolder, noteAccount, setAccountScope, setBookmarkFolders } from '../src/shared/storage';
+import { createFolder, noteAccount, setAccountScope, setArchived, setBookmarkFolders } from '../src/shared/storage';
 
 const css = readFileSync('static/popup.css', 'utf8');
 const flush = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
@@ -45,6 +45,14 @@ describe('v21: ツールバーのポップアップ', () => {
   it('header: shows 「アカウント未設定」 in the same chip when the account is unknown', async () => {
     await open(false, null);
     expect($('.hd .acct-chip').textContent?.trim()).toBe('アカウント未設定');
+  });
+
+  it('アーカイブすると最近の保存と合計から外れる', async () => {
+    await open();
+    await act(async () => { await setArchived(['4'], true); });
+    await flush();
+    expect($('.hd-count').textContent?.trim()).toBe('3 ポスト');
+    expect($('.rec-row').textContent).toContain('@u3');
   });
 
   it('counts: total in header and single 未分類 row (quiet and not a button when 0)', async () => {

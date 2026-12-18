@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Icon } from '../shared/Icon';
 import { requestNativeSync, requestSnapshot, watchActivePost, type ActivePost } from '../shared/activeTab';
-import { INBOX_ID, displayName, type Folder, type Snapshot } from '../shared/models';
+import { INBOX_ID, displayName, type Bookmark, type Folder, type Snapshot } from '../shared/models';
 import { leafMemberFolders, withAncestors, withoutDescendants } from '../shared/folderTree';
-import { getAccountScope, getBookmark, removeBookmark, setBookmarkFolders } from '../shared/storage';
+import { getAccountScope, getBookmark, removeBookmarkChecked, setBookmarkFolders } from '../shared/storage';
 import { getSettings, onSettingsChanged, updateRecentFolders } from '../shared/settings';
 import { requestCache, requestFullText, requestPrune } from '../shared/cacheRequest';
 import { t } from '../shared/strings';
@@ -52,14 +52,19 @@ interface Current {
  * アクティブタブが x.com/*\/status/* のときだけ表示。ポストの抜粋と、フォルダのチップ (1 タップで保存) を出す。
  * スナップショットは、タブが変わったとき・ポストが変わったときに、そのタブの content script から取る。取れなければ短いエラーを出して何も保存しない。
  */
-export function SaveCurrent(props: { folders: Folder[]; onSaved: () => void; /** 保存できない理由 (アカウントを判定できない / 表示中のアカウントが違う)。あるときはチップの代わりにこれを出す */ blockedReason?: string }) {
+export function SaveCurrent(props: {
+  folders: Folder[];
+  bookmarks?: Bookmark[];
+  onSaved: () => void;
+  /** アカウントを判定できないときや表示中のアカウントが違うときの案内 */
+  blockedReason?: string;
+}) {
   const [post, setPost] = useState<ActivePost | null>(null);
   const [cur, setCur] = useState<Current | null>(null);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
   const [more, setMore] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
-  const tweetRef = useRef('');
   /** いま表示しているポストの保存の状態。前のポストの保存の途中の分は、自分の状態だけを見る */
   const stRef = useRef<SaveState | null>(null);
   useEffect(() => watchActivePost((p) => setPost((old) => (old?.tabId === p?.tabId && old?.tweetId === p?.tweetId ? old : p))), []);
@@ -68,26 +73,33 @@ export function SaveCurrent(props: { folders: Folder[]; onSaved: () => void; /**
     load();
     return onSettingsChanged(load);
   }, []);
+  const archived = useMemo(
+    () => !!post && props.bookmarks?.some((b) => b.tweetId === post.tweetId && b.archived),
+    [props.bookmarks, post],
+  );
   const key = post ? `${post.tabId}:${post.tweetId}` : '';
   useEffect(() => {
-    tweetRef.current = key;
     stRef.current = null;
     setCur(null);
     setError('');
     setDone('');
     setMore(false);
-    if (!post || props.blockedReason) return;
+    if (!post || props.blockedReason || archived) return;
+    let active = true;
     void (async () => {
       const r = await requestSnapshot(post);
-      if (tweetRef.current !== key) return; // 取っている間に別のポストへ移った
+      if (!active) return; // 取っている間に別のポストへ移った
       if (!r) return void setError(t('saveCurrentFail'));
       const prev = await getBookmark(r.tweetId);
-      if (tweetRef.current !== key) return;
+      if (!active) return;
       const st: SaveState = { sel: prev?.folderIds ?? [], saved: prev?.folderIds ?? [], exists: !!prev, saving: null, removing: false, removed: false };
       stRef.current = st;
       setCur({ st, tweetId: r.tweetId, snapshot: r.snapshot, tabId: post.tabId, selected: prev?.folderIds ?? [], saved: !!prev });
     })();
-  }, [key, !!props.blockedReason]);
+    return () => {
+      active = false;
+    };
+  }, [key, !!props.blockedReason, archived]);
   if (!post) return null; // x.com 以外のタブ / ポスト以外のページでは出さない
 
   const frame = (children: preact.ComponentChildren) => (
@@ -102,6 +114,8 @@ export function SaveCurrent(props: { folders: Folder[]; onSaved: () => void; /**
       </div>,
     );
 
+  if (archived) return frame(<div class="pfoot-note">{t('archiveName')}</div>);
+
   /** フォルダ名の並び。区切りは言語ごとの規則 (Intl.ListFormat)。使えない環境では ', ' */
   const joinNames = (names: string[]): string => {
     try {
@@ -115,6 +129,12 @@ export function SaveCurrent(props: { folders: Folder[]; onSaved: () => void; /**
   const commit = async (c: Current, sel: string[]) => {
     const st = c.st;
     const saved = await setBookmarkFolders(c.tweetId, sel, c.snapshot, st.exists ? st.saved : undefined);
+    // ポストを開いてから別画面でアーカイブされた場合、X の保存状態には触れない。
+    if (saved?.archived) {
+      st.removed = true;
+      props.onSaved();
+      return;
+    }
     // 画像のキャッシュと全文の取得は、保存の状態が変わったとき (新しく保存したとき) だけ要求する
     if (!st.exists) {
       st.exists = true;
@@ -181,7 +201,12 @@ export function SaveCurrent(props: { folders: Folder[]; onSaved: () => void; /**
     st.removing = true;
     try {
       await st.saving; // 最新の選択まで保存し終えてから削除する
-      await removeBookmark(c.tweetId);
+      if (st.removed) return;
+      const result = await removeBookmarkChecked(c.tweetId);
+      if (result.status === 'conflict') {
+        props.onSaved();
+        return;
+      }
       st.removed = true;
       st.sel = [];
       st.saved = [];

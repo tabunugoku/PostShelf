@@ -74,6 +74,7 @@ function statusText(s: McpBridgeStatus | null): string {
 export function McpSection(props: { reloadKey?: number }) {
   const [enabled, setEnabled] = useState(false);
   const [allowWrite, setAllowWrite] = useState(false);
+  const [allowArchive, setAllowArchive] = useState(false);
   const [tailscale, setTailscale] = useState(false);
   const [port, setPort] = useState(0);
   const [portText, setPortText] = useState('');
@@ -99,6 +100,7 @@ export function McpSection(props: { reloadKey?: number }) {
     }
     setEnabled(s.mcpBridge);
     setAllowWrite(s.mcpAllowWrite);
+    setAllowArchive(s.mcpAllowArchive);
     setTailscale(s.mcpTailscale);
     setPort(s.mcpPort);
     setPortText(String(s.mcpPort));
@@ -383,6 +385,20 @@ export function McpSection(props: { reloadKey?: number }) {
             <span>
               <strong>{t('mcpAllowWrite')}</strong>
               <span class="muted setting-desc"><Sentences text={t('mcpAllowWriteDesc')} /></span>
+            </span>
+          </label>
+
+          <label class="setting">
+            <input
+              type="checkbox"
+              role="switch"
+              name="mcpAllowArchive"
+              checked={allowArchive}
+              onChange={(e) => saveFlag({ mcpAllowArchive: (e.target as HTMLInputElement).checked })}
+            />
+            <span>
+              <strong>{t('mcpAllowArchive')}</strong>
+              <span class="muted setting-desc"><Sentences text={t('mcpAllowArchiveDesc')} /></span>
             </span>
           </label>
 

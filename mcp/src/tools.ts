@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { array, boolean, number, object, string } from 'zod/v4';
+import { array, boolean, enum as zEnum, number, object, string } from 'zod/v4';
 import {
   isValidMcpFolderId,
   isValidMcpId,
@@ -57,6 +57,7 @@ const listFoldersSchema = object({ accountId: accountId.optional() }).strict();
 const searchPostsSchema = object({
   accountId: accountId.optional(),
   folderId: folderId.optional(),
+  archiveStatus: zEnum(['active', 'archived', 'all']).optional(),
   query: string().max(200).optional(),
   author: string().max(100).optional(),
   since: string().max(64).optional(),
@@ -73,10 +74,11 @@ const createFolderSchema = object({
   icon: string().min(1).max(50).optional(),
   color: string().min(1).max(20).optional(),
 }).strict();
-/** add_to_folders と remove_from_folders で共通 */
-const changeFoldersSchema = object({
+const archiveSchema = object({
   accountId,
   tweetIds: array(tweetId).min(1).max(MCP_WRITE_MAX_POSTS),
+}).strict();
+const changeFoldersSchema = archiveSchema.extend({
   folderIds: array(folderId).min(1).max(100),
 }).strict();
 
@@ -245,7 +247,8 @@ export function registerTools(server: McpServer, rpc: RpcCall, context: RequestC
     {
       title: 'ポストの検索',
       description:
-        '保存したポストを本文・投稿者・期間・フォルダ・画像の有無で絞って返します。1 回の件数は limit (最大 200) まで。続きは nextCursor を渡します。',
+        '本文・投稿者・期間・フォルダ・画像の有無で絞ります。archiveStatus は active (既定)、archived (アーカイブ済み)、'
+        + 'all (両方)。limit は最大 200 件。続きは nextCursor を cursor に渡します。',
       inputSchema: searchPostsSchema,
     },
     (args) => callTool(rpc, 'search_posts', args, context),
@@ -255,7 +258,7 @@ export function registerTools(server: McpServer, rpc: RpcCall, context: RequestC
     'get_post',
     {
       title: 'ポスト 1 件の取得',
-      description: 'アカウント id とポスト id (tweetId) を指定して、保存した 1 件の全項目 (引用元を含む) を返します。',
+      description: 'アカウント id とポスト id (tweetId) を指定して、保存した 1 件の全項目 (アーカイブ状態・引用元を含む) を返します。',
       inputSchema: getPostSchema,
     },
     (args) => callTool(rpc, 'get_post', args, context),
@@ -288,6 +291,26 @@ export function registerTools(server: McpServer, rpc: RpcCall, context: RequestC
       inputSchema: createFolderSchema,
     },
     (args) => callTool(rpc, 'create_folder', args, context),
+  );
+
+  server.registerTool(
+    'archive_posts',
+    {
+      title: 'ポストをアーカイブ',
+      description: `全フォルダから外し、通常の一覧から非表示にします。アーカイブの許可が必要です (1 回 ${MCP_WRITE_MAX_POSTS} 件まで)。`,
+      inputSchema: archiveSchema,
+    },
+    (args) => callTool(rpc, 'archive_posts', args, context),
+  );
+
+  server.registerTool(
+    'unarchive_posts',
+    {
+      title: 'アーカイブを解除',
+      description: `未分類に戻します。以前の所属は復元しません。アーカイブの許可が必要です (1 回 ${MCP_WRITE_MAX_POSTS} 件まで)。`,
+      inputSchema: archiveSchema,
+    },
+    (args) => callTool(rpc, 'unarchive_posts', args, context),
   );
 
   server.registerTool(

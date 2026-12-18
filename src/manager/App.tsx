@@ -12,6 +12,7 @@ import {
 import { Icon } from '../shared/Icon';
 import { ALL_FOLDER_ID, INBOX_ID, UNKNOWN_ACCOUNT_ID, accountLabel, displayName, userFoldersOf, type Account, type Bookmark, type Folder } from '../shared/models';
 import {
+  ARCHIVE_ID,
   RECENT_ID,
   authorHandles,
   countFolder,
@@ -63,6 +64,7 @@ import {
   removeFromFolders,
   reorderFolders,
   restoreBookmarks,
+  setArchived,
   type BookmarkUndo,
 } from '../shared/storage';
 import { MIME_FOLDER, MIME_POSTS, moveBefore, pruneSelection, rangeIds } from './selection';
@@ -99,7 +101,7 @@ const sorts = (): [SortKey, string][] => [
 ];
 
 type ConfirmState =
-  | { kind: 'posts'; ids: string[] }
+  | { kind: 'posts'; ids: string[]; archived: boolean }
   | { kind: 'folder'; id: string; impact?: { folders: number; posts: number } }
   | { kind: 'account'; id: string }
   | null;
@@ -150,7 +152,6 @@ function parsePostIds(raw: string): string[] | null {
 export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
   const compact = useCompact();
   const sidebarRef = useRef<HTMLElement>(null);
-  const SORTS = sorts();
   const [ready, setReady] = useState(false);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
@@ -158,7 +159,12 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
   const [current, setCurrent] = useState(ALL_FOLDER_ID);
   const [showInAncestors, setShowInAncestors] = useState(true);
   const [view, setView] = useState<ViewMode>('post');
-  const [sort, setSort] = useState<SortKey>('savedDesc');
+  const [normalSort, setSort] = useState<SortKey>('savedDesc');
+  const [archiveSort, setArchiveSort] = useState<SortKey>('archivedDesc');
+  const inArchive = current === ARCHIVE_ID;
+  const sort = inArchive ? archiveSort : normalSort;
+  const SORTS = sorts();
+  if (inArchive) SORTS.unshift(['archivedDesc', t('sortArchivedDesc')]);
   const [search, setSearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [filters, setFilters] = useState<Filters>({});
@@ -424,6 +430,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
     if (location.hash === '#settings' || location.hash === '#diagnostics') {
       history.replaceState(null, '', location.pathname + location.search);
     }
+    setPicker(null);
     setCurrent(id);
     setPage('bookmarks');
     setSelected(new Set());
@@ -439,6 +446,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
     void updateSettings({ viewMode: m }).catch(() => {});
   };
   const chooseSort = (s: SortKey) => {
+    if (inArchive) return setArchiveSort(s);
     setSort(s);
     void updateSettings({ sortKey: s }).catch(() => {});
   };
@@ -477,6 +485,10 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
   };
   /** 表示アカウントを切り替えて、データと表示状態を読み直す */
   const switchTo = (id: string) => {
+    setTriage(null);
+    setConfirmState(null);
+    setToast(null);
+    setBookmarks([]);
     applyView(id);
     chooseView(ALL_FOLDER_ID);
     setSearch('');
@@ -511,7 +523,12 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
   const storedInbox = useMemo(() => folders.find((f) => f.id === INBOX_ID), [folders]);
   // 親の再描画のたびに参照が変わると、開いているフォルダ選択の DOM が作り直されるので、保存データが変わるまで使い回す
   const userFolders = useMemo(() => userFoldersOf(folders), [folders]);
-  const smartViews: Folder[] = [folders[0] ?? { id: ALL_FOLDER_ID, name: '', icon: 'ti-bookmarks', order: -1 }, inboxView(storedInbox), recentView()];
+  const smartViews: Folder[] = [
+    folders[0] ?? { id: ALL_FOLDER_ID, name: '', icon: 'ti-bookmarks', order: -1 },
+    inboxView(storedInbox),
+    recentView(),
+    { id: ARCHIVE_ID, name: t('archiveName'), icon: 'ti-archive', order: -1 },
+  ];
   const treeRows = useMemo(() => flattenFolders(userFolders, collapsed), [userFolders, collapsed]);
   const toggleTree = (id:string) => {
     const next = new Set(collapsed); if(next.has(id))next.delete(id);else next.add(id);
@@ -592,12 +609,12 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
   const authorMenuOpen = menu === 'author';
   const authors = useMemo(() => {
     if (!authorMenuOpen) return [];
-    const all = authorHandles(bookmarks);
+    const all = authorHandles(bookmarks.filter((b) => !!b.archived === inArchive));
     if (all.length <= AUTHOR_MENU_LIMIT) return all;
     const top = all.slice(0, AUTHOR_MENU_LIMIT);
     const picked = filters.handle ? all.find((a) => a.handle === filters.handle) : undefined;
     return picked && !top.includes(picked) ? [...top, picked] : top;
-  }, [bookmarks, authorMenuOpen, filters.handle]);
+  }, [bookmarks, authorMenuOpen, filters.handle, inArchive]);
   const previousAvatars = useRef<AvatarFallback>(new Map());
   const avatarFallback = useMemo(() => {
     const next = buildAvatarFallback(bookmarks, previousAvatars.current);
@@ -606,7 +623,10 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
   }, [bookmarks]);
   /** 仕分けモードが「削除されたポストを飛ばす」ために見る ID。保存データが変わらない再描画では、同じ Set を渡す */
   const triageOpen = triage !== null;
-  const liveIds = useMemo(() => (triageOpen ? new Set(bookmarks.map((b) => b.tweetId)) : new Set<string>()), [bookmarks, triageOpen]);
+  const liveIds = useMemo(
+    () => new Set(triageOpen ? bookmarks.filter((b) => !b.archived).map((b) => b.tweetId) : []),
+    [bookmarks, triageOpen],
+  );
   const viewerBookmark = viewer ? bookmarks.find((b) => b.tweetId === viewer.tweetId) : undefined;
   const assignSource = accounts.find((a) => a.account.id === assignFrom);
   const unknownCount = accounts.find((a) => a.account.id === UNKNOWN_ACCOUNT_ID)?.count ?? 0;
@@ -643,7 +663,10 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
       dataChangedDuringOwnWrite.current = false;
       await reload();
       const n = Object.keys(undo).length;
-      if (n > 0) setToast({ key: Date.now(), message: t(typeof msgKey === 'string' ? msgKey : msgKey(undo), n), undo });
+      if (viewRef.current === viewId && n > 0) {
+        const message = t(typeof msgKey === 'string' ? msgKey : msgKey(undo), n);
+        setToast({ key: Date.now(), message, undo });
+      }
       return true;
     } catch {
       // 保存の失敗 (容量・保存のエラー): 通知を出し、画面は読み直して実際の状態に合わせる
@@ -655,6 +678,8 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
       await endOwnWrite();
     }
   };
+  const changeArchive = (ids: string[], archived: boolean) =>
+    run(setArchived(ids, archived), archived ? 'archivedCount' : 'unarchivedCount');
   const doUndo = async () => {
     if (toast?.action) {
       const act = toast.action;
@@ -734,21 +759,21 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
       toggleSelect(curId, false);
     } else if (e.key === 'Delete' && el.hasAttribute('data-row')) {
       const ids = targetIds();
-      if (ids.length) setConfirmState({ kind: 'posts', ids });
+      if (ids.length) setConfirmState({ kind: 'posts', archived: inArchive, ids });
     } else if (e.key === 'Escape' && selected.size) {
       clearSelection();
     }
   };
 
   // ドラッグ&ドロップ: ポスト → フォルダ行 (追加 / Alt で移動)、フォルダ → フォルダ行 (並べ替え)
-  const virtual = (id: string) => id === ALL_FOLDER_ID || id === RECENT_ID;
+  const virtual = (id: string) => id === ALL_FOLDER_ID || id === RECENT_ID || id === ARCHIVE_ID;
   const onFolderDrop = async (target: Folder, e: DragEvent) => {
     e.preventDefault();
     const inside = dragOver?.id === target.id ? dragOver.inside : folderInside(target, e);
     clearDrag();
     const posts = e.dataTransfer?.getData(MIME_POSTS);
     const dragged = e.dataTransfer?.getData(MIME_FOLDER);
-    if (posts && !virtual(target.id)) {
+    if (posts && !inArchive && !virtual(target.id)) {
       const ids = parsePostIds(posts);
       if (!ids) return; // 他のアプリや壊れたデータのドロップは無視する
       if (e.altKey) await run(moveToFolder(ids, virtual(current) ? null : current, target.id), 'toastMoved');
@@ -781,7 +806,8 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
     catch { reportStorageError(); }
   };
   const folderDroppable = (f: Folder, types: readonly string[]) =>
-    (types.includes(MIME_POSTS) && !virtual(f.id)) || (types.includes(MIME_FOLDER) && !virtual(f.id) && f.id !== INBOX_ID);
+    (types.includes(MIME_POSTS) && !inArchive && !virtual(f.id)) ||
+    (types.includes(MIME_FOLDER) && !virtual(f.id) && f.id !== INBOX_ID);
 
   const bulkIds = useMemo(() => [...selected], [selected]);
   // BulkMenu の useMemo が毎回無効にならないよう、選択か一覧が変わるまで同じ配列を渡す
@@ -1058,11 +1084,13 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
   const bulkMenu =
     selected.size > 0 ? (
       <BulkMenu
+        archived={inArchive}
+        onArchive={() => void changeArchive(bulkIds, !inArchive)}
         count={selected.size}
         folders={pickerFolders}
         bookmarks={selectedBookmarks}
         onConfirm={(addIds, removeIds) => run(changeBookmarkFolders(bulkIds, addIds, removeIds), undo => bulkFolderToast(undo, addIds, removeIds))}
-        onDelete={() => setConfirmState({ kind: 'posts', ids: bulkIds })}
+        onDelete={() => setConfirmState({ kind: 'posts', archived: inArchive, ids: bulkIds })}
         onSelectAll={() => setSelected(new Set(shownIds))}
         allSelected={selected.size === shownIds.length}
         onClear={clearSelection}
@@ -1106,6 +1134,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
     try {
       // 取り込み完了の直後でも、最後に保存された分が入るよう、始める直前に保存データを読み直す (state が古いことがある)
       const [fresh, settings] = await Promise.all([listBookmarks(), getSettings()]);
+      if (viewRef.current !== viewId) return;
       setBookmarks((prev) => reuseBookmarks(prev, fresh));
       setDataReadVersion((version) => version + 1);
       const queue = queryBookmarks(fresh, { folderId: INBOX_ID, search: '', sort, filters: {}, now: Date.now() });
@@ -1126,7 +1155,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
   };
   const empty =
     shown.length === 0 &&
-    (bookmarks.length === 0 ? (
+    (!inArchive && bookmarks.length === 0 ? (
       <div class="empty-state">
         <Icon name="ti-bookmarks" />
         <div class="empty-title">{t('onboardTitle')}</div>
@@ -1164,7 +1193,8 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
     focus: (id) => setFocusId(id),
     removeFromFolder: (id, fid) => void run(removeFromFolders([id], [fid]), 'toastRemoved'),
     togglePicker: (id) => setPicker(picker === id ? null : id),
-    del: (id) => setConfirmState({ kind: 'posts', ids: [id] }),
+    archive: (id) => void changeArchive([id], !inArchive),
+    del: (id) => setConfirmState({ kind: 'posts', archived: inArchive, ids: [id] }),
     dragStart: (id, e) => {
       const ids = selected.has(id) ? [...selected] : [id];
       e.dataTransfer?.setData(MIME_POSTS, JSON.stringify(ids));
@@ -1179,6 +1209,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
       focus: (id) => latest.current.focus(id),
       removeFromFolder: (id, fid) => latest.current.removeFromFolder(id, fid),
       togglePicker: (id) => latest.current.togglePicker(id),
+      archive: (id) => latest.current.archive?.(id),
       del: (id) => latest.current.del(id),
       dragStart: (id, e) => latest.current.dragStart(id, e),
       openImage: (id, index) => latest.current.openImage(id, index),
@@ -1252,7 +1283,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
           pickerOpen={picker === b.tweetId}
           h={rowHandlers}
           pickerNode={
-            picker === b.tweetId ? (
+            !inArchive && picker === b.tweetId ? (
               <Dropdown fixed onClose={() => setPicker(null)} label={t('changeFolder')} class="menu-wide">
                 <FolderPickerHost
                   folders={pickerFolders}
@@ -1362,10 +1393,24 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
     </>
   );
 
+  const saveCurrent = surface === 'sidepanel' && !inArchive && (
+    <SaveCurrent
+      key={viewId}
+      folders={pickerFolders}
+      bookmarks={bookmarks}
+      blockedReason={saveBlocked}
+      onSaved={() => void reload()}
+    />
+  );
+  const notice = toast && (
+    <Toast message={toast.message} onUndo={toast.undo || toast.action ? () => void doUndo() : undefined} />
+  );
   const dialogs = (
     <>
       {triage && (
         <Triage
+          notice={notice}
+          onArchive={(id) => changeArchive([id], true)}
           multi={triageMulti}
           queue={triage}
           live={liveIds}
@@ -1384,7 +1429,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
             const c = confirmState;
             setConfirmState(null);
             if (c.kind === 'posts') {
-              await run(deleteBookmarks(c.ids), 'toastDeleted');
+              await run(deleteBookmarks(c.ids, c.archived), 'toastDeleted');
               void afterPostsRemoved(); // 対応する画像も消す (失敗してもポストの削除は成功。設定画面に整理が必要と出る)
               const removed = new Set(c.ids);
               setSelected((s) => new Set([...s].filter((id) => !removed.has(id))));
@@ -1491,7 +1536,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
         />
       )}
       {showHow && <InfoDialog title={t('importHowTitle')} body={t('importHowSteps')} onClose={() => setShowHow(false)} />}
-      {toast && <Toast message={toast.message} onUndo={toast.undo || toast.action ? () => void doUndo() : undefined} />}
+      {!triage && notice}
     </>
   );
 
@@ -1597,7 +1642,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
               {bulkMenu ?? viewSeg}
             </div>
           )}
-          {surface === 'sidepanel' && <SaveCurrent folders={pickerFolders} blockedReason={saveBlocked} onSaved={() => void reload()} />}
+          {saveCurrent}
         </header>
         <main class="pbody">
           {page === 'settings' ? (
@@ -1647,7 +1692,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
       </aside>
       {surface === 'tab' && <SidebarResize sidebar={sidebarRef}/>}
       <main class="main" style={{ '--toolbar-offset': `${toolbarOffset}px` }}>
-        {surface === 'sidepanel' && <SaveCurrent folders={pickerFolders} blockedReason={saveBlocked} onSaved={() => void reload()} />}
+        {saveCurrent}
         {page === 'settings' ? (
           settingsPage
         ) : (

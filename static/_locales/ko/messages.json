@@ -11,6 +11,43 @@
   "allFolderName": {
     "message": "전체"
   },
+  "archiveName": {
+    "message": "보관함"
+  },
+  "archivePost": {
+    "message": "보관하기"
+  },
+  "unarchivePost": {
+    "message": "보관 해제 후 미분류로 이동"
+  },
+  "archivedCount": {
+    "message": "$COUNT$개를 보관했습니다",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "unarchivedCount": {
+    "message": "$COUNT$개를 미분류로 이동했습니다",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "sortArchivedDesc": {
+    "message": "최근 보관순"
+  },
+  "archivedHint": {
+    "message": "보관된 게시물입니다. 폴더에 추가하려면 관리 화면의 보관함에서 보관을 해제하세요."
+  },
+  "mcpAllowArchive": {
+    "message": "AI 에이전트의 보관 및 보관 해제 허용"
+  },
+  "mcpAllowArchiveDesc": {
+    "message": "보관하면 모든 폴더에서 제외됩니다. 보관을 해제하면 미분류로 이동합니다."
+  },
   "inboxName": {
     "message": "미분류"
   },

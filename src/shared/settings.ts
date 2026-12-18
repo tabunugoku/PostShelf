@@ -49,6 +49,8 @@ export interface Settings {
   mcpBridge: boolean;
   /** AI エージェントに、フォルダの作成と、ポストのフォルダ分けを許す (v86)。既定はオフ。ホストの判定とは別に、拡張側でも検査する */
   mcpAllowWrite: boolean;
+  /** フォルダ分けとは独立してアーカイブと解除を許す (v90)。既定はオフ */
+  mcpAllowArchive: boolean;
   /** Tailscale (tailnet) の IP でも待ち受ける (v86)。既定はオフ。オフのときは 127.0.0.1 だけ */
   mcpTailscale: boolean;
   /** MCP HTTP サーバーのポート (v86)。MCP_MIN_PORT..MCP_MAX_PORT の整数。不正な値は既定に戻す */
@@ -163,7 +165,7 @@ export type ButtonMode = 'separate' | 'replace';
 
 export const DEFAULT_SIDEBAR_WIDTH = 240;
 
-export const DEFAULT_SETTINGS: Settings = { syncNative: false, buttonMode: 'separate', actionMode: 'popup', managerMode: 'tab', lastFolderId: 'all', viewMode: 'post', sortKey: 'savedDesc', viewAccount: '', imageCache: DEFAULT_IMAGE_CACHE, autoCollect: DEFAULT_AUTO_COLLECT, fullText: true, fullTextSpeed: 'slow', fullTextTabs: 1, triageMulti: false, triageKeyMode: 'auto', triageKeyFolders: [], folderTreeCollapsed: [], showInAncestors: true, sidebarWidth: DEFAULT_SIDEBAR_WIDTH, recentFolderIds: [], updateCheck: false, mcpBridge: false, mcpAllowWrite: false, mcpTailscale: false, mcpPort: MCP_DEFAULT_PORT };
+export const DEFAULT_SETTINGS: Settings = { syncNative: false, buttonMode: 'separate', actionMode: 'popup', managerMode: 'tab', lastFolderId: 'all', viewMode: 'post', sortKey: 'savedDesc', viewAccount: '', imageCache: DEFAULT_IMAGE_CACHE, autoCollect: DEFAULT_AUTO_COLLECT, fullText: true, fullTextSpeed: 'slow', fullTextTabs: 1, triageMulti: false, triageKeyMode: 'auto', triageKeyFolders: [], folderTreeCollapsed: [], showInAncestors: true, sidebarWidth: DEFAULT_SIDEBAR_WIDTH, recentFolderIds: [], updateCheck: false, mcpBridge: false, mcpAllowWrite: false, mcpAllowArchive: false, mcpTailscale: false, mcpPort: MCP_DEFAULT_PORT };
 
 export interface FullTextPlan { gapMinMs: number; gapMaxMs: number; tabs: 1 | 2 | 3 | 4 | 5 }
 /** 「ゆっくり」は、保存されたタブ数にかかわらず従来の間隔・1 タブを使う。 */
@@ -208,6 +210,7 @@ function normalizeSettings(raw: unknown): Settings {
   merged.updateCheck = stored.updateCheck === true;
   merged.mcpBridge = stored.mcpBridge === true;
   merged.mcpAllowWrite = stored.mcpAllowWrite === true;
+  merged.mcpAllowArchive = stored.mcpAllowArchive === true;
   merged.mcpTailscale = stored.mcpTailscale === true;
   // 整数で範囲内のポートだけ使う。それ以外は既定に戻す
   const port = stored.mcpPort;
@@ -217,14 +220,14 @@ function normalizeSettings(raw: unknown): Settings {
 }
 
 /**
- * AI エージェント連携 (MCP) の 4 項目は、`settings` とは別の `mcpSettings` キーにも保存する。
+ * AI エージェント連携 (MCP) の 5 項目は、`settings` とは別の `mcpSettings` キーにも保存する。
  * 別の文脈 (x.com の content script など) が古い `settings` を丸ごと書いても、MCP 設定が巻き戻らないようにするため。
- * `mcpSettings` があれば、その 4 項目を正とする (無ければ `settings` の値を使う。旧版の保存との互換)。
+ * `mcpSettings` があれば、その値を正とする。旧版の 4 項目だけは `settings` からも引き継ぐ。
  */
 const MCP_KEY = 'mcpSettings';
-const MCP_FIELDS = ['mcpBridge', 'mcpAllowWrite', 'mcpTailscale', 'mcpPort'] as const;
+const MCP_FIELDS = ['mcpBridge', 'mcpAllowWrite', 'mcpAllowArchive', 'mcpTailscale', 'mcpPort'] as const;
 
-/** MCP の 4 項目だけを取り出す (mcpSettings に保存する形) */
+/** MCP の 5 項目だけを取り出す (mcpSettings に保存する形) */
 function pickMcp(s: Partial<Settings>): Partial<Settings> {
   const out: Partial<Settings> = {};
   for (const field of MCP_FIELDS) {
@@ -233,13 +236,14 @@ function pickMcp(s: Partial<Settings>): Partial<Settings> {
   return out;
 }
 
-/** 保存済みの設定を読み、欠けた項目と不正値を補正する。MCP の 4 項目は mcpSettings を優先する。 */
+/** 保存済みの設定を読み、欠けた項目と不正値を補正する。MCP の 5 項目は mcpSettings を優先する。 */
 export async function getSettings(): Promise<Settings> {
   const res = await chrome.storage.local.get([KEY, MCP_KEY]);
   const mcp = res[MCP_KEY];
   const stored = (res[KEY] ?? {}) as Partial<Settings>;
   const authoritative = mcp && typeof mcp === 'object' ? pickMcp(mcp as Partial<Settings>) : {};
-  return normalizeSettings({ ...stored, ...authoritative });
+  // 旧版にはアーカイブ許可がないため、正本に値がないときは古い settings から許可しない。
+  return normalizeSettings({ ...stored, mcpAllowArchive: false, ...authoritative });
 }
 
 type StorageEvents = typeof chrome.storage.onChanged;
@@ -540,7 +544,7 @@ export function restoreSettings(b: SettingsBackup, permitted?: () => Promise<boo
     if (target.hints !== undefined) items[HINT_KEY] = target.hints;
     items[MCP_KEY] = target.mcp !== undefined
       ? target.mcp
-      : pickMcp({ ...DEFAULT_SETTINGS, ...(target.settings as Partial<Settings> | undefined) });
+      : pickMcp({ ...DEFAULT_SETTINGS, ...(target.settings as Partial<Settings> | undefined), mcpAllowArchive: false });
     await chrome.storage.local.set(items);
     if (target.settings === undefined) await chrome.storage.local.remove?.(KEY);
     if (target.hints === undefined) await chrome.storage.local.remove?.(HINT_KEY);

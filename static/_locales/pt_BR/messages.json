@@ -11,6 +11,43 @@
   "allFolderName": {
     "message": "Todos"
   },
+  "archiveName": {
+    "message": "Arquivo"
+  },
+  "archivePost": {
+    "message": "Arquivar"
+  },
+  "unarchivePost": {
+    "message": "Desarquivar e mover para Sem categoria"
+  },
+  "archivedCount": {
+    "message": "Itens arquivados: $COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "unarchivedCount": {
+    "message": "Itens movidos para Sem categoria: $COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "sortArchivedDesc": {
+    "message": "Arquivados mais recentes"
+  },
+  "archivedHint": {
+    "message": "Para adicionar esta publicação a uma pasta, desarquive-a em Arquivo no gerenciador."
+  },
+  "mcpAllowArchive": {
+    "message": "Permitir que agentes de IA arquivem e desarquivem publicações"
+  },
+  "mcpAllowArchiveDesc": {
+    "message": "Ao arquivar, as publicações saem de todas as pastas. Ao desarquivar, vão para Sem categoria."
+  },
   "inboxName": {
     "message": "Sem categoria"
   },

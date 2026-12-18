@@ -22,7 +22,7 @@ import {
   type HostToExtensionMessage,
   type McpAccountSummary,
   type McpBridgeStatus,
-  type McpChangeFoldersResult,
+  type McpChangePostsResult,
   type McpFolderSummary,
   type McpPostDetail,
   type McpPostSummary,
@@ -36,6 +36,7 @@ import type { Segment } from '../shared/segments';
 import {
   FolderOpError,
   StorageError,
+  changeArchiveOf,
   changeFoldersOf,
   createFolderOf,
   exportData,
@@ -158,7 +159,7 @@ interface RpcContext {
 
 /** エラーコードごとの定型の英語文。RPC の応答には、この文だけを載せる (翻訳文や入力の値は載せない) */
 const RPC_MESSAGES: Record<McpRpcErrorCode, string> = {
-  WRITE_DISABLED: 'writes are disabled in PostShelf settings (mcpAllowWrite is off)',
+  WRITE_DISABLED: 'write operation is not authorized',
   INVALID_PARAMS: 'invalid parameters',
   NOT_FOUND: 'not found',
   FORBIDDEN_FOLDER: 'folder is not allowed for this operation',
@@ -263,7 +264,8 @@ function requireStringArray(v: unknown): string[] {
   return v as string[];
 }
 
-function requireIdArray(v: unknown): string[] {
+function requireTweetIds(v: unknown): string[] {
+  if (!Array.isArray(v) || v.length > MCP_WRITE_MAX_POSTS) throw invalid();
   const ids = requireStringArray(v);
   ids.forEach((id) => requireId(id));
   return ids;
@@ -398,6 +400,8 @@ function toPostSummary(b: Bookmark): McpPostSummary {
     tweetId: b.tweetId,
     folderIds: b.folderIds,
     savedAt: b.savedAt,
+    archived: b.archived === true,
+    archivedAt: b.archivedAt,
     text: s.text,
     author: s.author,
     handle: s.handle,
@@ -561,7 +565,7 @@ export class McpBridge {
       }
       const epoch = session.configEpoch;
       // 旧構成のセッションでは、作り直しも送らない
-      if (!(await this.gate(session, false))) return false;
+      if (!(await this.gate(session, 'read'))) return false;
       // 確認のあいだに構成が変わっていれば、送らない
       if (!session.ready || session.configEpoch !== epoch || !this.isCurrent(session)) return false;
       const id = this.nextRequestId('rot');
@@ -1044,9 +1048,13 @@ export class McpBridge {
    * 送る・保存する直前の確認。権限を読み、そのあとに設定を読む (最後に読んだ設定で決める)。
    * 読むたびに接続の世代を見て、切断や再接続があれば通さない。
    * この接続に送った構成 (ポートと Tailscale) と今の設定が違えば、旧構成のセッションとして通さない。
-   * write のときは mcpAllowWrite も確かめる。
+   * 書き込みは操作に対応する許可だけを確かめる。
    */
-  private async gate(session: Session, write: boolean, ctx?: RpcContext): Promise<boolean> {
+  private async gate(
+    session: Session,
+    permission: 'read' | 'mcpAllowWrite' | 'mcpAllowArchive',
+    ctx?: RpcContext,
+  ): Promise<boolean> {
     if (!this.live(session, ctx)) return false;
     const permitted = await this.deps.hasPermission();
     if (!permitted || !this.live(session, ctx)) return false;
@@ -1054,7 +1062,7 @@ export class McpBridge {
     if (!this.live(session, ctx)) return false;
     const applied = session.config;
     const sameConfig = applied !== null && applied.port === s.mcpPort && applied.tailscale === s.mcpTailscale;
-    return s.mcpBridge && sameConfig && (!write || s.mcpAllowWrite);
+    return s.mcpBridge && sameConfig && (permission === 'read' || s[permission] === true);
   }
 
   /**
@@ -1072,9 +1080,13 @@ export class McpBridge {
   }
 
   /** 書き込みの直前の確認。通らなければ、何も保存しない */
-  private writeGuard(session: Session, ctx: RpcContext): () => Promise<void> {
+  private writeGuard(
+    session: Session,
+    ctx: RpcContext,
+    permission: 'mcpAllowWrite' | 'mcpAllowArchive',
+  ): () => Promise<void> {
     return async () => {
-      if (!(await this.gate(session, true, ctx))) throw new RpcFailure('WRITE_DISABLED');
+      if (!(await this.gate(session, permission, ctx))) throw new RpcFailure('WRITE_DISABLED');
     };
   }
 
@@ -1094,7 +1106,7 @@ export class McpBridge {
    */
   private sendGuarded(session: Session, message: ExtensionToHostMessage, ctx: RpcContext): Promise<boolean> {
     return withSettingsLock(async () => {
-      if (!(await this.gate(session, false, ctx))) return false;
+      if (!(await this.gate(session, 'read', ctx))) return false;
       // 送る直前に同期的に期限を確かめる (確認から送信のあいだに期限を過ぎた要求を送らない)
       if (this.now() >= ctx.deadline) return false;
       return this.send(session, message);
@@ -1167,6 +1179,18 @@ export class McpBridge {
         return this.sendExport(session, req.id, ctx);
       case 'create_folder':
         return { folder: await this.createFolder(session, p, ctx) };
+      case 'archive_posts':
+      case 'unarchive_posts': {
+        const guard = this.writeGuard(session, ctx, 'mcpAllowArchive');
+        await guard();
+        return changeArchiveOf(
+          requireId(p.accountId),
+          requireTweetIds(p.tweetIds),
+          req.method === 'archive_posts',
+          guard,
+          () => this.assertWritable(session, ctx),
+        );
+      }
       case 'add_to_folders':
         return this.changeFolders(session, p, 'add', ctx);
       case 'remove_from_folders':
@@ -1180,11 +1204,16 @@ export class McpBridge {
     // フォルダ作成の先と同じアカウントの集合 (storage の listMcpAccounts) を返す
     const accounts = await listMcpAccounts();
     const folders = await listFoldersOf();
-    return accounts.map(({ account, count }) => ({
+    // キーだけではアーカイブ済みか判別できない。
+    const counts = new Map<string, number>();
+    for (const b of await listAllBookmarks()) {
+      if (!b.archived) counts.set(b.accountId, (counts.get(b.accountId) ?? 0) + 1);
+    }
+    return accounts.map(({ account }) => ({
       id: account.id,
       handle: account.handle,
       displayName: account.displayName,
-      postCount: count,
+      postCount: counts.get(account.id) ?? 0,
       folderCount: folders.filter((f) => f.accountId === account.id && f.id !== INBOX_ID).length,
     }));
   }
@@ -1195,6 +1224,7 @@ export class McpBridge {
     if (folders.length === 0) return [];
     const counts = new Map<string, number>();
     for (const b of await listAllBookmarks()) {
+      if (b.archived) continue;
       // 指定のアカウントのフォルダしか返さないので、他のアカウントのポストは数えない
       if (accountId !== undefined && b.accountId !== accountId) continue;
       for (const id of b.folderIds) {
@@ -1207,6 +1237,8 @@ export class McpBridge {
 
   private async searchPosts(p: Record<string, unknown>): Promise<McpSearchPostsResult> {
     const accountId = optionalId(p.accountId);
+    const archiveStatus = p.archiveStatus === undefined ? 'active' : p.archiveStatus;
+    if (archiveStatus !== 'active' && archiveStatus !== 'archived' && archiveStatus !== 'all') throw invalid();
     const folderId = optionalString(p.folderId);
     const query = optionalText(p.query)?.toLowerCase();
     const author = optionalText(p.author)?.replace(/^@/, '').toLowerCase();
@@ -1224,6 +1256,7 @@ export class McpBridge {
     const matched: Bookmark[] = [];
     for (const b of await listAllBookmarks()) {
       if (accountId !== undefined && b.accountId !== accountId) continue;
+      if (archiveStatus !== 'all' && (b.archived === true) !== (archiveStatus === 'archived')) continue;
       if (folderId !== undefined && !b.folderIds.includes(folderId)) continue;
       if (query !== undefined && !b.snapshot.text.toLowerCase().includes(query)) continue;
       if (author !== undefined && !matchesAuthor(b, author)) continue;
@@ -1253,6 +1286,8 @@ export class McpBridge {
       tweetId: b.tweetId,
       folderIds: b.folderIds,
       savedAt: b.savedAt,
+      archived: b.archived === true,
+      archivedAt: b.archivedAt,
       snapshot: toPostSnapshot(b.snapshot),
     };
   }
@@ -1277,7 +1312,7 @@ export class McpBridge {
   }
 
   private async createFolder(session: Session, p: Record<string, unknown>, ctx: RpcContext): Promise<McpFolderSummary> {
-    const guard = this.writeGuard(session, ctx);
+    const guard = this.writeGuard(session, ctx, 'mcpAllowWrite');
     await guard();
     const accountId = requireId(p.accountId);
     const name = optionalString(p.name);
@@ -1304,15 +1339,12 @@ export class McpBridge {
     p: Record<string, unknown>,
     mode: 'add' | 'remove',
     ctx: RpcContext,
-  ): Promise<McpChangeFoldersResult> {
-    const guard = this.writeGuard(session, ctx);
+  ): Promise<McpChangePostsResult> {
+    const guard = this.writeGuard(session, ctx, 'mcpAllowWrite');
     await guard();
     const accountId = requireId(p.accountId);
-    const tweetIds = requireIdArray(p.tweetIds);
+    const tweetIds = requireTweetIds(p.tweetIds);
     const folderIds = requireStringArray(p.folderIds);
-    if (tweetIds.length > MCP_WRITE_MAX_POSTS) {
-      throw new RpcFailure('INVALID_PARAMS');
-    }
     return changeFoldersOf(
       accountId,
       tweetIds,

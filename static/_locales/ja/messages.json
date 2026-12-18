@@ -11,6 +11,43 @@
   "allFolderName": {
     "message": "すべて"
   },
+  "archiveName": {
+    "message": "アーカイブ"
+  },
+  "archivePost": {
+    "message": "アーカイブする"
+  },
+  "unarchivePost": {
+    "message": "アーカイブを解除して未分類に戻す"
+  },
+  "archivedCount": {
+    "message": "$COUNT$ 件をアーカイブしました",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "unarchivedCount": {
+    "message": "$COUNT$ 件を未分類に戻しました",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "sortArchivedDesc": {
+    "message": "アーカイブが新しい順"
+  },
+  "archivedHint": {
+    "message": "アーカイブ済みです。フォルダに入れるには、管理画面の「アーカイブ」で解除してください。"
+  },
+  "mcpAllowArchive": {
+    "message": "AI エージェントにアーカイブと解除を許す"
+  },
+  "mcpAllowArchiveDesc": {
+    "message": "アーカイブすると、すべてのフォルダから外れます。解除すると未分類に戻ります。"
+  },
   "inboxName": {
     "message": "未分類"
   },

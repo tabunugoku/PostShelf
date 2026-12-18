@@ -15,7 +15,8 @@ const bookmarks: Bookmark[] = [
 }));
 
 // 変更前の比較関数。日時の欠損・不正値と同値の順番も比較する。
-function previousSort(all: Bookmark[], sort: SortKey): Bookmark[] {
+type PreviousSort = Exclude<SortKey, 'archivedDesc'>;
+function previousSort(all: Bookmark[], sort: PreviousSort): Bookmark[] {
   const posted = (b: Bookmark) => (b.snapshot.createdAt ? Date.parse(b.snapshot.createdAt) : 0) || 0;
   const compare = {
     savedDesc: (a: Bookmark, b: Bookmark) => b.savedAt - a.savedAt,
@@ -27,7 +28,7 @@ function previousSort(all: Bookmark[], sort: SortKey): Bookmark[] {
 }
 
 describe('日時の並べ替え', () => {
-  it.each<SortKey>(['savedDesc', 'savedAsc', 'postedDesc', 'postedAsc'])('%s は変更前と同じ順番', (sort) => {
+  it.each<PreviousSort>(['savedDesc', 'savedAsc', 'postedDesc', 'postedAsc'])('%s は変更前と同じ順番', (sort) => {
     expect(queryBookmarks(bookmarks, { folderId: 'all', search: '', sort })).toEqual(previousSort(bookmarks, sort));
   });
 

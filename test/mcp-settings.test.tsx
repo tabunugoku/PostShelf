@@ -95,6 +95,17 @@ describe('AI エージェント連携の設定 (v86)', () => {
     expect(g.chrome.permissions.remove).toHaveBeenCalledWith({ permissions: ['nativeMessaging'] });
   });
 
+  it('アーカイブだけを許可できる', async () => {
+    await updateSettings({ mcpBridge: true });
+    await mount();
+    const toggle = $('input[name="mcpAllowArchive"]') as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change'));
+    await flush();
+    expect(await getSettings()).toMatchObject({ mcpAllowArchive: true, mcpAllowWrite: false });
+  });
+
   it('オンのとき、書き込み許可・Tailscale・ポートを保存する', async () => {
     await updateSettings({ mcpBridge: true });
     await mount();

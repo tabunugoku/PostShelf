@@ -39,6 +39,8 @@ export function Triage(props: {
   folders: Folder[];
   /** フォルダ選択の「未分類」入りの一覧 */
   pickerFolders: Folder[];
+  onArchive?: (id: string) => Promise<boolean>;
+  notice?: preact.ComponentChildren;
   onChanged: () => void | Promise<void>;
   onClose: () => void;
 }) {
@@ -170,8 +172,11 @@ export function Triage(props: {
     const b = cur;
     const has = assignedOf(b.tweetId).includes(folderId);
     try {
-      if (has) await removeFromFolders([b.tweetId], [folderId]);
-      else await addToFolders([b.tweetId], [folderId]);
+      const changed = await (has ? removeFromFolders : addToFolders)([b.tweetId], [folderId]);
+      if (Object.keys(changed).length === 0) {
+        void props.onChanged();
+        return false;
+      }
       const base = assignedOf(b.tweetId).filter((id) => id !== INBOX_ID);
       const ids =
         createdIds ?? (has ? withoutDescendants(base, [folderId], props.folders) : withAncestors([...base, folderId], props.folders));
@@ -197,6 +202,10 @@ export function Triage(props: {
       const before = savedIds(cur);
       if (ids.length !== before.length || ids.some(id => !before.includes(id))) {
         const saved = await setBookmarkFolders(cur.tweetId, ids, cur.snapshot, before);
+        if (saved?.archived) {
+          void props.onChanged();
+          return;
+        }
         const added = ids.filter(id => !before.includes(id));
         if (added.length) void updateRecentFolders(added).catch(() => {});
         mark(cur, saved ? saved.folderIds : (ids.length ? ids : [INBOX_ID]));
@@ -207,6 +216,20 @@ export function Triage(props: {
       next();
     } catch {
       setError(t('errorStorage'));
+    } finally {
+      busy.current = false;
+    }
+  };
+
+  const archive = async () => {
+    if (!cur || !props.onArchive || busy.current || !isLive(index)) return;
+    busy.current = true;
+    try {
+      // 次のポストへの移動は live の更新に任せ、保存中に届いた変更で二重に進まないようにする。
+      if (await props.onArchive(cur.tweetId)) {
+        setDraft(null);
+        setError('');
+      }
     } finally {
       busy.current = false;
     }
@@ -244,6 +267,11 @@ export function Triage(props: {
       return;
     }
     if (typing || e.ctrlKey || e.metaKey || e.altKey || finished || creating || more) return; // 入力欄・開いているメニューの中では、キーを奪わない
+    if (props.onArchive && (e.key === 'e' || e.key === 'E') && !e.isComposing && !e.shiftKey) {
+      e.preventDefault();
+      if (!e.repeat) void archive();
+      return;
+    }
     const d = digitOf(e);
     if (e.repeat && (d !== null || e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'n' || e.key === 'N')) {
       e.preventDefault(); // 押しっぱなしの繰り返しは、続くポストに効かせない
@@ -285,7 +313,7 @@ export function Triage(props: {
         {finished || !cur ? (
           <>
             <h2 id="triage-title" class="dialog-title">{t('triageDone')}</h2>
-            <p role="status">{t('triageDoneSub', sorted.size)}</p>
+            <p role="status">{t('triageDoneSub', [...sorted].filter((id) => props.live.has(id)).length)}</p>
             <div class="dialog-actions">
               <button class="primary" autoFocus onClick={props.onClose}>
                 {t('dismiss')}
@@ -386,6 +414,10 @@ export function Triage(props: {
                               // 最後のチェックを外して戻る「未分類」は、新しい分類には数えない。
                               const added = ids.filter((id) => id !== INBOX_ID && !before.includes(id));
                               const saved = await setBookmarkFolders(cur.tweetId, ids, cur.snapshot, before);
+                              if (saved?.archived) {
+                                void props.onChanged();
+                                return;
+                              }
                               if (added.length) void updateRecentFolders(added).catch(() => {});
                               mark(cur, saved ? saved.folderIds : ids);
                               setError('');
@@ -438,6 +470,15 @@ export function Triage(props: {
             <div class="dialog-actions triage-actions">
               <span class="muted triage-hint">{t(multi ? 'triageMultiDesc' : 'triageHint')}</span>
               <span class="grow" />
+              {props.onArchive && (
+                <button
+                  class="triage-archive"
+                  aria-keyshortcuts="E"
+                  onClick={() => void archive()}
+                >
+                  <Icon name="ti-archive" /> {t('archivePost')} <kbd>E</kbd>
+                </button>
+              )}
               {multi && <button ref={confirmButton} class="primary triage-confirm" aria-keyshortcuts="Enter" onClick={() => void confirm()}>{t('triageConfirm')}</button>}
               <button disabled={step(index, -1) === null} aria-keyshortcuts="ArrowLeft" onClick={() => { if (!multi || !busy.current) back(); }}>
                 {t('triageBack')}
@@ -448,6 +489,7 @@ export function Triage(props: {
             </div>
           </>
         )}
+        {props.notice}
         {keyDialog && <TriageKeyTargets folders={props.folders} onClose={()=>setKeyDialog(false)}/>}
       </div>
     </div>

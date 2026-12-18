@@ -45,7 +45,7 @@ it('selects all filtered results including unrendered posts, excluding other res
   await mount(); expect(bulk()).toBeNull(); await search('match');
   expect(document.querySelectorAll('[data-row]')).toHaveLength(30);
   await click(document.querySelector<HTMLInputElement>('.sel')!); await click(bulk());
-  expect([...document.querySelectorAll('.menu-bulk .menu-item')].map(b => b.textContent?.trim())).toEqual([t('changeFolder'), t('delete'), t('selectAll'), t('clearSelection')]);
+  expect([...document.querySelectorAll('.menu-bulk .menu-item')].map(b => b.textContent?.trim())).toEqual([t('changeFolder'), t('archivePost'), t('delete'), t('selectAll'), t('clearSelection')]);
   await click(menuItem(t('selectAll'))); count(40); expect(document.querySelector('.menu-bulk')).toBeNull();
   await click(bulk()); await click(menuItem(t('changeFolder')));
   const box = [...document.querySelectorAll('.menu-bulk label')].find(el => el.textContent === folder.name)!.querySelector<HTMLInputElement>('input')!;

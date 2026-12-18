@@ -116,7 +116,7 @@ export function defaultDeps(): FullTextDeps {
     },
     lookup: async (it) => {
       const bookmark = await getBookmarkOf(it.accountId, it.tweetId);
-      return bookmark?.snapshot.truncated === true ? bookmark : undefined;
+      return bookmark?.snapshot.truncated === true && !bookmark.archived ? bookmark : undefined;
     },
     isFull: async (it) => {
       const bookmark = await getBookmarkOf(it.accountId, it.tweetId);

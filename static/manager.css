@@ -471,8 +471,11 @@ h1{font-size:16px;font-weight:500;margin:0 0 var(--sp-1)}
 .triage-folder.on{background:var(--sel-bg);color:var(--sel-fg);font-weight:500;border-color:var(--sel-line)}
 .triage-folder kbd{font:inherit;font-size:12px;min-width:18px;padding:0 var(--sp-1);text-align:center;border:1px solid var(--border-strong);border-radius:4px;color:var(--text-secondary)}
 .triage-folder-name{overflow:hidden;text-overflow:ellipsis;max-width:10em}
-.triage-actions{align-items:center}
-.triage-hint{font-size:13px;white-space:nowrap}
+.triage-actions{align-items:center;flex-wrap:wrap}
+.triage-archive{display:inline-flex;align-items:center;gap:var(--sp-1)}
+.triage-archive kbd{color:var(--text-secondary)}
+.triage .toast{position:static;transform:none;align-self:center}
+.triage-hint{font-size:13px;white-space:normal}
 .triage-start{display:inline-flex;gap:var(--sp-1);align-items:center;white-space:nowrap;min-height:var(--h-control);margin-right:var(--sp-1)}
 
 
@@ -503,7 +506,6 @@ h1{font-size:16px;font-weight:500;margin:0 0 var(--sp-1)}
 .mini{content-visibility:auto;contain-intrinsic-size:auto 44px}
 
 .triage-confirm{white-space:nowrap}
-.triage:has(.triage-confirm) .triage-hint{white-space:normal}
 
 /* v42: 保存時に見えていた引用と翻訳の印。本体とは独立して、狭い列にも収まる。 */
 .translated-badge{display:inline-block;font-size:12px;line-height:1.5;padding:1px var(--sp-2);border:1px solid var(--border-strong);border-radius:4px;color:var(--text-secondary);background:var(--surface-2)}

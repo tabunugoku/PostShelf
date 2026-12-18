@@ -11,6 +11,43 @@
   "allFolderName": {
     "message": "Todos"
   },
+  "archiveName": {
+    "message": "Archivo"
+  },
+  "archivePost": {
+    "message": "Archivar"
+  },
+  "unarchivePost": {
+    "message": "Desarchivar y mover a Sin clasificar"
+  },
+  "archivedCount": {
+    "message": "Se archivaron $COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "unarchivedCount": {
+    "message": "Se movieron $COUNT$ a Sin clasificar",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "sortArchivedDesc": {
+    "message": "Archivados más recientes"
+  },
+  "archivedHint": {
+    "message": "Para añadir esta publicación a una carpeta, desarchívala en Archivo en el administrador."
+  },
+  "mcpAllowArchive": {
+    "message": "Permitir que los agentes de IA archiven y desarchiven publicaciones"
+  },
+  "mcpAllowArchiveDesc": {
+    "message": "Al archivar, las publicaciones se quitan de todas las carpetas. Al desarchivarlas, pasan a Sin clasificar."
+  },
   "inboxName": {
     "message": "Sin clasificar"
   },

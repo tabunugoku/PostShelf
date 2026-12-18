@@ -11,6 +11,43 @@
   "allFolderName": {
     "message": "All"
   },
+  "archiveName": {
+    "message": "Archive"
+  },
+  "archivePost": {
+    "message": "Archive"
+  },
+  "unarchivePost": {
+    "message": "Unarchive to Unsorted"
+  },
+  "archivedCount": {
+    "message": "Archived $COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "unarchivedCount": {
+    "message": "Moved $COUNT$ to Unsorted",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "sortArchivedDesc": {
+    "message": "Most recently archived"
+  },
+  "archivedHint": {
+    "message": "Archived. To file this post, unarchive it in the manager’s Archive view."
+  },
+  "mcpAllowArchive": {
+    "message": "Allow AI agents to archive and unarchive posts"
+  },
+  "mcpAllowArchiveDesc": {
+    "message": "Archiving removes posts from all folders. Unarchiving moves them to Unsorted."
+  },
   "inboxName": {
     "message": "Unsorted"
   },
