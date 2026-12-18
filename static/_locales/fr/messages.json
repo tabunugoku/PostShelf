@@ -432,6 +432,12 @@
   "savedInInbox": {
     "message": "Enregistré dans Non classés"
   },
+  "managerModeHeading": {
+    "message": "Ouverture du gestionnaire"
+  },
+  "openInWindow": {
+    "message": "Ouvrir dans une fenêtre séparée"
+  },
   "openInTab": {
     "message": "Ouvrir dans un onglet"
   },

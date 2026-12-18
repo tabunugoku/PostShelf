@@ -432,6 +432,12 @@
   "savedInInbox": {
     "message": "未分類に保存済み"
   },
+  "managerModeHeading": {
+    "message": "管理画面の開き方"
+  },
+  "openInWindow": {
+    "message": "独立したウィンドウで開く"
+  },
   "openInTab": {
     "message": "タブで開く"
   },

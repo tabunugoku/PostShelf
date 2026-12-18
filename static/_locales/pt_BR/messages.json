@@ -432,6 +432,12 @@
   "savedInInbox": {
     "message": "Salvo em Sem categoria"
   },
+  "managerModeHeading": {
+    "message": "Como abrir o gerenciador"
+  },
+  "openInWindow": {
+    "message": "Abrir em uma janela separada"
+  },
   "openInTab": {
     "message": "Abrir em uma guia"
   },

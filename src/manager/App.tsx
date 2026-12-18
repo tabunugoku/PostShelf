@@ -340,8 +340,16 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
       setReady(true);
     });
     const onHash = () => {
+      if (location.hash === '#settings' || location.hash === '#diagnostics') {
+        setTriage(null);
+        setPage('settings');
+        return;
+      }
       const e = takeEntryHash();
+      if (e) setTriage(null);
       if (e?.inbox) {
+        setSearch('');
+        setSearchOpen(false);
         chooseView(INBOX_ID);
         if (e.triage) setTriageWanted(true);
       }
@@ -413,6 +421,9 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
 
   // 最後に開いたフォルダ / 表示形式 / 並べ替えを chrome.storage.local に保存 (localStorage は使わない)
   const chooseView = (id: string) => {
+    if (location.hash === '#settings' || location.hash === '#diagnostics') {
+      history.replaceState(null, '', location.pathname + location.search);
+    }
     setCurrent(id);
     setPage('bookmarks');
     setSelected(new Set());

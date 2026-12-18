@@ -432,6 +432,12 @@
   "savedInInbox": {
     "message": "미분류에 저장됨"
   },
+  "managerModeHeading": {
+    "message": "관리 화면 열기 방식"
+  },
+  "openInWindow": {
+    "message": "별도 창에서 열기"
+  },
   "openInTab": {
     "message": "탭에서 열기"
   },

@@ -432,6 +432,12 @@
   "savedInInbox": {
     "message": "Guardado en Sin clasificar"
   },
+  "managerModeHeading": {
+    "message": "Cómo abrir el administrador"
+  },
+  "openInWindow": {
+    "message": "Abrir en una ventana independiente"
+  },
   "openInTab": {
     "message": "Abrir en una pestaña"
   },

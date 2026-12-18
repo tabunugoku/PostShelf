@@ -69,7 +69,9 @@ describe('v25: 欄の分割と順番', () => {
     expect($$('h3.set-h').map((h) => h.textContent)).toEqual(['保存', '取り込み', '表示と動作', 'データ', '情報', '初期化と削除']);
     expect(legendsOf('保存')).toEqual(['X のブックマークとの連動', '標準ブックマークボタンの動作', '長いポストの全文', '画像のキャッシュ']);
     expect(legendsOf('取り込み')).toEqual(['ブックマークの自動取り込み']);
-    expect(legendsOf('表示と動作')).toEqual(['フォルダ', '仕分けモード', 'ツールバーアイコンのクリック時の動作']);
+    expect(legendsOf('表示と動作')).toEqual([
+      'フォルダ', '仕分けモード', 'ツールバーアイコンのクリック時の動作', '管理画面の開き方',
+    ]);
     expect(legendsOf('データ')).toEqual(['データの保存と移行', 'AI エージェント連携（MCP）']);
     expect(legendsOf('情報')).toEqual(['X の画面構造', 'PostShelf について']);
     expect(legendsOf('初期化と削除')).toEqual(['設定の初期化', '危険な操作']);
@@ -146,6 +148,15 @@ describe('v25: 目次', () => {
 });
 
 describe('v25: 設定を開く入口は、いまのまま', () => {
+  it('開いている管理画面を設定から診断に切り替えられる', async () => {
+    await mount('tab', 1200, '');
+    location.hash = '#settings';
+    await flush();
+    expect($('input[name=managerMode]')).toBeTruthy();
+    location.hash = '#diagnostics';
+    await flush();
+    expect($('[role=dialog]')).toBeTruthy();
+  });
   it('#diagnostics opens the settings with the 「X の画面構造」 field and the diagnostics dialog', async () => {
     await mount('tab', 1200, '#diagnostics');
     expect(legendsOf('情報')).toContain('X の画面構造');

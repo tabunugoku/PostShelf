@@ -432,6 +432,12 @@
   "savedInInbox": {
     "message": "已保存到未分类"
   },
+  "managerModeHeading": {
+    "message": "管理页面打开方式"
+  },
+  "openInWindow": {
+    "message": "在独立窗口中打开"
+  },
   "openInTab": {
     "message": "在标签页中打开"
   },
