@@ -501,7 +501,11 @@
     #connect > div { position: sticky; top: 48px; }
     #connect li::before { background: var(--chosen); }
     #connect p { font-size: 16px; max-width: none; }
-    #connect strong { display: block; font-size: 14px; margin-top: 16px; }
+    #connect details { overflow-wrap: anywhere; }
+    #connect summary { padding: 14px 6px 14px 0; font-size: 16px; }
+    #connect details .command { margin-bottom: 16px; }
+    #connect .command code { white-space: pre-wrap; min-width: 0; }
+    #connect .command .icon { flex-shrink: 0; }
     .command { display: flex; justify-content: space-between; text-align: left; background: var(--surface); width: 100%; padding: 13px; border-radius: 9px; margin-top: 7px; overflow-wrap: anywhere; font-size: 14px; }
     .command .icon { color: var(--accent); }
     .command + small { color: var(--accent); }
@@ -851,7 +855,7 @@
         <div class="wrap pair feature">
           <div>
             <h2><span class="ja">AI と探す、<br>AI と整理する。</span><span class="en">Search and sort<br>with AI.</span></h2>
-            <p><span class="ja">MCP は PostShelf と AI エージェントをつなぐ仕組みです。Codex や Claude Code から、保存したポストを検索して本文を読んだり、関連するポストをまとめたりできます。</span><span class="en">MCP connects PostShelf to AI assistants such as Codex and Claude Code. They can search your saved posts, read the text and group related posts.</span></p>
+            <p><span class="ja">MCP は PostShelf と AI エージェントをつなぐ仕組みです。Codex、Claude Code、Antigravity、Muse などの MCP 対応クライアントから、保存したポストを検索して本文を読んだり、関連するポストをまとめたりできます。</span><span class="en">MCP connects PostShelf to AI assistants such as Codex, Claude Code, Antigravity and Muse. They can search your saved posts, read the text and group related posts.</span></p>
             <p><span class="ja">連携は初期設定ではオフです。ホストは同じパソコン上で動きますが、連携先の AI がポストの内容を外部サービスに送る場合があります。</span><span class="en">Integration is off by default. The host runs on your computer, but your AI assistant may send post content to an external service.</span></p>
             <a class="text-link" href="#connect"><span class="ja">MCP の設定手順へ</span><span class="en">Set up MCP</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-down"/></svg></a>
           </div>
@@ -865,9 +869,9 @@
         <div id="connect" class="wrap pair feature">
           <div>
             <h3><span class="ja">MCP のセットアップ</span><span class="en">Set up MCP</span></h3>
-            <p><span class="ja">先に PostShelf を Chrome に追加し、同じパソコンに Node.js 20 以上と、使いたい MCP クライアントを用意します。ここではローカル接続（stdio）を使います。</span><span class="en">Install PostShelf in Chrome, then make sure you have Node.js 20 or later and an MCP client on the same computer. This guide uses local stdio.</span></p>
+            <p><span class="ja">先に PostShelf を Chrome に追加し、同じパソコンに Node.js 20 以上を用意します。Codex、Claude Code、Antigravity はこのパソコンで接続します。Muse には Tailscale を使います。</span><span class="en">Install PostShelf in Chrome, then install Node.js 20 or later on the same computer. Codex, Claude Code and Antigravity connect locally. Muse connects over Tailscale.</span></p>
             <a class="text-link" href="#install"><span class="ja">Chrome への追加手順</span><span class="en">Install in Chrome</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></a><br>
-            <a class="text-link" id="mcp" href="https://github.com/tabunugoku/PostShelf#ai-agent-integration-mcp"><span class="ja">接続できないとき・ホストの更新</span><span class="en">Troubleshooting and host updates</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"/></svg></a>
+            <a class="text-link" id="mcp" href="https://github.com/tabunugoku/PostShelf#ai-agent-integration-mcp"><span class="ja">接続できないとき・ホストの更新</span><span class="en">MCP guide and examples</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"/></svg></a>
           </div>
           <ol>
             <li><b><span class="ja">ホストを登録</span><span class="en">Register the host</span></b>
@@ -878,12 +882,41 @@
               <p><span class="ja">管理画面の「設定」→「AI エージェント連携 (MCP)」で「AI エージェント連携を使う」をオンにします。Chrome の権限リクエストを許可し、「つながっています」と表示されることを確認します。</span><span class="en">Open Settings → AI agent integration (MCP) in PostShelf. Turn on “Enable AI agent integration”, grant Chrome’s native messaging permission and check the connection status.</span></p>
             </li>
             <li><b><span class="ja">使うクライアントを登録</span><span class="en">Configure your client</span></b>
-              <p><span class="ja">次のうち、使うクライアントのコマンドを1つだけ実行します。</span><span class="en">Run the command for your client.</span></p>
-              <strong>Codex</strong>
-              <button class="command"><code>codex mcp add postshelf -- npx -y postshelf-mcp stdio</code><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
-              <strong>Claude Code</strong>
-              <button class="command"><code>claude mcp add postshelf -- npx -y postshelf-mcp stdio</code><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
-              <p><span class="ja">ほかのクライアントでは、stdio サーバー名を postshelf、コマンドを npx、引数を -y、postshelf-mcp、stdio の順に設定します。認証トークンの転記は不要です。</span><span class="en">For other clients, add a stdio server named postshelf with command npx and separate arguments -y, postshelf-mcp and stdio. No token needs to be copied.</span></p>
+              <p><span class="ja">使うクライアントを選んでください。同じパソコンで stdio を使う場合、認証トークンの入力は不要です。</span><span class="en">Choose your client. Local stdio connections authenticate automatically on this computer.</span></p>
+              <details>
+                <summary>Codex<svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+                <p><span class="ja">ターミナルで次のコマンドを実行します。</span><span class="en">Run this command in a terminal.</span></p>
+                <button class="command"><code>codex mcp add postshelf -- npx -y postshelf-mcp stdio</code><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+              </details>
+              <details>
+                <summary>Claude Code<svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+                <p><span class="ja">ターミナルで次のコマンドを実行します。</span><span class="en">Run this command in a terminal.</span></p>
+                <button class="command"><code>claude mcp add postshelf -- npx -y postshelf-mcp stdio</code><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+              </details>
+              <details>
+                <summary>Antigravity<svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+                <p><span class="ja">同じパソコンで <code>~/.gemini/config/mcp_config.json</code> を開きます。新規なら次の設定を使います。すでに設定がある場合は、<code>mcpServers</code> の中に <code>postshelf</code> だけを追加してください。</span><span class="en">Open <code>~/.gemini/config/mcp_config.json</code> on this computer. For a new file, use the JSON below. For an existing file, add only the <code>postshelf</code> entry inside <code>mcpServers</code>.</span></p>
+                <button class="command"><code>{
+  "mcpServers": {
+    "postshelf": {
+      "command": "npx",
+      "args": ["-y", "postshelf-mcp", "stdio"]
+    }
+  }
+}</code><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+                <p><span class="ja">保存したら、Antigravity の「MCP Servers」で <code>postshelf</code> の接続状態とツール一覧を確認します。</span><span class="en">Save the file, then open MCP Servers in Antigravity to check the status and tools for <code>postshelf</code>.</span></p>
+              </details>
+              <details>
+                <summary>Muse<svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+                <p><span class="ja">PostShelf を使うパソコンで Tailscale に接続します。Muse の「設定」→「コネクタ」で Tailscale を選び、同じネットワークにサインインします。</span><span class="en">Connect this computer to Tailscale. In Muse, go to Settings → Connectors, choose Tailscale and sign in to the same network.</span></p>
+                <p><span class="ja">PostShelf の「AI エージェント連携」で「Tailscale 経由の接続を許す」をオンにします。表示された Tailscale 用の URL を使って、Muse に次のように頼みます。</span><span class="en">In PostShelf’s AI agent settings, enable “Allow connections over Tailscale”. Use the Tailscale URL shown there in this request to Muse.</span></p>
+                <p><span class="ja">「PostShelf の MCP サーバーに Streamable HTTP で接続して。接続先は〈Tailscale 用の URL〉です」</span><span class="en">“Connect to the PostShelf MCP server at [Tailscale URL] using Streamable HTTP.”</span></p>
+                <p><span class="ja">認証には PostShelf の「認証トークン」を使います。認証ヘッダーは <code>Authorization: Bearer &lt;token&gt;</code> です。トークンはチャットに貼らず、Muse の案内に従って認証情報の保管庫に登録してください。</span><span class="en">Use the Bearer token from PostShelf for the <code>Authorization: Bearer &lt;token&gt;</code> header. Follow the prompts to save the token in Muse’s Secure Credentials Store. Keep it out of chat.</span></p>
+              </details>
+              <details>
+                <summary><span class="ja">その他の MCP クライアント</span><span class="en">Other MCP clients</span><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+                <p><span class="ja">同じパソコンで stdio サーバーを追加し、名前に <code>postshelf</code>、コマンドに <code>npx</code>、引数に <code>-y</code>、<code>postshelf-mcp</code>、<code>stdio</code> を順に指定します。</span><span class="en">On this computer, add a stdio server named <code>postshelf</code> with command <code>npx</code> and separate arguments <code>-y</code>, <code>postshelf-mcp</code> and <code>stdio</code>.</span></p>
+              </details>
             </li>
             <li><b><span class="ja">接続を確認</span><span class="en">Check the connection</span></b>
               <p><span class="ja">Chrome を開いたまま、エージェントに「PostShelf の list_accounts を実行して」と頼みます。アカウント一覧が返れば接続完了です。</span><span class="en">Keep Chrome open and ask your assistant to run list_accounts on PostShelf. A list of accounts confirms the connection.</span></p>
@@ -1455,7 +1488,7 @@
         result.textContent = t('コピーしました', 'Copied');
       } catch {
         result.textContent = isCommand
-          ? t('コマンドを選択してコピーしてください', 'Select the command and copy it manually')
+          ? t('内容を選択してコピーしてください', 'Select the text and copy it manually')
           : t('このアドレスをコピーしてください ', 'Copy this address manually ') + value;
       }
     }

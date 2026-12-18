@@ -265,11 +265,21 @@ describe('紹介サイト', () => {
     dom.window.close();
   });
 
+  it('offers separate local and Tailscale setup instructions', () => {
+    const dom = page();
+    const clients = [...dom.window.document.querySelectorAll('#connect details')];
+    const client = (name: string) => clients.find(el => el.querySelector('summary')?.textContent === name)!;
+    const config = JSON.parse(client('Antigravity').querySelector('.command code')!.textContent!);
+    expect(config.mcpServers.postshelf).toEqual({ command: 'npx', args: ['-y', 'postshelf-mcp', 'stdio'] });
+    expect(client('Muse').textContent).toMatch(/Tailscale.*Streamable HTTP.*Authorization: Bearer/s);
+    dom.window.close();
+  });
+
   it('copies the selected MCP setup command without any labels', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     const dom = page(w => Object.defineProperty(w.navigator, 'clipboard', { value: { writeText } }));
     const commands = dom.window.document.querySelectorAll<HTMLButtonElement>('#connect .command');
-    expect(commands).toHaveLength(3);
+    expect(commands).toHaveLength(4);
     for (const button of commands) {
       button.click();
       await settle();
