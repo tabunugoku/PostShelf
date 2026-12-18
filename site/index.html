@@ -1,859 +1,1191 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="auto">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
-  <title>PostShelf: Sort your X bookmarks into folders (Chrome extension)</title>
-  <meta name="description" content="A free Chrome extension that sorts your X (Twitter) bookmarks into your own folders. Pick a name, icon and color. Your data stays on your computer.">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PostShelf — Sort your X bookmarks into folders</title>
+  <meta name="description" content="Organize your X bookmarks with a free Chrome extension. Try sorting posts into folders right here. Your bookmarks stay on your computer.">
   <link rel="canonical" href="https://tabunugoku.github.io/PostShelf/">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="PostShelf">
+  <link rel="icon" href="assets/logo.svg">
+  <link rel="preload" as="font" href="assets/instrument.woff2" type="font/woff2" crossorigin>
+  <meta property="og:title" content="PostShelf — Sort your X bookmarks into folders">
+  <meta property="og:description" content="Try sorting saved posts into folders. Free for Chrome, even with a free X account.">
   <meta property="og:locale" content="en_US">
-  <meta property="og:locale:alternate" content="ja_JP">
+  <meta property="og:type" content="website">
   <meta property="og:url" content="https://tabunugoku.github.io/PostShelf/">
-  <meta property="og:title" content="PostShelf: Sort your X bookmarks into folders">
-  <meta property="og:description" content="Sort your X bookmarks into folders with your own names, icons and colors. Data stays on your computer. Free, MIT licensed.">
-  <meta property="og:image" content="https://tabunugoku.github.io/PostShelf/og.png?v=671653">
-  <meta property="og:image:type" content="image/png">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="PostShelf over an ocean sunset. The Japanese text reads “Beyond the Bookmark. Organize your X bookmarks in folders.”">
+  <meta property="og:image" content="https://tabunugoku.github.io/PostShelf/og.png">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="PostShelf: Sort your X bookmarks into folders">
-  <meta name="twitter:description" content="Sort your X bookmarks into folders with your own names, icons and colors. Data stays on your computer. Free, MIT licensed.">
-  <meta name="twitter:image" content="https://tabunugoku.github.io/PostShelf/og.png?v=671653">
-  <meta name="twitter:image:alt" content="PostShelf over an ocean sunset. The Japanese text reads “Beyond the Bookmark. Organize your X bookmarks in folders.”">
-  <link rel="icon" type="image/png" sizes="128x128" href="icon-128.png">
   <script>
-    const root = document.documentElement;
-    const preference = (key, fallback) => {
+    function preference(key, values, fallback) {
       try {
-        return localStorage.getItem(key) || fallback;
+        const saved = localStorage.getItem(key);
+        if (values.includes(saved)) return saved;
       } catch {
-        return fallback;
+        // 保存を許可しないブラウザでは、このページ内だけで切り替える。
       }
-    };
-    const language = preference('ps-lang');
-    const theme = preference('ps-theme');
-    const preferredLanguage = navigator.language.startsWith('ja') ? 'ja' : 'en';
-    root.lang = ['ja', 'en'].includes(language) ? language : preferredLanguage;
-    root.dataset.theme = ['light', 'dark'].includes(theme) ? theme : 'auto';
-    const media = window.matchMedia?.('(prefers-color-scheme: dark)');
-    root.classList.toggle('night', !!media?.matches);
+      return fallback;
+    }
+    const root = document.documentElement;
+    const themes = ['auto', 'light', 'dark'];
+    root.lang = preference('ps-lang', ['ja', 'en'], navigator.language.startsWith('ja') ? 'ja' : 'en');
+    root.dataset.theme = preference('ps-theme', themes, 'auto');
   </script>
   <style>
-    * { box-sizing: border-box; }
+    @font-face {
+      font-family: ShelfJP;
+      src: url(assets/jp-head.ttf) format('truetype');
+      font-weight: 800;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: Instrument;
+      src: url(assets/instrument.woff2) format('woff2');
+      font-weight: 400 700;
+      font-display: swap;
+    }
     :root {
+      --ink: #102845;
+      --body: #405978;
+      --accent: #086dcc;
+      --button: #096bcd;
+      --brand: #1d9bf0;
+      --paper: #fff;
+      --surface: #f2f8ff;
+      --line: #d6e2ef;
+      --sky: #cbeaff;
+      --air: #f5fbff;
+      --shadow: 0 25px 55px -16px #16477b38, 0 5px 13px -5px #184c7421;
+      --ease: cubic-bezier(.16,1,.3,1);
       color-scheme: light;
-      --blue: #1d9bf0;
-      --paper: #f7f7f4;
-      --ink: #181e28;
-      --muted: #545e6c;
-      --panel: white;
-      --rule: #161f331d;
-      --motion: cubic-bezier(.22,1,.36,1);
-      font: 16px/1.6 Geist, "Segoe UI", "Noto Sans JP", "Yu Gothic UI", system-ui, sans-serif;
-      color: var(--ink);
-      background: var(--paper);
       scroll-behavior: smooth;
     }
-    :root[data-theme=dark], :root[data-theme=auto].night {
+    :root[data-theme=dark] {
       color-scheme: dark;
-      --paper: #111417;
-      --ink: #fafafa;
-      --muted: #bfcbdb;
-      --panel: #1e2328;
-      --rule: #ffffff26;
+      --ink: #f1f7ff;
+      --body: #bbcee3;
+      --accent: #73c7ff;
+      --button: #0864c1;
+      --paper: #122338;
+      --surface: #0a1626;
+      --line: #30455f;
+      --sky: #154774;
+      --air: #08192e;
+      --shadow: 0 22px 56px -8px #020b1c80;
     }
-    :root[lang=ja] .en, :root[lang=en] .ja, [hidden] { display: none !important; }
-    body, h1, h2, h3, p, figure { margin: 0; }
-    a, button { color: inherit; text-decoration: none; }
-    button { font: inherit; border: none; padding: 0; cursor: pointer; background: none; }
-    button, a { transition: opacity .25s, background .25s, transform .4s var(--motion); }
-    :focus-visible { outline: 3px solid var(--blue); outline-offset: 5px; }
-    .hero :focus-visible { outline-color: white; }
-    .skip {
-      position: absolute;
-      top: 12px;
-      left: 12px;
-      z-index: 1;
-      transform: translateY(-160%);
-      padding: 10px 16px;
-      border-radius: 8px;
-      background: var(--panel);
+    @media(prefers-color-scheme:dark) {
+      :root[data-theme=auto] {
+      color-scheme: dark;
+      --ink: #f1f7ff;
+      --body: #bbcee3;
+      --accent: #73c7ff;
+      --button: #0864c1;
+      --paper: #122338;
+      --surface: #0a1626;
+      --line: #30455f;
+      --sky: #154774;
+      --air: #08192e;
+      --shadow: 0 22px 56px -8px #020b1c80;
     }
-    .skip:focus { transform: none; }
-    :is(button, a):active { transform: scale(.97); }
-    .wrap { width: min(86%, 1280px); margin-inline: auto; }
-    .row, .brand, .cta, #play, .options, nav { display: flex; align-items: center; }
-    .row { justify-content: space-between; }
-    .brand { font-size: 27px; letter-spacing: -.055em; font-weight: 700; gap: 5px; }
-    .brand img { width: 44px; margin-left: -5px; }
-    .icon { width: 21px; height: 21px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-    .hero {
-      background: #362724 url(assets/sunset.jpg) 40% 50% / cover;
-      position: relative;
-      isolation: isolate;
-      color: white;
     }
-    .hero::before {
-      content: "";
-      position: absolute;
-      inset: 0;
-      z-index: -1;
-      background: linear-gradient(180deg,#150e138f,transparent 23%,transparent 66%,#100f1666),
-        linear-gradient(90deg,#181721a4,#18172152 38%,transparent 73%);
+    * { box-sizing: border-box; }
+    body, p, h1, h2, h3, ol, fieldset { margin: 0; }
+    body {
+      color: var(--ink);
+      background: var(--surface);
+      font: 500 16px/1.65 Instrument,"Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif;
+      -webkit-font-smoothing: antialiased;
     }
-    .hero > .wrap { min-height: 100svh; display: flex; flex-direction: column; }
-    header { padding-block: 26px; }
-    nav { gap: clamp(20px,3vw,50px); font-size: 14px; font-weight: 600; }
-    nav a, .options { text-shadow: 0 1px 7px #2715034f; }
-    nav a:hover, footer a:hover { text-decoration: underline; text-underline-offset: .4em; }
-    .options { gap: 8px; font-weight: 650; font-size: 14px; }
-    .options button { height: 42px; min-width: 32px; display: grid; place-items: center; }
-    .options button[aria-pressed=false] { opacity: .68; }
-    .options button:hover { opacity: 1; }
-    #theme { margin-left: 14px; width: 42px; border-radius: 50%; background: #19151236; }
-    #theme:hover { background: #19151266; }
-    .intro { margin-block: auto; padding-block: 38px; animation: enter .9s var(--motion); }
-    .intro > small { display: block; margin-top: 18px; font-size: 13px; font-weight: 500; text-shadow: 0 1px 10px #000b; }
-    @keyframes enter {
-      from { opacity: 0; transform: translateY(20px); }
-    }
-    h1 { font-size: clamp(78px, min(8vw,12svh),126px); line-height: 1.18; letter-spacing: -.055em; font-weight: 650; }
-    :root[lang=en] h1 { font-size: clamp(84px,min(8.75vw,13svh),145px); line-height: .98; letter-spacing: -.075em; }
-    .intro p { margin: 32px 0 38px; font-size: clamp(17px,1.35vw,21px); font-weight: 500; line-height: 1.8; text-shadow: 0 1px 14px #0008; }
-    .actions { display: flex; align-items: center; gap: 34px; }
-    .cta { width: fit-content; gap: 22px; background: var(--blue); color: #061a25; border-radius: 60px; font-weight: 700; padding: 16px 25px; }
-    .hero .cta { color: #171d25; background: white; }
-    .cta:hover { transform: translateY(-3px); }
-    #play { gap: 12px; font-weight: 600; text-shadow: 0 1px 10px #0007; }
-    #play small { font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 450; }
-    .round { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; border: 1px solid #fff9; background: #ffffff15; backdrop-filter: blur(8px); transition: transform .4s var(--motion), background .25s; }
-    #play:hover .round { transform: scale(1.1); background: #ffffff44; }
-    .end { padding-bottom: 38px; font-size: 13px; }
-    .jump { display: flex; gap: 12px; align-items: center; }
-    .jump:hover svg { transform: translateY(3px); }
-    .strip { display: flex; align-items: center; gap: 11px; }
-    .strip button { padding: 3px; border: 1px solid transparent; border-radius: 10px; opacity: .75; }
-    .strip img { display: block; width: 82px; aspect-ratio: 1.6; object-fit: cover; border-radius: 6px; }
-    .strip button[aria-pressed=true] { border-color: white; opacity: 1; }
-    .strip button:hover { transform: translateY(-4px); opacity: 1; }
-    dialog { border: 0; padding: 0; width: min(92vw, 150svh); overflow: visible; background: black; color: white; }
-    dialog::backdrop { background: #060605ed; }
-    video { width: 100%; display: block; aspect-ratio: 16/9; }
-    #film-error { padding: 12px; text-align: center; }
-    #film-error a { text-decoration: underline; }
-    dialog button { position: absolute; bottom: calc(100% + 8px); right: 0; z-index: 1; }
-    @media (max-height: 700px) {
-      dialog button.round { top: 6px; right: 6px; background: #0009; }
-    }
-    body:has(dialog[open]) { overflow: hidden; }
-    @media (max-width: 850px) {
-      nav { display: none; }
-      .wrap { width: 88%; }
-      .hero { background-position: 55% center; }
-    }
-    @media (max-width: 620px) {
-      .brand { font-size: 22px; }
-      .brand img { width: 38px; }
-      header { padding-block: 15px; }
-      .options { gap: 3px; }
-      #theme { margin-left: 7px; }
-      h1 { font-size: 14.6vw; }
-      :root[lang=en] h1 { font-size: 15.4vw; }
-      .intro { padding-block: 56px 24px; }
-      .intro > small { font-size: 12px; }
-      .intro p { font-size: clamp(12px,3.8vw,15px); margin: 24px 0; }
-      .intro p .en br { display: none; }
-      .actions { gap: 18px; align-items: start; flex-direction: column; }
-      .cta { font-size: 15px; padding: 14px 22px; }
-      #play { font-size: 14px; }
-      .round { width: 40px; height: 40px; }
-      .strip { gap: 3px; }
-      .strip img { width: 13.6vw; }
-      .end { padding-block: 18px 24px; }
-      .jump { font-size: 0; }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      *, :root { animation: none !important; transition: none !important; scroll-behavior: auto; }
-    }
-    .chapter { padding-block: clamp(76px,10vw,156px); }
-    #demo { min-height: 100svh; }
-    #ai { min-height: 100svh; display: grid; align-items: center; }
-    #privacy, #install { padding-block: clamp(70px, 9svh, 108px); min-height: 50svh; }
-    .split { display: grid; grid-template-columns: .85fr 1.15fr; align-items: center; gap: 7%; }
-    .chapter h2 { font-size: clamp(36px,4vw,64px); letter-spacing: -.055em; line-height: 1.28; text-wrap: balance; }
-    .chapter p { margin-top: 22px; line-height: 1.95; color: var(--muted); text-wrap: pretty; }
-    .chapter p.kicker { color: #1174b7; margin: 0 0 20px; font-weight: 650; letter-spacing: .03em; }
-    :root[data-theme=dark] p.kicker, :root[data-theme=auto].night p.kicker { color: #69c0ff; }
-    .stage { padding-right: 11%; }
-    .panel { border: 1px solid var(--rule); background: var(--panel); box-shadow: 0 10px 60px #152e4812; border-radius: 22px; padding: clamp(18px,2vw,28px); }
-    .author { display: flex; align-items: center; gap: 10px; }
-    .author img { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; }
-    .chapter .author small { color: var(--muted); margin: 0; }
-    .panel p { margin-block: 16px; font-size: 15px; color: inherit; }
-    .photo { width: 100%; display: block; border-radius: 14px; aspect-ratio: 1.6; object-fit: cover; }
-    .post-tools { position: relative; display: flex; align-items: center; gap: 14px; padding-top: 15px; }
-    .bookmark { color: var(--muted); margin-left: auto; }
-    .folder-trigger {
-      display: flex;
+    :lang(ja) { line-break: strict; }
+    html[lang=ja] .en, html[lang=en] .ja, [hidden] { display: none !important; }
+    ::selection { background: #c0eaff; color: #052345; }
+    button, a, summary { color: inherit; cursor: pointer; touch-action: manipulation; }
+    button, a {
+      display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 8px;
-      padding-inline: 14px;
+      gap: 9px;
+      padding: 0;
       min-height: 44px;
-      font-size: 14px;
+      background: none;
+      border: 0;
+      text-decoration: none;
+      font: inherit;
       font-weight: 650;
-      border: 1px solid color-mix(in srgb, var(--blue) 55%, transparent);
-      border-radius: 24px;
-      background: color-mix(in srgb, var(--blue) 10%, transparent);
+      transition: color .2s, background-color .2s, transform .25s var(--ease);
     }
-    .folder-trigger .icon { color: var(--blue); width: 23px; height: 23px; stroke-width: 2; }
-    .folder-trigger:hover, .folder-trigger[aria-expanded=true] { background: color-mix(in srgb, var(--blue) 20%, transparent); }
-    .folders {
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; border-radius: 5px; }
+    .icon { flex: none; width: 1.25em; height: 1.25em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .wrap { width: min(1200px, 88%); margin-inline: auto; }
+    .sky { overflow: clip; }
+    header, footer, nav, .controls, .languages, .actions, .bar, .author, .tray, .assignment, .destinations, .summary {
+      display: flex;
+      align-items: center;
+    }
+    header {
       position: absolute;
-      right: -18%;
-      bottom: 100%;
-      width: max(52%,208px);
-      padding: 14px;
-      font-size: 15px;
-      box-shadow: 0 12px 40px #0a152635;
-      transform-origin: bottom;
-      animation: enter .25s var(--motion);
+      inset: 0 0 auto;
+      z-index: 6;
+      justify-content: space-between;
+      color: white;
+      height: clamp(72px,10svh,100px);
     }
-    .folders::after {
-      content: "";
+    .logo { font-size: 26px; letter-spacing: -.035em; gap: 10px; font-weight: 700; }
+    nav { gap: clamp(20px,3vw,40px); font-size: 15px; }
+    .controls { gap: 6px; }
+    .controls button, .github { width: 42px; }
+    #theme, .github { font-size: 18px; }
+    .languages { font-size: 14px; margin-right: 8px; }
+    .languages button { width: 34px; color: #acbbd3; }
+    .languages [aria-pressed=true] { color: white; text-decoration: underline; text-underline-offset: 6px; }
+    #menu { display: none; }
+    .story { --height: max(650px,100svh); height: calc(var(--height) + 140svh); position: relative; background: #030817; }
+    #try { position: absolute; height: var(--height); bottom: 0; pointer-events: none; width: 100%; }
+    .scene {
+      height: var(--height);
+      position: sticky;
+      top: 0;
+      isolation: isolate;
+      overflow: hidden;
+      display: grid;
+      place-items: center;
+      background:
+        radial-gradient(ellipse 65% 58% at 54% 115%, #3299e4 0%, #174d99 31%, transparent 80%),
+        radial-gradient(ellipse 69% 62% at 50% 50%, #123975 0%, #081a3c 58%, transparent 95%),
+        #040a1a;
+    }
+    .universe, .intro, .scroll, .workspace { position: absolute; }
+    .universe {
+      inset: 0;
+      background: linear-gradient(#02091c,transparent 28%,transparent 78%,#0e328350),
+        radial-gradient(ellipse 48% 52% at 50% 49%,#030d27ab,transparent);
+      pointer-events: none;
+    }
+    .universe::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: url(assets/stars.jpg) center 27%/cover;
+      mix-blend-mode: screen;
+      opacity: .24;
+      mask-image: linear-gradient(transparent 1%,black 35%,black 74%,transparent);
+    }
+    .orbit {
+      width: 92vw;
+      height: 58%;
       position: absolute;
       left: 50%;
-      bottom: -7px;
-      width: 14px;
-      height: 14px;
-      background: var(--panel);
-      transform: translateX(-50%) rotate(45deg);
-      border: solid var(--rule);
-      border-width: 0 1px 1px 0;
+      top: 54%;
+      border: 1px solid #9ddaff36;
+      border-radius: 100%;
+      transform: translate(-50%,-50%) rotate(-16deg);
     }
-    .folders label { display: flex; gap: 12px; align-items: center; padding: 10px; border-radius: 10px; cursor: pointer; }
-    .folders label:hover { background: var(--rule); }
-    .folders input { width: 18px; height: 18px; margin-left: auto; accent-color: #117bc0; cursor: pointer; }
-    .folders img { width: 30px; }
-    .summary { display: flex; gap: 6px; flex-wrap: wrap; min-height: 30px; }
-    .summary span { font-size: 13px; background: var(--rule); padding: 4px 9px; border-radius: 8px; }
-    #ai { color: white; background: linear-gradient(90deg,#071021ed,#07102173), url(assets/stars.jpg) center / cover; }
-    #ai p { color: #eef2fa; max-width: 560px; }
-    #ai h2 { font-size: clamp(36px,4.8vw,76px); }
-    .link { display: inline-block; font-weight: 600; margin-top: 26px; text-decoration: underline; text-underline-offset: 6px; }
-    .link:hover { opacity: .75; }
-    #privacy, #install { border-bottom: 1px solid var(--rule); }
-    #privacy h2, #install h2, #faq h2 { font-size: clamp(32px,3.4vw,52px); }
-    #faq { align-items: start; padding-block: clamp(62px,9svh,108px); }
-    details + details { border-top: 1px solid var(--rule); }
-    #privacy details { border-top: 1px solid var(--rule); margin-top: 24px; }
-    summary {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      font-weight: 650;
+    .orbit:nth-child(2) { width: 120vw; height: 78%; transform: translate(-50%,-50%) rotate(-16deg); opacity: .65; }
+    .orbit:nth-child(3) { width: 144vw; height: 99%; opacity: .5; }
+    .orbit::before {
+      content: '';
+      width: 5px;
+      height: 5px;
+      position: absolute;
+      border-radius: 50%;
+      background: #dcf6ff;
+      box-shadow: 0 0 9px 3px #6edbffbd;
+      offset-path: ellipse(50% 50% at 50% 50%);
+      offset-distance: 19%;
+      animation: orbit 4.8s var(--ease) both;
+    }
+    .orbit:nth-child(2)::before { animation-direction: reverse; }
+    @keyframes orbit { from { offset-distance: 60%; } }
+    .intro, .scroll { z-index: 3; text-align: center; color: white; }
+    .intro { max-width: 62%; }
+    h1, h2 { margin: 0; letter-spacing: -.035em; text-wrap: balance; font-weight: 700; }
+    h1 { font-size: min(7.6vw,11.4svh,112px); line-height: .99; text-shadow: 0 6px 42px #020c2050; }
+    html[lang=ja] :is(h1,h2) { font-family: Instrument,ShelfJP,"Hiragino Sans",Meiryo,sans-serif; font-weight: 800; }
+    html[lang=ja] h1 { font-size: min(7.3vw,11.6svh,108px); line-height: 1.18; padding-left: .65em; }
+    em { font-style: normal; color: #81caff; }
+    p { color: var(--body); line-height: 1.9; }
+    .intro p { margin: clamp(15px,3.5svh,34px) auto; font-size: clamp(16px,1.4vw,21px); color: #e7f2ff; line-height: 1.7; }
+    .actions { gap: 24px; justify-content: center; }
+    .button {
+      background: var(--button);
+      color: white;
+      min-height: 54px;
+      padding: 0 26px;
+      border-radius: 30px;
       font-size: 17px;
-      padding: 20px 0;
-      cursor: pointer;
-      list-style: none;
     }
-    summary::-webkit-details-marker { display: none; }
-    summary::after { content: "+"; color: var(--muted); font-size: 25px; line-height: 1; font-weight: 400; }
-    details[open] summary::after { content: "−"; }
-    summary:hover::after { color: var(--blue); }
-    .chapter details p { margin: 0 0 22px; }
-    .chapter details a { text-decoration: underline; text-underline-offset: 4px; }
-    .chapter details b { color: var(--ink); }
-    code { font-size: .95em; overflow-wrap: anywhere; }
-    .chapter small { display: block; font-size: 14px; line-height: 1.8; margin-top: 14px; }
-    #install .cta { margin-top: 30px; }
-    ol { margin: 0; list-style: decimal-leading-zero; padding-left: 2em; }
-    li { padding: 18px 0 18px 12px; line-height: 1.9; }
-    li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
-    li + li { border-top: 1px solid var(--rule); }
-    .address { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 16px; margin-top: 12px; }
-    .address code { user-select: all; }
-    #copy {
-      padding: 6px 12px;
-      font-size: 14px;
-      font-weight: 600;
-      border: 1px solid var(--rule);
-      border-radius: 8px;
+    .intro .button { color: #07152e; background: #fff; box-shadow: 0 8px 27px #0003; }
+    .watch .icon { width: 25px; height: 25px; stroke-width: 1.7; }
+    .scroll { bottom: 3svh; flex-direction: column; font-size: 13px; gap: 6px; color: #e3efff; }
+    .scroll .icon { animation: cue 1.6s ease-in-out 3; }
+    @keyframes cue { 50% { transform: translateY(5px); } }
+    .workspace { width: min(1130px,90vw,138svh); }
+    .frame { position: relative; isolation: isolate; padding: 0 20px; }
+    .frame::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: 24px;
+      background: var(--paper);
+      box-shadow: 0 38px 90px -15px #020818aa;
+      z-index: -1;
+    }
+    .frame::before, .bar, .strip, .tray { opacity: var(--appear,0); }
+    .bar { gap: 20px; height: 68px; border-bottom: 1px solid var(--line); }
+    .bar strong { display: flex; gap: 6px; align-items: center; font-size: 20px; letter-spacing: -.03em; }
+    #demo-name { color: var(--body); margin-right: auto; font-size: 14px; }
+    .undo, #reset, .text-link { color: var(--accent); }
+    .undo, #reset { font-size: 14px; gap: 5px; }
+    .body { display: grid; grid-template-columns: 18% 1fr; }
+    .strip { padding: 20px 16px 0 0; border-right: 1px solid var(--line); }
+    .strip button {
+      padding: 0 10px;
+      font-size: 15px;
+      width: 100%;
+      justify-content: start;
+      border-radius: 10px;
+      margin-bottom: 4px;
+    }
+    .strip small { margin-left: auto; }
+    .strip [aria-pressed=true] { background: var(--surface); color: var(--accent); }
+    .desk { padding: 18px 0 18px 18px; position: relative; }
+    .collection {
+      position: relative;
+      --tile: clamp(161px,26svh,248px);
+      display: grid;
+      grid-template-columns: repeat(3,minmax(0,1fr));
+      grid-template-rows: repeat(2,var(--tile));
+      gap: 14px;
+    }
+    .post {
+      position: relative;
       display: flex;
-      align-items: center;
-      gap: 8px;
+      align-items: stretch;
+      flex-direction: column;
+      gap: 9px;
+      padding: 14px;
+      border-radius: 16px;
+      text-align: left;
+      background: var(--paper);
+      box-shadow: 0 0 0 1px var(--line);
+      transition: box-shadow .25s;
+      transform-origin: center;
     }
-    #copy:hover { background: var(--rule); }
-    #copy .icon { width: 17px; height: 17px; }
-    #copy-result { display: block; font-size: 14px; color: var(--muted); }
-    .device { display: none; }
-    @media (max-width: 620px), (pointer: coarse) and (max-width: 900px) {
-      .device {
-        display: block;
-        margin-top: 22px;
-        font-size: 14px;
-        line-height: 1.8;
-        color: var(--muted);
+    .travelling .post {
+      color: #f5faff;
+      background: linear-gradient(145deg,#203c63ed,#0d1e39f7);
+      box-shadow: inset 0 0 0 1px #b2daff44, 0 22px 40px -12px #0107148a;
+    }
+    .ready .post { transition: box-shadow .25s, background-color .32s, color .32s; }
+    .ready .post[aria-pressed=true] { box-shadow: 0 0 0 3px var(--brand); }
+    .author { gap: 7px; }
+    .author img { border-radius: 50%; width: 27px; height: 27px; object-fit: cover; }
+    .author b { font-size: 14px; white-space: nowrap; }
+    .author small { overflow: hidden; text-overflow: ellipsis; font-size: 11px; color: var(--body); font-weight: 500; }
+    .travelling .author small { color: #bfd0e9; }
+    .author .icon { margin-left: auto; color: var(--brand); fill: currentColor; width: 16px; }
+    .caption { font-size: 13px; font-weight: 500; line-height: 1.45; }
+    .photo { flex: 1; min-height: 0; width: 100%; object-fit: cover; border-radius: 9px; }
+    .saved { position: absolute; bottom: 20px; left: 20px; padding: 3px 7px; color: white; background: #051326dc; font-size: 11px; border-radius: 6px; }
+    .saved:empty { display: none; }
+    .empty { position: absolute; inset: 25% 8% auto; text-align: center; }
+    .tray { border-top: 1px solid var(--line); justify-content: space-between; gap: 10px; min-height: 114px; }
+    .selection { position: relative; padding-left: 14px; }
+    .summary { gap: 8px; font-size: 14px; color: var(--body); }
+    .folder-trigger { width: 44px; font-size: 19px; color: var(--accent); }
+    .folders { position: absolute; left: 0; bottom: 48px; padding: 16px; min-width: 245px; background: var(--paper); border: 1px solid var(--line); border-radius: 15px; box-shadow: var(--shadow); z-index: 2; }
+    legend { float: left; font-weight: bold; margin-bottom: 8px; }
+    .folders label { clear: both; display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+    input { accent-color: var(--accent); width: 18px; height: 18px; }
+    .destinations { gap: clamp(10px,2vw,32px); }
+    .destinations button { font-size: 14px; position: relative; gap: 8px; min-width: 84px; }
+    kbd { font: 600 12px/19px Instrument,sans-serif; width: 20px; border-radius: 5px; border: 1px solid var(--line); }
+    .memory { position: relative; }
+    .memory img { width: 100%; height: auto; display: block; border-radius: 23px; object-fit: cover; }
+    .memory div { display: flex; align-items: center; gap: 9px; position: absolute; bottom: 7%; left: 5%; padding: 13px 20px; border-radius: 16px; color: white; background: #12192ac9; backdrop-filter: blur(18px); }
+    .memory .icon:last-of-type { margin-left: 12px; }
+    @keyframes pop { from { transform: translateY(10px) scale(.92); } }
+    .tab {
+      display: grid;
+      width: 51px;
+      height: 35px;
+      grid-template: 100% / 100%;
+      position: relative;
+      isolation: isolate;
+      background: var(--edge);
+      border-radius: 6px 10px 10px;
+      place-items: center;
+      color: white;
+      margin-top: 5px;
+      transition: transform .3s var(--ease);
+      box-shadow: 0 9px 13px -7px color-mix(in srgb,var(--edge) 55%,transparent);
+    }
+    .tab::before, .tab::after { content: ''; position: absolute; z-index: -1; }
+    .tab::before { background: var(--edge); width: 43%; height: 24%; left: 0; top: -12%; border-radius: 7px 9px 0 0; }
+    .tab::after {
+      inset: 9% -1% 0;
+      background: linear-gradient(var(--lit),var(--edge));
+      box-shadow: inset 0 1px 1px #ffffff90, 0 -4px 0 -1px #fff;
+      border-radius: 8px;
+      transform-origin: bottom;
+      transition: transform .28s var(--ease);
+    }
+    .tab .icon { width: 39%; height: 55%; margin-top: 5%; stroke-width: 1.9; }
+    .destinations button:first-child { --edge: #1388e7; --lit: #62caff; }
+    .destinations button:nth-child(2) { --edge: #7761da; --lit: #b6a7ff; }
+    .destinations button:last-child { --edge: #e4763a; --lit: #ffbf75; }
+    h2 { font-size: clamp(38px,4vw,58px); line-height: 1.18; }
+    html[lang=ja] h2 { line-height: 1.4; }
+    .paper { background: var(--paper); }
+    .pair, .benefits { display: grid; align-items: center; gap: 7%; padding-block: clamp(80px,9vw,145px); }
+    .pair { grid-template-columns: 4fr 5fr; }
+    .pair p { margin: 20px 0 24px; max-width: 28em; font-size: 17px; }
+    .text-link { color: var(--accent); }
+    .benefits { grid-template-columns: repeat(3,1fr); align-items: start; padding-top: 64px; border-top: 1px solid var(--line); }
+    .benefits .icon { color: var(--accent); width: 32px; height: 32px; }
+    h3 { margin: 14px 0 10px; font-size: 22px; line-height: 1.35; }
+    .setup small { display: block; margin-top: 12px; color: var(--body); }
+    ol { padding: 0; list-style: none; counter-reset: step; }
+    li { counter-increment: step; position: relative; padding: 22px 0 22px 55px; line-height: 1.8; }
+    li + li, details + details { border-top: 1px solid var(--line); }
+    li::before { content: counter(step); position: absolute; left: 0; top: 20px; color: var(--accent); background: var(--paper); border-radius: 50%; width: 36px; line-height: 36px; text-align: center; font-weight: bold; }
+    #copy { margin-top: 12px; padding-inline: 12px; border-radius: 9px; background: var(--paper); display: flex; font-size: 14px; }
+    .questions { align-items: start; }
+    summary { display: flex; justify-content: space-between; align-items: center; font-weight: 650; padding-block: 23px; gap: 10px; font-size: 18px; }
+    summary::-webkit-details-marker { display: none; }
+    summary .icon { transition: transform .25s; }
+    details[open] .icon:first-of-type { color: var(--accent); }
+    details[open] summary .icon { transform: rotate(45deg); }
+    details p { margin: 0 0 20px !important; max-width: none !important; }
+    details .text-link { margin-bottom: 18px; }
+    footer { flex-wrap: wrap; gap: 24px; padding-block: 38px; }
+    footer .logo { font-size: 22px; margin-right: auto; }
+    #share-result:not(:empty) { flex-basis: 100%; overflow-wrap: anywhere; }
+    #share-result:empty, #copy-result:empty { display: none; }
+    dialog { background: #07121f; color: white; border: none; border-radius: 16px; width: min(1080px,94vw); padding: 0; }
+    dialog::backdrop { background: #03162ad6; }
+    dialog[open] { animation: pop .35s var(--ease); }
+    dialog button { float: right; width: 50px; }
+    video { display: block; width: 100%; max-height: 76dvh; aspect-ratio: 16/9; background: black; }
+    #film-error { padding: 14px; color: white; }
+    #film-error a { text-decoration: underline; }
+    @media (hover:hover) {
+      button:hover, a:hover, summary:hover { color: var(--accent); }
+      .button:hover { color: white; background: #0558b7; transform: translateY(-2px); }
+      header :is(a,button):hover, .watch:hover, .scroll:hover { color: #94ddff; }
+      .intro .button:hover { background: #c8efff; color: #041225; }
+      .destinations button:hover .tab { transform: translateY(-4px); }
+      .destinations button:hover .tab::after { transform: perspective(130px) rotateX(-15deg); }
+      .post:hover { box-shadow: 0 0 0 2px var(--accent); }
+    }
+    @keyframes arrive {
+      from { translate: 0 36px; scale: .82; opacity: .1; }
+    }
+    @keyframes illuminate {
+      from { opacity: .25; translate: 0 12px; }
+    }
+    .intro h1 { animation: illuminate .8s var(--ease); }
+    .enter .post { animation: arrive 1.25s var(--ease) backwards; }
+    .enter .post:nth-child(even) { animation-delay: .09s; }
+    .enter .post:nth-child(3n) { animation-delay: .17s; }
+    .memory { overflow: hidden; border-radius: 23px; }
+    @supports (animation-timeline: view()) {
+      @keyframes approach { from { transform: scale(1.25); } }
+      .memory img {
+        animation: approach linear both;
+        animation-timeline: view();
+        animation-range: entry 0% cover 65%;
       }
-      #share { margin-top: 8px; min-height: 40px; color: var(--ink); }
-      #share-result, #share-url { display: block; overflow-wrap: anywhere; }
-      #share-url { user-select: all; }
     }
-    footer { padding-block: 28px; border-top: 1px solid var(--rule); font-size: 14px; }
-    footer .brand { font-size: 22px; }
-    footer .row { flex-wrap: wrap; gap: 20px; }
-    footer .resources { display: flex; flex-wrap: wrap; gap: 12px 24px; font-weight: 550; }
-    footer p { color: var(--muted); margin-block: 22px 0; font-size: 13px; line-height: 1.85; }
-    @media (min-width: 851px) and (max-width: 1100px), (max-width: 520px) {
-      .post-tools { display: grid; grid-template-columns: 1fr auto; gap: 10px 14px; }
-      .summary { grid-area: 2 / 1 / 3 / -1; }
-      .folders { right: -14%; }
-      .stage { padding-right: 7%; }
+    .destinations button:disabled, .folder-trigger:disabled { opacity: .48; cursor: default; }
+    .scene :focus-visible, header :focus-visible { outline-color: #80dbff; }
+    .ready :focus-visible { outline-color: var(--accent); }
+    @media (max-width:1050px), (max-height:700px) {
+      .workspace { width: min(96vw,1000px); }
+      .strip button { font-size: 14px; padding: 0 6px; gap: 5px; }
+      .frame { padding-inline: 15px; }
+      .bar { height: 58px; }
+      .tray { min-height: 96px; }
+      .post { padding: 10px; gap: 6px; }
+      .author small { display: none; }
+      .destinations { gap: 12px; }
+      kbd { display: none; }
+      .collection { gap: 12px; }
+      .controls { gap: 0; }
+      .wrap { width: 91%; }
     }
-    @media (max-width: 850px) {
-      .split { grid-template-columns: 1fr; gap: 32px; }
-      .stage { max-width: 580px; }
+    @media (max-width:890px) {
+      header { height: 74px; }
+      #menu { display: inline-flex; }
+      nav { display: none; position: absolute; inset: 69px 0 auto; background: #0d203c; border-radius: 16px; padding: 14px 20px; box-shadow: var(--shadow); }
+      nav.open { display: grid; gap: 2px; }
+      nav a { justify-content: start; }
+      .body { display: block; }
+      .desk { padding: 8px 0 16px; }
+      .strip { display: flex; padding: 6px 0; border: 0; }
+      .strip button { justify-content: center; padding: 0; margin: 0; }
+      .strip small { margin-left: 2px; }
+      .selection { padding: 0; }
+      .destinations button { flex-direction: column; gap: 1px; }
+      .pair, .benefits { grid-template-columns: 1fr; gap: 36px; max-width: 600px; padding-block: 72px; }
+      .benefits > div { position: relative; padding-left: 48px; }
+      .benefits .icon { position: absolute; left: 0; }
+      h3 { margin-top: 0; }
+      .questions { gap: 14px; }
+      .intro { max-width: 80%; }
+      .intro p { font-size: 15px; }
+      .actions { gap: 18px; }
+      .orbit { width: 140vw; }
+      .orbit:nth-child(2) { width: 180vw; }
+      .orbit:nth-child(3) { width: 230vw; }
     }
-    @media (max-width: 520px) {
-      :root[lang=ja] #ai h2 { font-size: 7.9vw; }
-      #ai { background-position: 63% center; }
-      .stage { padding: 0; }
-      .folders { width: max(51%,166px); right: -7%; padding: 8px; font-size: 14px; }
-      .folders .author { font-size: 13px; }
-      .folders label { gap: 7px; padding: 7px; }
-      .summary span { font-size: 12px; }
-      .author { flex-wrap: wrap; }
-      .chapter { padding-block: 62px; }
-      .chapter p, ol { font-size: 15px; }
-      #faq .link { margin-top: 16px; }
-      #install .cta { padding-inline: 18px; }
-      .link { font-size: 14px; }
+    @media (max-width:680px) {
+      .story { --height: max(677px,100svh); }
+      .wrap { width: 90%; }
+      header { height: 65px; }
+      .logo, footer .logo { font-size: 21px; gap: 6px; }
+      .logo img { width: 28px; height: 28px; }
+      .github { display: none; }
+      .languages { margin: 0; }
+      .languages button { font-size: 13px; width: 32px; }
+      .intro { max-width: none; width: 98%; }
+      html[lang=ja] h1 { font-size: min(12vw,7.6svh); }
+      h1 { font-size: min(12.4vw,8svh); }
+      .intro p { font-size: clamp(13px,3.65vw,16px); margin: 15px 0 19px; }
+      .actions { gap: 14px; }
+      .button { min-height: 48px; font-size: 15px; padding: 0 16px; }
+      .watch { font-size: 14px; gap: 6px; }
+      .watch .icon { width: 22px; height: 22px; }
+      .scroll { bottom: 8px; font-size: 12px; }
+      .scroll span { display: none; }
+      .workspace { width: 94vw; }
+      .frame { padding-inline: 11px; }
+      .frame::before { border-radius: 17px; }
+      .bar { gap: 7px; height: 48px; }
+      .bar strong { font-size: 17px; margin-right: auto; }
+      #demo-name { display: none; }
+      #reset, .undo { font-size: 12px; gap: 2px; }
+      .strip { gap: 2px; }
+      .strip button { font-size: 12px; gap: 2px; }
+      .strip .icon { display: none; }
+      .collection {
+        grid-template-columns: repeat(2,minmax(0,1fr));
+        grid-template-rows: repeat(3,clamp(125px,18.1svh,195px));
+        gap: 10px;
+      }
+      .desk { padding: 3px 0 12px; }
+      .post { border-radius: 10px; padding: 8px; gap: 5px; }
+      .author { gap: 6px; }
+      .author img { width: 20px; height: 20px; }
+      .author b { font-size: 12px; }
+      .author .icon { width: 14px; }
+      .photo { border-radius: 6px; }
+      .caption { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; }
+      .tray { display: block; padding-bottom: 10px; }
+      .selection { display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
+      .summary { font-size: 11px; gap: 2px; }
+      .folders { right: 0; left: auto; font-size: 15px; }
+      .saved { bottom: 11px; left: 11px; font-size: 10px; }
+      .destinations { justify-content: space-evenly; }
+      .destinations button { font-size: 12px; gap: 4px; }
+      .pair p, .benefits p, li { font-size: 15px; }
+      .setup { gap: 24px; }
+      footer { gap: 10px; font-size: 14px; }
       summary { font-size: 16px; }
-      .chapter #copy { font-size: 13px; }
-      li { padding-left: 5px; }
-      footer .resources { gap: 14px 18px; }
+      li { padding-left: 43px; }
+      #copy { font-size: 12px; }
+      html[lang=ja] h2 { font-size: 9vw; }
+    }
+    @media (max-width:375px) {
+      .actions { gap: 9px; }
+      .intro .button { padding: 0 12px; font-size: 14px; }
+      .watch { font-size: 13px; }
+      .selection { flex-wrap: wrap; }
+      .summary { max-width: 90px; flex-wrap: wrap; }
+      .strip button { font-size: 11px; }
+      footer .logo { font-size: 18px; }
+    }
+    @media (max-height:550px) and (min-width:681px) {
+      .intro { top: 85px; }
+      .intro p { margin-block: 10px; }
+    }
+    @media (prefers-reduced-motion:reduce) {
+      :root { scroll-behavior: auto; }
+      .story { height: calc(var(--height) * 2); }
+      .scene { position: static; height: 100%; display: flex; flex-direction: column; }
+      .universe { pointer-events: none; }
+      .intro, .workspace { position: relative; inset: auto; }
+      .intro { height: var(--height); display: flex; flex-direction: column; justify-content: center; }
+      .workspace { margin-block: auto; }
+      .scroll { display: none; }
+      .frame { --appear: 1; }
+      .universe { overflow: hidden; }
+      *, *::before, *::after { animation: none !important; transition: none !important; }
     }
   </style>
+  <noscript>
+    <style>
+      .story { height: var(--height); }
+      .workspace, .actions, .scroll, .controls, nav, #multi, #share { display: none; }
+      .intro { max-width: 94%; }
+      noscript a { margin-inline: 10px; }
+    </style>
+  </noscript>
 </head>
 <body>
-  <a class="skip" href="#main"><span class="ja">本文へ移動</span><span class="en">Skip to content</span></a>
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <!-- Keyline Icons (MIT) / assets/keyline-LICENSE.txt -->
-    <symbol id="arrow" viewBox="0 0 24 24">
-      <path d="M5 12.1229L11.5875 18.8261C11.8153 19.058 12.1847 19.058 12.4125 18.8261L19 12.1229M12 5V18.0587"/>
-    </symbol>
-    <symbol id="auto" viewBox="0 0 24 24">
-      <path d="M5 4H19C20.65685 4 22 5.34315 22 7V13C22 14.65685 20.65685 16 19 16H5C3.34315 16 2 14.65685 2 13V7C2 5.34315 3.34315 4 5 4ZM12 16V20M8 20H16"/>
-    </symbol>
-    <symbol id="dark" viewBox="0 0 24 24">
-      <path d="M21 12C21 16.9706 16.9706 21 12 21C7.0294 21 3 16.9706 3 12C3 7.0294 7.0294 3 12 3C9.9618 5.5477 10.1652 9.2206 12.4723 11.5277C14.7794 13.8348 18.4523 14.0382 21 12Z" fill="none"/>
-    </symbol>
-    <symbol id="light" viewBox="0 0 24 24">
-      <path d="M16.5 12C16.5 14.4854 14.4854 16.5 12 16.5C9.5147 16.5 7.5 14.4854 7.5 12C7.5 9.5147 9.5147 7.5 12 7.5C14.4854 7.5 16.5 9.5147 16.5 12ZM20.5 12L22 12M18.0104 18.0104L19.0711 19.0711M12 20.5L12 22M5.9896 18.0104L4.9289 19.0711M3.5 12L2 12M5.9896 5.9896L4.9289 4.9289M12 3.5L12 2M18.0104 5.9896L19.0711 4.9289" fill="none"/>
-    </symbol>
-    <symbol id="kl-play" viewBox="0 0 24 24">
-      <path d="M6 6C6 5.2291 6.4431 4.5268 7.1389 4.1949C7.8347 3.8629 8.6593 3.9605 9.2585 4.4456L17.6292 11.2228C17.8638 11.4127 18 11.6983 18 12C18 12.3017 17.8638 12.5873 17.6292 12.7772L9.2585 19.5544C8.6593 20.0395 7.8347 20.1371 7.1389 19.8051C6.4431 19.4732 6 18.7709 6 18Z"/>
-    </symbol>
-    <symbol id="kl-bookmark" viewBox="0 0 24 24">
-      <path d="M4 5C4 3.3431 5.3431 2 7 2L17 2C18.6569 2 20 3.3431 20 5L20 20.9983C20 21.7895 19.1248 22.2673 18.4592 21.8395L12.8111 18.8514C12.317 18.5338 11.683 18.5338 11.1889 18.8514L5.5408 21.8395C4.8752 22.2673 4 21.7895 4 20.9983Z"/>
-    </symbol>
-    <symbol id="kl-folder-plus" viewBox="0 0 24 24">
-      <path d="M10 20L6 20C4.3431 20 3 18.6569 3 17L3 7C3 5.3431 4.3431 4 6 4L8.6716 4C9.202 4 9.7107 4.2107 10.0858 4.5858L11.4142 5.9142C11.7893 6.2893 12.298 6.5 12.8284 6.5L18 6.5C19.6569 6.5 21 7.8431 21 9.5L21 10M18 14V20M15 17H21"/>
-    </symbol>
-    <symbol id="kl-folder-check" viewBox="0 0 24 24">
-      <path d="M10 20L6 20C4.3431 20 3 18.6569 3 17L3 7C3 5.3431 4.3431 4 6 4L8.6716 4C9.202 4 9.7107 4.2107 10.0858 4.5858L11.4142 5.9142C11.7893 6.2893 12.298 6.5 12.8284 6.5L18 6.5C19.6569 6.5 21 7.8431 21 9.5L21 10M15 17L17 19L21 15"/>
-    </symbol>
-    <symbol id="kl-briefcase" viewBox="0 0 24 24">
-      <path d="M8.25 6.5V6C8.25 4.3431 9.5931 3 11.25 3H12.75C14.4069 3 15.75 4.3431 15.75 6V6.5M2 10.5C6 12.75 18 12.75 22 10.5M9.5 12.1132V13.5C9.5 14.6046 10.3954 15.5 11.5 15.5H12.5C13.6046 15.5 14.5 14.6046 14.5 13.5V12.1132M5 6.5H19C20.6569 6.5 22 7.8431 22 9.5V18C22 19.6569 20.6569 21 19 21H5C3.3431 21 2 19.6569 2 18V9.5C2 7.8431 3.3431 6.5 5 6.5Z"/>
-    </symbol>
-    <symbol id="kl-camera" viewBox="0 0 24 24">
-      <path d="M2 9C2 7.3431 3.3431 6 5 6L7.5 6L8.7 4.4C8.8889 4.1482 9.1852 4 9.5 4L14.5 4C14.8148 4 15.1111 4.1482 15.3 4.4L16.5 6L19 6C20.6569 6 22 7.3431 22 9L22 17C22 18.6569 20.6569 20 19 20L5 20C3.3431 20 2 18.6569 2 17ZM15 13C15 14.6569 13.6569 16 12 16C10.3431 16 9 14.6569 9 13C9 11.3431 10.3431 10 12 10C13.6569 10 15 11.3431 15 13Z"/>
-    </symbol>
-    <symbol id="kl-folder" viewBox="0 0 24 24">
-      <path d="M3 7C3 5.3431 4.3431 4 6 4L8.6716 4C9.202 4 9.7107 4.2107 10.0858 4.5858L11.4142 5.9142C11.7893 6.2893 12.298 6.5 12.8284 6.5L18 6.5C19.6569 6.5 21 7.8431 21 9.5L21 17C21 18.6569 19.6569 20 18 20L6 20C4.3431 20 3 18.6569 3 17Z"/>
-    </symbol>
-    <symbol id="kl-copy" viewBox="0 0 24 24">
-      <path d="M15.8284 4C15.4046 2.8015 14.2714 2 13 2H5C3.34315 2 2 3.34315 2 5V13C2 14.2714 2.8015 15.4046 4 15.8284M11 8H19C20.65684 8 22 9.34316 22 11V19C22 20.65684 20.65684 22 19 22H11C9.34316 22 8 20.65684 8 19V11C8 9.34316 9.34316 8 11 8Z"/>
-    </symbol>
-    <symbol id="kl-x" viewBox="0 0 24 24">
-      <path d="M7 7L17 17M17 7L7 17"/>
-    </symbol>
+  <svg aria-hidden="true" width="0" height="0" style="position:absolute">
+    <!-- Keyline Icons, assets/keyline-LICENSE.txt -->
+    <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M5 12.1229L11.5875 18.8261C11.8153 19.058 12.1847 19.058 12.4125 18.8261L19 12.1229M12 5V18.0587"/></symbol>
+    <symbol id="i-layers-2" viewBox="0 0 24 24"><path d="M9.7599 12L2.5618 15.582C1.8127 15.955 1.8127 17.045 2.5618 17.418L11.5618 21.897C11.8384 22.034 12.1616 22.034 12.4382 21.897L21.4382 17.418C22.1873 17.045 22.1873 15.955 21.4382 15.582L14.2401 12M14.2401 12L12.4382 12.897C12.1616 13.034 11.8384 13.034 11.5618 12.897L9.7599 12L2.5618 8.418C1.8127 8.045 1.8127 6.955 2.5618 6.582L11.5618 2.103C11.8384 1.966 12.1616 1.966 12.4382 2.103L21.4381 6.582C22.1872 6.955 22.1872 8.045 21.4381 8.418L14.2401 12Z"/></symbol>
+    <symbol id="i-folder-check" viewBox="0 0 24 24"><path d="M10 20L6 20C4.3431 20 3 18.6569 3 17L3 7C3 5.3431 4.3431 4 6 4L8.6716 4C9.202 4 9.7107 4.2107 10.0858 4.5858L11.4142 5.9142C11.7893 6.2893 12.298 6.5 12.8284 6.5L18 6.5C19.6569 6.5 21 7.8431 21 9.5L21 10M15 17L17 19L21 15"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12C21 16.9706 16.9706 21 12 21C7.0294 21 3 16.9706 3 12C3 7.0294 7.0294 3 12 3C9.9618 5.5477 10.1652 9.2206 12.4723 11.5277C14.7794 13.8348 18.4523 14.0382 21 12Z" fill="none"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><path d="M16.5 12C16.5 14.4854 14.4854 16.5 12 16.5C9.5147 16.5 7.5 14.4854 7.5 12C7.5 9.5147 9.5147 7.5 12 7.5C14.4854 7.5 16.5 9.5147 16.5 12ZM20.5 12L22 12M18.0104 18.0104L19.0711 19.0711M12 20.5L12 22M5.9896 18.0104L4.9289 19.0711M3.5 12L2 12M5.9896 5.9896L4.9289 4.9289M12 3.5L12 2M18.0104 5.9896L19.0711 4.9289" fill="none"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><path d="M5 4H19C20.65685 4 22 5.34315 22 7V13C22 14.65685 20.65685 16 19 16H5C3.34315 16 2 14.65685 2 13V7C2 5.34315 3.34315 4 5 4ZM12 16V20M8 20H16"/></symbol>
+    <symbol id="i-github" viewBox="0 0 16 16" fill="currentColor" stroke="none"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6H20M4 12H20M4 18H20"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3V14M8 10L12 14L16 10M4 18V19C4 20.1046 4.89543 21 6 21H18C19.1046 21 20 20.1046 20 19V18"/></symbol>
+    <symbol id="i-circle-play" viewBox="0 0 24 24"><path d="M22 12C22 17.5228 17.5228 22 12 22C6.4772 22 2 17.5228 2 12C2 6.4772 6.4772 2 12 2C17.5228 2 22 6.4772 22 12ZM8.962734 9.105541C8.962734 8.320105 9.826684 7.841262 10.492732 8.257542L15.802266 11.576001C16.1156 11.771835 16.1156 12.228165 15.802266 12.423999L10.492732 15.742458C9.826684 16.158738 8.962734 15.679895 8.962734 14.894459Z"/></symbol>
+    <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M4 5C4 3.3431 5.3431 2 7 2L17 2C18.6569 2 20 3.3431 20 5L20 20.9983C20 21.7895 19.1248 22.2673 18.4592 21.8395L12.8111 18.8514C12.317 18.5338 11.683 18.5338 11.1889 18.8514L5.5408 21.8395C4.8752 22.2673 4 21.7895 4 20.9983Z"/></symbol>
+    <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M10 20L6 20C4.3431 20 3 18.6569 3 17L3 7C3 5.3431 4.3431 4 6 4L8.6716 4C9.202 4 9.7107 4.2107 10.0858 4.5858L11.4142 5.9142C11.7893 6.2893 12.298 6.5 12.8284 6.5L18 6.5C19.6569 6.5 21 7.8431 21 9.5L21 10M18 14V20M15 17H21"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M21 17.9998C21 13.9534 18.6274 10.283 14.9378 8.6216C11.2482 6.9602 6.9273 7.6166 3.8975 10.2987M3 6.0002V11H8"/></symbol>
+    <symbol id="i-map-pin" viewBox="0 0 24 24"><path d="M17.962848 15.333333L12 22L6.037152 15.333333C4.725272 13.866607 4 11.96782 4 10C4 5.581722 7.581722 2 12 2C16.418278 2 20 5.581722 20 10C20 11.96782 19.274728 13.866607 17.962848 15.333333ZM15 10C15 11.6569 13.6569 13 12 13C10.3431 13 9 11.6569 9 10C9 8.3431 10.3431 7 12 7C13.6569 7 15 8.3431 15 10Z"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M2 9C2 7.3431 3.3431 6 5 6L7.5 6L8.7 4.4C8.8889 4.1482 9.1852 4 9.5 4L14.5 4C14.8148 4 15.1111 4.1482 15.3 4.4L16.5 6L19 6C20.6569 6 22 7.3431 22 9L22 17C22 18.6569 20.6569 20 19 20L5 20C3.3431 20 2 18.6569 2 17ZM15 13C15 14.6569 13.6569 16 12 16C10.3431 16 9 14.6569 9 13C9 11.3431 10.3431 10 12 10C13.6569 10 15 11.3431 15 13Z"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 21C7.4376 17.1033 2 13.75 2 8.75C2 5.5743 4.6862 3 8 3C9.5 3 10.8426 3.5459 12 4.5C13.1574 3.5459 14.5 3 16 3C19.3138 3 22 5.5743 22 8.75C22 13.75 16.5624 17.1033 12 21Z" fill="none"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M5 11.8771L11.5875 5.17385C11.8153 4.94205 12.1847 4.94205 12.4125 5.17385L19 11.8771M12 19V5.94129"/></symbol>
+    <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3.2117 10.0593C3.071 10.6966 3 11.3473 3 12C3 16.9706 7.0294 21 12 21C16.9706 21 21 16.9706 21 12C21 7.0294 16.9706 3 12 3C9.5169 3 7.1441 4.0259 5.4432 5.8349M4.2857 3L4.7293 6.105C4.7683 6.3784 5.0216 6.5683 5.295 6.5293L8.4 6.0857"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M8.6794 4L15.3206 4C16.364 4 17.3325 4.5422 17.878 5.4317L21.5574 11.4317C21.8468 11.9036 22 12.4464 22 13L22 17C22 18.6569 20.6569 20 19 20L5 20C3.3431 20 2 18.6569 2 17L2 13C2 12.4464 2.1532 11.9036 2.4426 11.4317L6.122 5.4317C6.6675 4.5422 7.636 4 8.6794 4ZM2 13L8 13L10 16L14 16L16 13L22 13"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M5 4L19 4C20.6569 4 22 5.3431 22 7L22 17C22 18.6569 20.6569 20 19 20L5 20C3.3431 20 2 18.6569 2 17L2 7C2 5.3431 3.3431 4 5 4ZM8 16L16 16" fill="none"/><path d="M5.5 7L6.5 7C6.7761 7 7 7.2239 7 7.5L7 8.5C7 8.7761 6.7761 9 6.5 9L5.5 9C5.2239 9 5 8.7761 5 8.5L5 7.5C5 7.2239 5.2239 7 5.5 7ZM9.5 7L10.5 7C10.7761 7 11 7.2239 11 7.5L11 8.5C11 8.7761 10.7761 9 10.5 9L9.5 9C9.2239 9 9 8.7761 9 8.5L9 7.5C9 7.2239 9.2239 7 9.5 7ZM13.5 7L14.5 7C14.7761 7 15 7.2239 15 7.5L15 8.5C15 8.7761 14.7761 9 14.5 9L13.5 9C13.2239 9 13 8.7761 13 8.5L13 7.5C13 7.2239 13.2239 7 13.5 7ZM17.5 7L18.5 7C18.7761 7 19 7.2239 19 7.5L19 8.5C19 8.7761 18.7761 9 18.5 9L17.5 9C17.2239 9 17 8.7761 17 8.5L17 7.5C17 7.2239 17.2239 7 17.5 7ZM5.5 11L6.5 11C6.7761 11 7 11.2239 7 11.5L7 12.5C7 12.7761 6.7761 13 6.5 13L5.5 13C5.2239 13 5 12.7761 5 12.5L5 11.5C5 11.2239 5.2239 11 5.5 11ZM9.5 11L10.5 11C10.7761 11 11 11.2239 11 11.5L11 12.5C11 12.7761 10.7761 13 10.5 13L9.5 13C9.2239 13 9 12.7761 9 12.5L9 11.5C9 11.2239 9.2239 11 9.5 11ZM13.5 11L14.5 11C14.7761 11 15 11.2239 15 11.5L15 12.5C15 12.7761 14.7761 13 14.5 13L13.5 13C13.2239 13 13 12.7761 13 12.5L13 11.5C13 11.2239 13.2239 11 13.5 11ZM17.5 11L18.5 11C18.7761 11 19 11.2239 19 11.5L19 12.5C19 12.7761 18.7761 13 18.5 13L17.5 13C17.2239 13 17 12.7761 17 12.5L17 11.5C17 11.2239 17.2239 11 17.5 11Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><path d="M17 10C17 13.866 13.866 17 10 17C6.13401 17 3 13.866 3 10C3 6.13401 6.13401 3 10 3C13.866 3 17 6.13401 17 10ZM15 15L21 21"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M15.8284 4C15.4046 2.8015 14.2714 2 13 2H5C3.34315 2 2 3.34315 2 5V13C2 14.2714 2.8015 15.4046 4 15.8284M11 8H19C20.65684 8 22 9.34316 22 11V19C22 20.65684 20.65684 22 19 22H11C9.34316 22 8 20.65684 8 19V11C8 9.34316 9.34316 8 11 8Z"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12H19M11.995 19.005V5.005"/></symbol>
+    <symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M6 6H17.5C17.77614 6 18 6.22386 18 6.5V18M7.2 16.8L17.4 6.6"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M9.4551 9.9845L14.5449 7.0155M9.4551 14.0155L14.5449 16.9845M21 5C21 6.6569 19.6569 8 18 8C16.3431 8 15 6.6569 15 5C15 3.3431 16.3431 2 18 2C19.6569 2 21 3.3431 21 5ZM9 12C9 13.6569 7.6569 15 6 15C4.3431 15 3 13.6569 3 12C3 10.3431 4.3431 9 6 9C7.6569 9 9 10.3431 9 12ZM21 19C21 20.6569 19.6569 22 18 22C16.3431 22 15 20.6569 15 19C15 17.3431 16.3431 16 18 16C19.6569 16 21 17.3431 21 19Z"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M7 7L17 17M17 7L7 17"/></symbol>
   </svg>
-  <main>
-    <section class="hero" id="top">
-      <div class="wrap">
-        <header class="row">
-          <a href="#top" class="brand"><img src="assets/logo.svg" alt="">PostShelf</a>
-          <nav>
-            <a href="#demo"><span class="ja">使い方</span><span class="en">How it works</span></a>
-            <a href="#ai"><span class="ja">AI 連携</span><span class="en">AI integration</span></a>
-            <a href="#privacy"><span class="ja">プライバシー</span><span class="en">Privacy</span></a>
-            <a href="#faq"><span class="ja">よくある質問</span><span class="en">FAQ</span></a>
-          </nav>
-          <div class="options">
-            <button lang="ja" aria-label="日本語">JA</button> / <button lang="en" aria-label="English">EN</button>
-            <button id="theme"><svg class="icon"><use href="#auto"/></svg></button>
-          </div>
-        </header>
-        <div class="intro" id="main" tabindex="-1">
-          <h1 id="catch"><span class="ja">保存した、<br>その先へ。</span><span class="en">Beyond the<br>Bookmark.</span></h1>
-          <p>
-            <span class="ja">X のブックマークを、好きなフォルダに。<br>X の無料アカウントで使える Chrome 拡張です。</span>
-            <span class="en">Organize X bookmarks into folders with PostShelf.<br> This free Chrome extension works with a free X account.</span>
-          </p>
-          <div class="actions">
-            <a class="cta" href="#install">
-              <span class="ja">無料ではじめる</span><span class="en">Get started free</span>
-              <svg class="icon"><use href="#arrow"/></svg>
-            </a>
-            <button id="play" aria-haspopup="dialog" aria-controls="film-dialog">
-              <span class="round"><svg class="icon" style="color:white"><use href="#kl-play"/></svg></span>
-              <span class="ja">動画を見る</span><span class="en">Watch the film</span><small>01:15</small>
-            </button>
-          </div>
-          <small>
-            <span class="ja">パソコン版 Chrome 130 以降 · 手動インストール</span>
-            <span class="en">Desktop Chrome 130 or later · Manual install</span>
-          </small>
+  <div class="sky" id="top">
+    <header class="wrap">
+      <a class="logo" href="#top"><img src="assets/logo.svg" alt="" width="36" height="36">PostShelf</a>
+      <nav id="nav">
+        <a href="#try"><span class="ja">仕分け体験</span><span class="en">Try it</span></a>
+        <a href="#features"><span class="ja">機能</span><span class="en">Features</span></a>
+        <a href="#install"><span class="ja">インストール</span><span class="en">Install</span></a>
+        <a href="#faq"><span class="ja">よくある質問</span><span class="en">FAQ</span></a>
+      </nav>
+      <div class="controls">
+        <div class="languages">
+          <button lang="ja" aria-label="JA 日本語">JA</button>
+          <button lang="en" aria-label="EN English">EN</button>
         </div>
-        <div class="row end">
-          <a href="#demo" class="jump"><svg class="icon"><use href="#arrow"/></svg><span class="ja">仕分けを試す</span><span class="en">Try the demo</span></a>
-          <div class="strip"></div>
-        </div>
+        <button id="theme"><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg></button>
+        <a class="github" href="https://github.com/tabunugoku/PostShelf" aria-label="GitHub"><svg class="icon" aria-hidden="true"><use href="#i-github"/></svg></a>
+        <button id="menu" aria-controls="nav" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
       </div>
-    </section>
-    <section class="chapter wrap split" id="demo">
-      <div id="features">
-        <p class="kicker"><span class="ja">フォルダ分けを試す</span><span class="en">Try sorting a post</span></p>
-        <h2><span class="ja">この夕焼けを、<br>旅行にも、<br>写真にも。</span><span class="en">One sunset.<br>Two folders.</span></h2>
-        <p>
-          <span class="ja">X のブックマークボタンの隣に、フォルダのボタンが加わります。このポストで、好きなフォルダにチェックを入れてみてください。いくつでも選べます。</span>
-          <span class="en">PostShelf adds a folder button beside the bookmark icon on X. Try it on this post. You can check as many folders as you like.</span>
-        </p>
-        <p>
-          <span class="ja">あとで見返すときは、写真をグリッドで眺めたり、覚えている言葉で検索したりできます。</span>
-          <span class="en">When you come back, browse a grid of photos or search for a phrase you remember.</span>
-        </p>
-      </div>
-      <div class="stage">
-        <article class="panel">
-          <div class="author">
-            <img loading="lazy" src="assets/lake.jpg" alt="">
-            <b><span class="ja">光の手帖</span><span class="en">Light notes</span></b>
-            <small>@sample_light</small>
+    </header>
+    <main>
+      <section class="story" id="story">
+        <div class="scene">
+          <div class="universe" aria-hidden="true">
+            <div class="orbit"></div>
+            <div class="orbit"></div>
+            <div class="orbit"></div>
           </div>
-          <p><span class="ja">旅の最終日。凪浜で、日が沈むのを待っていた。</span><span class="en">Last day of the trip. Waiting for sunset on Nagi Beach.</span></p>
-          <img class="photo" src="assets/sunset.jpg" alt="">
-          <div class="post-tools">
-            <div class="summary" aria-live="polite"></div>
-            <svg class="icon bookmark" aria-hidden="true" viewBox="0 0 24 24">
-              <use href="#kl-bookmark"/>
-            </svg>
-            <button class="folder-trigger" aria-expanded="true" aria-controls="folder-list">
-              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
-                <use id="folder-state" href="#kl-folder-check"/>
-              </svg>
-              <span class="ja">仕分け</span><span class="en">Folders</span>
-            </button>
-            <div class="folders panel" id="folder-list" role="group" aria-label="PostShelf">
-              <div class="author"><img src="assets/logo.svg" alt=""><b>PostShelf</b></div>
-              <label>
-                <svg class="icon" viewBox="0 0 24 24" stroke="#299ee9" style="color:#299ee9"><use href="#kl-briefcase"/></svg>
-                <span class="ja">旅行</span><span class="en">Travel</span><input type="checkbox" checked>
-              </label>
-              <label>
-                <svg class="icon" viewBox="0 0 24 24" style="color:#df832b"><use href="#kl-camera"/></svg>
-                <span class="ja">写真</span><span class="en">Photos</span><input type="checkbox" checked>
-              </label>
-              <label>
-                <svg class="icon" viewBox="0 0 24 24" style="color:#31ab81"><use href="#kl-folder"/></svg>
-                <span class="ja">資料</span><span class="en">Reference</span><input type="checkbox">
-              </label>
+          <div class="intro">
+            <h1><span class="ja">保存した、<br><em>その先へ。</em></span><span class="en">Beyond the<br><em>Bookmark.</em></span></h1>
+            <p><span class="ja">X のブックマークを、フォルダに仕分け。<br>PostShelf は無料の Chrome 拡張機能です。</span><span class="en">Organize your X bookmarks into folders.<br>Free for Chrome, even with a free X account.</span></p>
+            <noscript>
+              <a class="button" href="#install">Install PostShelf</a>
+              <a href="assets/ja.mp4">日本語版の動画</a>
+              <a href="assets/en.mp4">English film</a>
+            </noscript>
+            <div class="actions">
+              <a class="button" href="#try"><span class="ja">仕分けを試す</span><span class="en">Try sorting</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-down"/></svg></a>
+              <button class="watch" id="play" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-circle-play"/></svg><span class="ja">紹介動画を見る</span><span class="en">Watch the film</span></button>
             </div>
           </div>
-        </article>
-      </div>
-    </section>
-    <section class="chapter" id="ai">
-      <div class="wrap">
-        <p class="kicker"><span class="ja">AI エージェント連携</span><span class="en">AI integration</span> · MCP</p>
-        <h2><span class="ja">「あの日の夕焼け、<br>どこで撮ったんだっけ？」</span><span class="en">“Where was that<br>sunset taken?”</span></h2>
-        <p>
-          <span class="ja">MCP で Codex や Claude Code とつなぐと、保存したポストを検索してもらえます。フォルダ分けも、許可したときだけ頼めます。</span>
-          <span class="en">Connect Codex or Claude Code via MCP to search your saved posts. You can give separate permission to organize them into folders.</span>
-        </p>
-        <a class="link ja" href="https://github.com/tabunugoku/PostShelf/blob/main/docs/MCP.md">連携方法を見る ↗</a>
-        <a class="link en" href="https://github.com/tabunugoku/PostShelf#ai-agent-integration-mcp">See the setup guide ↗</a>
-      </div>
-    </section>
-    <section class="chapter wrap split" id="privacy">
-      <h2><span class="ja">保存先は、<br>あなたの端末。</span><span class="en">Your bookmarks<br>live on your device.</span></h2>
-      <div>
-        <p><span class="ja">PostShelf はポストとフォルダを Chrome の中に保存します。アクセス解析やトラッキングは行いません。バックアップには JSON の書き出しが使えます。</span><span class="en">PostShelf stores your posts and folders locally in Chrome, with no analytics or tracking. Export a JSON file to make a backup.</span></p>
-        <p><span class="ja">AI 連携は初期設定でオフです。オンにすると、接続したエージェントが読み取ったデータを外部の AI サービスに送る場合があります。</span><span class="en">AI integration is off by default. If enabled, a connected agent may send data it reads to an external AI service.</span></p>
-        <details id="permissions">
-          <summary>
-            <span class="ja">必要な権限と、あとから選べる権限</span>
-            <span class="en">Required and optional permissions</span>
-          </summary>
-          <p>
-            <span class="ja"><b>必須</b>　ポストとフォルダの保存に <code>storage</code> と <code>unlimitedStorage</code>、サイドパネルの表示に <code>sidePanel</code> を使います。ポストにボタンを追加するため、<code>x.com</code> と <code>twitter.com</code> のページにアクセスします。</span>
-            <span class="en"><b>Required.</b> PostShelf uses <code>storage</code> and <code>unlimitedStorage</code> to save posts and folders, and <code>sidePanel</code> for the side panel. Access to <code>x.com</code> and <code>twitter.com</code> lets it add a button to posts.</span>
-          </p>
-          <p>
-            <span class="ja"><b>任意</b>　画像のキャッシュを使う場合は X の画像サーバー <code>pbs.twimg.com</code> へのアクセスを、AI 連携を使う場合はパソコン内の連携プログラムと通信する <code>nativeMessaging</code> を許可します。どちらも初期設定ではオフです。</span>
-            <span class="en"><b>Optional.</b> Image caching needs access to X’s image server at <code>pbs.twimg.com</code>. AI integration uses <code>nativeMessaging</code> to communicate with a helper on your computer. Both features are off by default.</span>
-          </p>
-          <p>
-            <span class="ja">更新の確認も初期設定ではオフです。オンにすると、1 日 1 回まで GitHub に最新のバージョン番号を問い合わせます。</span>
-            <span class="en">Update checks are also off by default. If enabled, PostShelf asks GitHub for the latest version number at most once a day.</span>
-          </p>
-        </details>
-      </div>
-    </section>
-    <section class="chapter wrap split" id="install">
-      <div>
-        <p class="kicker">v2.0.5 · <span class="ja">無料</span><span class="en">Free</span> · MIT</p>
-        <h2><span class="ja">PostShelf を<br>Chrome に追加</span><span class="en">Add PostShelf<br>to Chrome</span></h2>
-        <p>
-          <span class="ja">パソコン版 Chrome 130 以降で使えます。Chrome ウェブストアでの配布はありません。GitHub の ZIP ファイルから手動でインストールします。</span>
-          <span class="en">Use Chrome 130 or later on a computer. Install manually from the ZIP file on GitHub. PostShelf isn’t available on the Chrome Web Store.</span>
-        </p>
-        <a class="cta" href="https://github.com/tabunugoku/PostShelf/releases/latest" target="_blank" rel="noopener noreferrer">
-          <span class="ja">GitHub で ZIP を入手</span><span class="en">Get the ZIP on GitHub</span> ↗
-        </a>
-        <a class="link ja" href="https://github.com/tabunugoku/PostShelf/blob/main/docs/INSTALL.md">インストールと更新の詳しい手順 ↗</a>
-        <a class="link en" href="https://github.com/tabunugoku/PostShelf/blob/main/docs/INSTALL.en.md">Installation and update guide ↗</a>
-        <div class="device">
-          <div>
-            <span class="ja">スマートフォンにはインストールできません。このページをパソコンで開いてください。</span>
-            <span class="en">You can’t install PostShelf on a phone. Open this page on your computer.</span>
+          <a class="scroll" href="#try"><span class="ja">スクロールして整える</span><span class="en">Scroll to organize</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-down"/></svg></a>
+          <div class="workspace ready" id="demo" role="group" aria-labelledby="demo-name">
+            <div class="frame">
+              <div class="bar">
+                <strong><img src="assets/logo.svg" width="26" height="26" alt="">PostShelf</strong>
+                <span id="demo-name"><span class="ja">仕分け体験</span><span class="en">Sorting demo</span></span>
+                <button class="undo" hidden><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg><span class="ja">戻す</span><span class="en">Undo</span></button>
+                <button id="reset"><svg class="icon" aria-hidden="true"><use href="#i-rotate-ccw"/></svg><span class="ja">やり直す</span><span class="en">Reset</span></button>
+              </div>
+              <div class="body">
+                <div class="strip">
+                  <button><svg class="icon" aria-hidden="true"><use href="#i-layers-2"/></svg><span class="ja">すべて</span><span class="en">All</span><small></small></button>
+                  <button><svg class="icon" aria-hidden="true"><use href="#i-map-pin"/></svg><span class="ja">旅行</span><span class="en">Travel</span><small></small></button>
+                  <button><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span class="ja">写真</span><span class="en">Photos</span><small></small></button>
+                  <button><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span class="ja">お気に入り</span><span class="en">Favorites</span><small></small></button>
+                </div>
+                <div class="desk">
+                  <div class="collection"></div>
+                  <p class="empty" hidden><span class="ja">まだ空です。「すべて」に戻ってポストを仕分けてみましょう。</span><span class="en">Nothing here yet. Return to All and sort a post.</span></p>
+                </div>
+              </div>
+              <div class="tray">
+                <div class="selection">
+                  <strong id="status" role="status"></strong>
+                  <div class="assignment">
+                    <div class="summary"></div>
+                    <button class="folder-trigger" aria-controls="folder-list" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-folder-plus"/></svg></button>
+                  </div>
+                  <fieldset id="folder-list" class="folders" hidden>
+                    <legend><span class="ja">保存先を選ぶ（複数可）</span><span class="en">Save to one or more folders</span></legend>
+                    <label><input type="checkbox"><span class="ja">旅行</span><span class="en">Travel</span></label>
+                    <label><input type="checkbox"><span class="ja">写真</span><span class="en">Photos</span></label>
+                    <label><input type="checkbox"><span class="ja">お気に入り</span><span class="en">Favorites</span></label>
+                  </fieldset>
+                </div>
+                <div class="destinations">
+                  <button><span class="tab"><svg class="icon" aria-hidden="true"><use href="#i-map-pin"/></svg></span><span class="ja">旅行</span><span class="en">Travel</span></button>
+                  <button><span class="tab"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg></span><span class="ja">写真</span><span class="en">Photos</span></button>
+                  <button><span class="tab"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg></span><span class="ja">お気に入り</span><span class="en">Favorites</span></button>
+                </div>
+              </div>
+            </div>
           </div>
-          <button class="link" id="share">
-            <span class="ja">リンクを共有</span><span class="en">Share link</span>
-          </button>
-          <span role="status" id="share-result"></span>
-          <code id="share-url" hidden></code>
         </div>
-      </div>
-      <ol>
-        <li>
-          <span class="ja">GitHub の「Assets」から、版番号の付いた ZIP（例 <b>postshelf-2.0.5.zip</b>）をダウンロードします。</span>
-          <span class="en">Under Assets on GitHub, download the versioned ZIP, such as <b>postshelf-2.0.5.zip</b>.</span>
-        </li>
-        <li>
-          <span class="ja">今後も使うフォルダに ZIP を展開します。フォルダを開いたときに <code>manifest.json</code> が見えることを確認します。</span>
-          <span class="en">Unzip it into a folder you’ll keep. Check that you can see <code>manifest.json</code> when you open the folder.</span>
-        </li>
-        <li>
-          <span class="ja">Chrome のアドレスバーに次のアドレスを貼り付けて開き、右上の「デベロッパー モード」をオンにします。</span>
-          <span class="en">Paste this address into Chrome’s address bar, press Enter and turn on Developer mode at the top right.</span>
-          <div class="address">
-            <code id="url">chrome://extensions</code>
-            <button id="copy">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                <use href="#kl-copy"/>
-              </svg>
-              <span class="ja">アドレスをコピー</span><span class="en">Copy address</span>
-            </button>
+        <div id="try" aria-hidden="true"></div>
+      </section>
+      <section id="features" class="paper">
+        <div class="wrap pair">
+          <div class="explain">
+            <h2><span class="ja">あの日の夕焼け、<br>どこに？</span><span class="en">Where did that<br>sunset go?</span></h2>
+            <p><span class="ja">「旅行」だったかな。それとも「写真」？ ポストを両方のフォルダに入れておけば、どちらを開いても見つかります。</span><span class="en">Was it in Travel or Photos? Save the post to both folders and find it either way.</span></p>
+            <a class="text-link" href="#try" id="multi"><span class="ja">複数のフォルダに入れてみる</span><span class="en">Try saving to two folders</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></a>
           </div>
-          <span role="status" id="copy-result"></span>
-        </li>
-        <li>
-          <span class="ja">「パッケージ化されていない拡張機能を読み込む」を押して、展開したフォルダを選びます。X を開き直すと、ポストに仕分けボタンが現れます。</span>
-          <span class="en">Click “Load unpacked” and select that folder. Reload X to see the folder button beside each post.</span>
-        </li>
-      </ol>
-    </section>
-    <section class="chapter wrap split" id="faq">
-      <div id="compare">
-        <h2><span class="ja">よくある質問</span><span class="en">Common questions</span></h2>
-        <a class="link" href="https://github.com/tabunugoku/PostShelf/issues">
-          <span class="ja">不具合や要望を GitHub で送る</span><span class="en">Report an issue or suggest a feature</span> ↗
-        </a>
-      </div>
-      <div>
-        <details>
-          <summary>
-            <span class="ja">X に保存済みのブックマークも整理できますか？</span>
-            <span class="en">Can I organize bookmarks I already have on X?</span>
-          </summary>
-          <p>
-            <span class="ja">はい。X の「ブックマーク」で取り込みの案内を開いてください。取り込んだポストは「未分類」から仕分けられます。</span>
-            <span class="en">Yes. Open Bookmarks on X and follow the import prompt. Imported posts go to Unsorted, where you can put them into folders.</span>
-          </p>
-          <p>
-            <span class="ja">自動取り込みは確認画面で同意してから始まり、いつでも一時停止・停止できます。自動スクロールは X の規約で「自動化されたアクセス」とみなされる可能性があります。</span>
-            <span class="en">Automatic import starts only with your consent. You can pause or stop it at any time. X may treat automatic scrolling as automated access under its terms.</span>
-          </p>
-        </details>
-        <details>
-          <summary>
-            <span class="ja">複数の X アカウントで使えますか？</span>
-            <span class="en">Can I use it with multiple X accounts?</span>
-          </summary>
-          <p>
-            <span class="ja">はい。フォルダと保存したポストは X アカウントごとに分けて保存します。PostShelf への会員登録は不要です。</span>
-            <span class="en">Yes. Each X account has its own folders and saved posts. You don’t need a separate PostShelf account.</span>
-          </p>
-        </details>
-        <details>
-          <summary>
-            <span class="ja">スマートフォンでも使えますか？</span>
-            <span class="en">Can I install it on a phone?</span>
-          </summary>
-          <p>
-            <span class="ja">パソコン版 Chrome 専用です。パソコンでこのページを開き、<a href="#install">インストール手順</a>に沿って設定してください。</span>
-            <span class="en">PostShelf runs on desktop Chrome only. Open this page on a computer and follow the <a href="#install">installation steps</a>.</span>
-          </p>
-        </details>
-        <details>
-          <summary>
-            <span class="ja">保存したデータを残して更新するには？</span>
-            <span class="en">How do I keep my data when updating?</span>
-          </summary>
-          <p>
-            <span class="ja"><b>拡張機能を削除すると、保存データも消えます。</b>まず設定からデータを書き出します。新しい ZIP の中身を今のフォルダに上書きし、<code>chrome://extensions</code> で PostShelf を再読み込みしてください。AI 連携を使っている場合は、先に<a href="https://github.com/tabunugoku/PostShelf/releases/latest">最新版の更新手順</a>も確認してください。</span>
-            <span class="en"><b>Removing the extension deletes your saved data.</b> First export your data in Settings. Unzip the new version over the existing folder and reload PostShelf at <code>chrome://extensions</code>. If you use AI integration, check the <a href="https://github.com/tabunugoku/PostShelf/releases/latest">release instructions</a> before updating.</span>
-          </p>
-        </details>
-      </div>
-    </section>
-  </main>
-  <footer class="wrap">
-    <div class="row">
-      <a class="brand" href="#top"><img src="assets/logo.svg" alt="">PostShelf</a>
-      <div class="resources">
-        <a href="#install"><span class="ja">インストール</span><span class="en">Install</span></a>
-        <a href="https://github.com/tabunugoku/PostShelf">GitHub ↗</a>
-        <a href="https://github.com/tabunugoku/PostShelf/blob/main/LICENSE">MIT License ↗</a>
-        <a class="ja" href="https://github.com/tabunugoku/PostShelf#ライセンスと免責">免責事項 ↗</a>
-        <a class="en" href="https://github.com/tabunugoku/PostShelf#license-and-disclaimer">Disclaimer ↗</a>
-        <a href="https://github.com/tabunugoku/PostShelf/issues"><span class="ja">お問い合わせ</span><span class="en">Support</span> ↗</a>
-      </div>
-    </div>
-    <p>
-      <span class="ja">PostShelf は非公式の拡張機能で、X との提携はありません。X の利用規約を守る責任は利用者にあります。</span>
-      <span class="en">PostShelf is an unofficial extension with no affiliation to X. You are responsible for following X’s terms.</span>
-    </p>
-  </footer>
-  <dialog id="film-dialog">
-    <button class="round" autofocus><svg class="icon"><use href="#kl-x"/></svg></button>
-    <video controls playsinline preload="none"></video>
-    <div role="status" id="film-error" hidden>
-      <span class="ja">動画を再生できませんでした。</span><span class="en">The video couldn’t play.</span>
-      <a><span class="ja">動画ファイルを開く</span><span class="en">Open the video file</span></a>
-    </div>
+          <div class="memory">
+            <img src="assets/sunset.jpg" alt="" loading="lazy" width="640" height="410">
+            <div><svg class="icon" aria-hidden="true"><use href="#i-map-pin"/></svg><span class="ja">旅行</span><span class="en">Travel</span><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span class="ja">写真</span><span class="en">Photos</span></div>
+          </div>
+        </div>
+        <div class="wrap benefits">
+          <div><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg><h3><span class="ja">これまでの分もまとめて</span><span class="en">Bring your bookmarks</span></h3>
+            <p><span class="ja">X のブックマーク一覧から取り込めます。量が多いときは、自動取り込みを途中で止めて、あとで再開できます。</span><span class="en">Import from your bookmarks page on X. For a long list, start automatic import, pause when you need to and resume later.</span></p>
+          </div>
+          <div><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg><h3><span class="ja">数字キーで次々と</span><span class="en">Keep your hands on the keys</span></h3>
+            <p><span class="ja">仕分けモードでは、よく使うフォルダに数字キーを割り当てられます。マウスに持ち替えずに整理できます。</span><span class="en">In sorting mode, assign number keys to the folders you use most. Sort a whole batch without reaching for the mouse.</span></p>
+          </div>
+          <div><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><h3><span class="ja">うろ覚えでも探せる</span><span class="en">Find it from a few words</span></h3>
+            <p><span class="ja">本文の一部や投稿者名で検索。写真しか覚えていないときは、画像付きのポストに絞れます。</span><span class="en">Search by text or author. Only remember the photo? Filter down to posts with images.</span></p>
+          </div>
+        </div>
+      </section>
+      <section class="wrap pair setup" id="install">
+        <div>
+          <h2><span class="ja">Chrome で<br>使ってみよう。</span><span class="en">Ready for<br>your bookmarks?</span></h2>
+          <p><span class="ja">パソコン版 Chrome 130 以降で使えます。</span><span class="en">For desktop Chrome 130 or later.</span></p>
+          <a class="button" href="https://github.com/tabunugoku/PostShelf/releases/download/v2.0.5/postshelf-2.0.5.zip"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span class="ja">ZIP をダウンロード</span><span class="en">Download ZIP</span></a>
+          <small>v2.0.5 · <span class="ja">無料・X Premium 不要</span><span class="en">Free, no X Premium required</span></small>
+        </div>
+        <ol>
+          <li><span class="ja">ZIP を展開し、使い続けるフォルダに中身を移します。</span><span class="en">Unzip the download and move the folder somewhere you can keep it.</span></li>
+          <li><span class="ja">Chrome で次のアドレスを開き、右上の「デベロッパー モード」をオンにします。</span><span class="en">Open this address in Chrome and turn on Developer mode in the top right.</span>
+            <button id="copy"><code>chrome://extensions</code><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+            <small role="status" id="copy-result"></small>
+          </li>
+          <li><span class="ja">「パッケージ化されていない拡張機能を読み込む」を押し、展開したフォルダを選びます。</span><span class="en">Click “Load unpacked” and choose the folder you unzipped.</span></li>
+        </ol>
+      </section>
+      <section class="paper" id="faq">
+        <div class="wrap pair questions">
+          <h2><span class="ja">よくある質問</span><span class="en">Questions</span></h2>
+          <div>
+            <details>
+              <summary><span class="ja">X の無料アカウントでも使えますか？</span><span class="en">Do I need X Premium?</span><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+              <p><span class="ja">はい。フォルダは PostShelf の中に作るので、X の有料プランに加入する必要はありません。</span><span class="en">No. PostShelf creates its own folders, so a free X account works.</span></p>
+            </details>
+            <details>
+              <summary><span class="ja">ブックマークはどこに保存されますか？</span><span class="en">Where do my bookmarks go?</span><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+              <p><span class="ja">使っているパソコンの Chrome プロファイルに保存されます。別の端末に移すときは、設定から JSON に書き出して取り込んでください。</span><span class="en">They stay in your Chrome profile on this computer. To move them, export a JSON file in Settings and import it on the other computer.</span></p>
+            </details>
+            <details>
+              <summary><span class="ja">動画で見た AI 連携も使えますか？</span><span class="en">Can I use the AI integration from the film?</span><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+              <p><span class="ja">はい。専用の MCP ホストを導入して連携をオンにすると、AI に検索を頼めます。フォルダ分けには別途許可が必要です。連携は初期設定ではオフで、オンにすると接続先の AI サービスにポストの内容が送られる場合があります。</span><span class="en">Yes. Install the MCP host and enable the integration to let your AI assistant search your posts. Sorting requires separate permission. The integration is off by default. If enabled, your assistant may send post content to its AI service.</span></p>
+              <a class="text-link" id="mcp" href="https://github.com/tabunugoku/PostShelf#ai-agent-integration-mcp"><span class="ja">AI 連携の設定方法</span><span class="en">Set up AI integration</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"/></svg></a>
+            </details>
+            <details>
+              <summary><span class="ja">サイトのデモは自分の X と連動しますか？</span><span class="en">Is the demo connected to my X account?</span><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+              <p><span class="ja">いいえ。サンプルのポストだけを使っています。ページを再読み込みすると仕分け結果もリセットされます。</span><span class="en">No. It uses sample posts and resets when you reload the page.</span></p>
+            </details>
+            <details>
+              <summary><span class="ja">保存したデータを残して更新するには？</span><span class="en">How do I update without losing posts?</span><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+              <p><span class="ja">拡張機能を削除するとデータも消えます。設定からバックアップを取り、同じフォルダに新版を上書きして、Chrome の拡張機能ページで再読み込みしてください。</span><span class="en">Removing the extension erases its data. Make a backup in Settings, overwrite the same folder with the new version and reload PostShelf on the Chrome extensions page.</span></p>
+              <a class="text-link" id="guide" href="https://github.com/tabunugoku/PostShelf/blob/main/docs/INSTALL.en.md"><span class="ja">更新手順を読む</span><span class="en">Read the update guide</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"/></svg></a>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <a href="#top" class="logo"><img src="assets/logo.svg" alt="" width="28" height="28">PostShelf</a>
+      <a href="https://github.com/tabunugoku/PostShelf">GitHub<svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"/></svg></a>
+      <button id="share"><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg><span class="ja">共有</span><span class="en">Share</span></button>
+      <small id="share-result" role="status"></small>
+    </footer>
+  </div>
+  <dialog aria-label="PostShelf">
+    <form method="dialog"><button><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></form>
+    <video controls playsinline preload="none"><track kind="captions" default></video>
+    <p id="film-error" hidden><span class="ja">再生できません。</span><span class="en">Playback failed.</span> <a><span class="ja">動画を直接開く</span><span class="en">Open the video file</span></a></p>
   </dialog>
   <script>
     const one = selector => document.querySelector(selector);
-    const all = selector => document.querySelectorAll(selector);
+    const all = selector => [...document.querySelectorAll(selector)];
+    const t = (ja, en) => root.lang === 'ja' ? ja : en;
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    const menu = one('#menu');
+    const trigger = one('.folder-trigger');
+    const picker = one('#folder-list');
+    const inputs = all('.folders input');
+    const actions = all('.destinations button');
+    const filters = all('.strip button');
     const dialog = one('dialog');
-    const film = one('video');
-    const filmError = one('#film-error');
-    const shareUrl = one('link[rel=canonical]').href;
-    const shareResult = one('#share-result');
-    const canShare = typeof navigator.share === 'function';
-    const metadata = {
-      en: {
-        title: document.title,
-        description: one('meta[name=description]').content,
-        cardTitle: one('meta[property="og:title"]').content,
-        cardDescription: one('meta[property="og:description"]').content,
-        alt: one('meta[property="og:image:alt"]').content
+    const video = one('video');
+    const posts = [
+      {
+        asset: 'sunset', handle: 'surf', name: ['波の音', 'Tidal Journal'],
+        title: ['夕暮れの海', 'Golden hour'],
+        body: ['日が沈む直前、波の先までオレンジに染まった。来年もまた、この海に来たい。', 'Even the tips of the waves turned gold. I want to come back to this beach next year.']
       },
-      ja: {
-        title: 'PostShelf: X のブックマークを、フォルダに整理する Chrome 拡張機能',
-        description: 'X (旧 Twitter) のブックマークを、自分のフォルダに分けて整理する無料の Chrome 拡張機能。名前・アイコン・色を自由に選べ、データは端末の中だけに保存します。',
-        cardTitle: 'PostShelf: X のブックマークを、フォルダに整理する',
-        cardDescription: '名前・アイコン・色を自由に選べるフォルダで、X のブックマークを整理。データはパソコンの中だけ。無料・MIT ライセンス。',
-        alt: '夕日の海を背景に、PostShelf のロゴと「保存した、その先へ。」「Xのブックマークを、自分のフォルダに。」の文字。'
+      {
+        asset: 'lake', handle: 'trips', name: ['旅のノート', 'Field Notes'],
+        title: ['朝の湖', 'Morning lake'],
+        body: ['朝の湖は、山がふたつ。次の旅も早起きしよう。', 'Two mountains for the price of one. Worth the early start.']
+      },
+      {
+        asset: 'stars', handle: 'night', name: ['星空観測室', 'Night Sky'],
+        title: ['天の川', 'Milky Way'],
+        body: ['街灯のない丘まで歩いたら、天の川が見えた。', 'We walked beyond the streetlights and found the Milky Way.']
+      },
+      {
+        asset: 'pier', handle: 'coast', name: ['海辺の休日', 'Coastal Walks'],
+        title: ['海辺の桟橋', 'The pier'],
+        body: ['桟橋の先まで散歩。振り返ると、砂浜にはまだ誰もいなかった。', 'A walk to the end of the pier, with the whole beach to ourselves.']
+      },
+      {
+        asset: 'city', handle: 'walk', name: ['街角散歩', 'City Walk'],
+        title: ['街の灯り', 'City lights'], body: ['夜の街をもう一駅だけ。', 'One more stop on foot, under the city lights.']
+      },
+      {
+        asset: 'coffee', handle: 'roast', name: ['珈琲日記', 'Daily Roast'],
+        title: ['珈琲豆', 'Coffee beans'], body: ['旅先で出会った深煎りの豆。', 'A dark roast I brought home from the trip.']
       }
-    };
-    function updateMetadata() {
-      const values = metadata[root.lang];
-      document.title = values.title;
-      one('meta[name=description]').content = values.description;
-      one('meta[property="og:locale"]').content = root.lang === 'ja' ? 'ja_JP' : 'en_US';
-      one('meta[property="og:locale:alternate"]').content = root.lang === 'ja' ? 'en_US' : 'ja_JP';
-      for (const [key, text] of [
-        ['title', values.cardTitle],
-        ['description', values.cardDescription],
-        ['image:alt', values.alt]
-      ]) {
-        one('meta[property="og:' + key + '"]').content = text;
-        one('meta[name="twitter:' + key + '"]').content = text;
-      }
-    }
-    const scenes = [
-      ['sunset', '海の夕日', 'Sunset'],
-      ['lake', '湖', 'Lake'],
-      ['pier', '桟橋', 'Pier'],
-      ['stars', '星空', 'Stars']
     ];
-    function remember(key, value) {
+    const folders = [['旅行', 'Travel'], ['写真', 'Photos'], ['お気に入り', 'Favorites']];
+    const labels = posts.map(() => new Set());
+    const edits = [];
+    let current = 0;
+    let filter = 0;
+    let flight;
+    const photo = i => 'assets/' + posts[i % posts.length].asset + '.jpg';
+    const names = i => [...labels[i]].map(id => t(...folders[id]));
+    const element = (type, text) => {
+      const node = document.createElement(type);
+      if (text) node.textContent = text;
+      return node;
+    };
+
+    function save(key, value) {
       try {
         localStorage.setItem(key, value);
       } catch {
-        // ローカルファイルで保存できない場合も切り替えは有効
+        // 設定の保存ができなくても操作は続ける。
       }
     }
-    for (const [id] of scenes) {
-      const choice = document.createElement('button');
-      const image = new Image();
-      image.alt = '';
-      image.src = 'assets/' + id + '.jpg';
-      choice.append(image);
-      choice.setAttribute('aria-pressed', id === 'sunset');
-      choice.onclick = () => {
-        one('.hero').style.backgroundImage = 'url("' + image.src + '")';
-        all('.strip button').forEach(button => button.setAttribute('aria-pressed', choice === button));
-      };
-      one('.strip').append(choice);
-    }
-    const themes = ['auto', 'light', 'dark'];
-    const picker = one('#folder-list');
-    const trigger = one('.folder-trigger');
-    function togglePicker(open) {
+
+    function openPicker(open) {
       picker.hidden = !open;
       trigger.setAttribute('aria-expanded', String(open));
     }
-    trigger.onclick = () => togglePicker(picker.hidden);
-    one('.post-tools').addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || picker.hidden) return;
-      togglePicker(false);
-      trigger.focus();
+
+    function openMenu(open) {
+      one('nav').classList.toggle('open', open);
+      menu.setAttribute('aria-expanded', String(open));
+      menu.querySelector('use').setAttribute('href', open ? '#i-x' : '#i-menu');
+    }
+
+    function showPost(i) {
+      current = i;
+      openPicker(false);
+      render();
+    }
+
+    const workspace = one('.workspace');
+    const scene = one('.scene');
+    const grid = one('.collection');
+    const cells = posts.map((post, i) => {
+      const card = element('button');
+      card.className = 'post';
+      card.innerHTML = '<span class="author"><img alt=""><b></b><small></small>' +
+        '<svg class="icon" aria-hidden="true"><use href="#i-bookmark"/></svg></span>' +
+        '<span class="caption"></span><img class="photo" alt=""><span class="saved"></span>';
+      card.querySelector('.author img').src = photo(i + 3);
+      card.querySelector('small').textContent = '@sample_' + post.handle;
+      card.querySelector('.photo').src = photo(i);
+      card.onclick = () => showPost(i);
+      grid.append(card);
+      return card;
     });
-    function refreshFolders() {
-      const selected = [...all('.folders input:checked')];
-      one('#folder-state').setAttribute('href', selected.length ? '#kl-folder-check' : '#kl-folder-plus');
-      const names = selected.map(input => input.parentElement.querySelector('.' + root.lang).textContent);
-      if (!names.length) names.push(root.lang === 'ja' ? '未分類' : 'Unsorted');
-      one('.summary').replaceChildren(...names.map(name => {
-        const tag = document.createElement('span');
-        tag.textContent = name;
-        return tag;
-      }));
-    }
-    one('.folders').onchange = refreshFolders;
-    one('#copy').onclick = async () => {
-      const url = one('#url');
-      const result = one('#copy-result');
-      const ja = root.lang === 'ja';
-      try {
-        await navigator.clipboard.writeText(url.textContent);
-        result.textContent = ja ? 'コピーしました。' : 'Address copied.';
-      } catch {
-        const selection = window.getSelection();
-        selection?.selectAllChildren(url);
-        result.textContent = ja
-          ? '自動でコピーできませんでした。上のアドレスを選択してコピーしてください。'
-          : 'Couldn’t copy automatically. Select the address above and copy it manually.';
-      }
-    };
-    one('#share-url').textContent = shareUrl;
-    if (!canShare) {
-      one('#share .ja').textContent = 'リンクをコピー';
-      one('#share .en').textContent = 'Copy link';
-    }
-    one('#share').onclick = async () => {
-      const ja = root.lang === 'ja';
-      shareResult.textContent = '';
-      one('#share-url').hidden = true;
-      try {
-        if (canShare) {
-          await navigator.share({ url: shareUrl });
-          shareResult.textContent = ja ? 'リンクを共有しました。' : 'Link shared.';
-        } else {
-          await navigator.clipboard.writeText(shareUrl);
-          shareResult.textContent = ja ? 'リンクをコピーしました。' : 'Link copied.';
-        }
-      } catch (error) {
-        if (error.name === 'AbortError') return;
-        shareResult.textContent = ja
-          ? '次のリンクを選択して、手動でコピーしてください。'
-          : 'Select the link below and copy it manually.';
-        one('#share-url').hidden = false;
-      }
-    };
-    function render() {
-      refreshFolders();
-      const ja = root.lang === 'ja';
-      updateMetadata();
-      all('button[lang]').forEach(button => button.setAttribute('aria-pressed', root.lang === button.lang));
-      all('.strip button').forEach((button, i) => {
-        button.title = ja ? '背景を変更 ・ ' + scenes[i][1] : 'Background · ' + scenes[i][2];
-        button.setAttribute('aria-label', button.title);
+
+    // 横位置・縦位置は画面に対する割合。最後の二つは傾きと画面幅に対する比率。
+    const wide = [
+      [.087,.39,-13,.238], [.255,.216,-7,.129], [.913,.328,14,.238],
+      [.18,.806,9,.211], [.732,.91,-9,.186], [.966,.704,12,.185]
+    ];
+    const tall = [
+      [.09,.244,-15,.36], [.51,.173,6,.274], [.94,.225,13,.35],
+      [.09,.795,12,.34], [.51,.841,-8,.26], [.945,.785,15,.33]
+    ];
+    const progress = value => Math.min(1, Math.max(0, value));
+    const smooth = value => value * value * (3 - 2 * value);
+    let offsets = [];
+    let pending = false;
+    let ready = true;
+    let start = 0;
+    let travel = 0;
+    const story = one('#story');
+    const intro = one('.intro');
+    const scrollLink = one('.scroll');
+    const sky = one('.universe');
+
+    function measure() {
+      const width = scene.clientWidth;
+      const height = scene.clientHeight;
+      const mobile = width <= 680;
+      start = story.offsetTop;
+      travel = Math.max(1, (story.offsetHeight - height) * .84);
+      // 用意したグリッド位置から逆算する。スクロール中は寸法の読み取りをしない。
+      const hidden = cells.filter(cell => cell.hidden);
+      hidden.forEach(cell => { cell.hidden = false; });
+      const parent = grid.getBoundingClientRect();
+      const view = scene.getBoundingClientRect();
+      offsets = cells.map((cell, i) => {
+        const [x, y, angle, ratio] = (mobile ? tall : wide)[i];
+        const size = Math.min(width * ratio, height * (mobile ? .21 : .4));
+        return {
+          x: width * x - parent.left + view.left - cell.offsetLeft - cell.offsetWidth / 2,
+          y: height * y - parent.top + view.top - cell.offsetTop - cell.offsetHeight / 2,
+          angle,
+          scale: size / Math.max(1, cell.offsetWidth)
+        };
       });
-      root.classList.toggle('night', !!media?.matches);
-      const index = themes.indexOf(root.dataset.theme);
-      const label = ja ? ['自動', 'ライト', 'ダーク'][index] : themes[index];
-      one('#theme use').setAttribute('href', '#' + themes[index]);
-      one('#theme').title = (ja ? 'テーマを切り替え ・ ' : 'Change theme · ') + label;
-      one('#theme').setAttribute('aria-label', one('#theme').title);
-      one('dialog button').setAttribute('aria-label', ja ? '閉じる' : 'Close');
-      dialog.setAttribute('aria-label', ja ? 'PostShelf 紹介動画' : 'PostShelf film');
-      film.setAttribute('aria-label', dialog.getAttribute('aria-label'));
+      hidden.forEach(cell => { cell.hidden = true; });
+      paint();
+    }
+
+    function paint() {
+      pending = false;
+      const distance = progress((window.scrollY - start) / travel);
+      const done = reduced.matches || distance >= .985;
+      if (distance > .08) workspace.classList.remove('enter');
+      if (ready !== done) {
+        ready = done;
+        workspace.inert = !ready;
+        workspace.classList.toggle('travelling', !ready);
+        workspace.classList.toggle('ready', ready);
+        if (!ready) openPicker(false);
+        updateGrid();
+        if (ready) focusDemo();
+      }
+      const fade = reduced.matches ? 0 : progress(distance / .35);
+      intro.inert = scrollLink.inert = fade >= .98;
+      intro.style.opacity = scrollLink.style.opacity = 1 - fade;
+      intro.style.transform = 'translateY(' + (-fade * 54) + 'px) scale(' + (1 - fade * .1) + ')';
+      sky.style.transform = 'scale(' + (1 + .25 * (reduced.matches ? 0 : distance)) + ')';
+      workspace.style.setProperty('--appear', done ? 1 : smooth(progress((distance - .48) / .49)));
+      cells.forEach((cell, i) => {
+        if (done) {
+          cell.style.transform = '';
+          return;
+        }
+        const pos = offsets[i];
+        const remaining = 1 - smooth(progress((distance - i * .021) / .865));
+        const x = pos.x * remaining;
+        const y = pos.y * remaining;
+        const scale = 1 + (pos.scale - 1) * remaining;
+        cell.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0) rotate(' +
+          (pos.angle * remaining) + 'deg) scale(' + scale + ')';
+      });
+    }
+
+    function updateGrid() {
+      let visible = 0;
+      cells.forEach((cell, i) => {
+        cell.hidden = ready && filter > 0 && !labels[i].has(filter - 1);
+        if (!cell.hidden) visible++;
+        cell.setAttribute('aria-pressed', String(current === i));
+        cell.querySelector('.saved').textContent = ready ? names(i).join(' · ') : '';
+      });
+      one('.empty').hidden = visible !== 0;
+      filters.forEach((button, i) => {
+        button.setAttribute('aria-pressed', String(i === filter));
+        button.querySelector('small').textContent = i ? labels.filter(group => group.has(i - 1)).length : posts.length;
+      });
+    }
+
+    function render() {
+      cells.forEach((cell, i) => {
+        cell.querySelector('b').textContent = t(...posts[i].name);
+        cell.querySelector('.caption').textContent = t(...posts[i].body);
+        cell.querySelector('.photo').alt = t(...posts[i].title);
+      });
+      inputs.forEach((input, i) => {
+        input.checked = labels[current].has(i);
+        actions[i].title = t(folders[i][0] + 'に仕分ける', 'Sort into ' + folders[i][1]);
+      });
+      const selected = names(current);
+      const summary = one('.summary');
+      summary.replaceChildren(...selected.map(name => element('span', name)));
+      if (!selected.length) summary.textContent = t('未分類', 'Unsorted');
+      trigger.querySelector('use').setAttribute('href', selected.length ? '#i-folder-check' : '#i-folder-plus');
+      trigger.setAttribute('aria-label', t('複数のフォルダを選ぶ', 'Choose multiple folders'));
+      const count = labels.filter(group => group.size).length;
+      const status = one('#status');
+      status.textContent = t('「' + posts[current].title[0] + '」の保存先', 'Sort “' + posts[current].title[1] + '”');
+      if (count === posts.length) {
+        const install = element('a', t('全6件完了。Chrome で使う', 'All sorted! Get PostShelf'));
+        install.href = '#install';
+        install.className = 'text-link';
+        status.replaceChildren(install);
+      }
+      one('.undo').hidden = !edits.length;
+      updateGrid();
+      const empty = !one('.empty').hidden;
+      if (empty) status.textContent = t('ポストがありません', 'No posts');
+      trigger.disabled = empty;
+      summary.hidden = empty;
+      actions.forEach(button => { button.disabled = empty; });
+    }
+
+    function remember() {
+      edits.push({ index: current, before: new Set(labels[current]) });
+    }
+
+    function sortInto(id) {
+      if (actions[id].disabled) return;
+      const target = actions[id];
+      const original = cells[current].querySelector('.photo');
+      openPicker(false);
+      if (!labels[current].has(id)) remember();
+      labels[current].add(id);
+      filter = 0;
+      let next = (current + 1) % posts.length;
+      for (let step = 1; step < posts.length; step++) {
+        const i = (current + step) % posts.length;
+        if (!labels[i].size) {
+          next = i;
+          break;
+        }
+      }
+      flight?.remove();
+      if (!reduced.matches && Element.prototype.animate) {
+        const from = original.getBoundingClientRect();
+        const to = target.querySelector('.tab').getBoundingClientRect();
+        const ghost = original.cloneNode();
+        ghost.style.cssText = 'position:fixed;pointer-events:none;z-index:6;left:' + from.left +
+          'px;top:' + from.top + 'px;width:' + from.width + 'px;height:' + from.height + 'px';
+        document.body.append(ghost);
+        flight = ghost;
+        const dx = to.left + to.width / 2 - from.left - from.width / 2;
+        const dy = to.top + to.height / 2 - from.top - from.height / 2;
+        ghost.animate([
+          { transform: 'scale(1)' },
+          { transform: 'translate(' + dx * .55 + 'px,' + dy * .25 + 'px) scale(.65) rotate(6deg)', offset: .48 },
+          { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(.13)', opacity: 0 }
+        ], { duration: 500, easing: 'cubic-bezier(.32,0,.17,1)' }).onfinish = () => ghost.remove();
+        target.querySelector('.tab').animate([
+          { transform: 'translateY(0)' }, { transform: 'translateY(6px)' }, { transform: 'translateY(0)' }
+        ], { delay: 350, duration: 320 });
+      }
+      showPost(next);
+    }
+
+    actions.forEach((button, i) => {
+      const key = String(i + 1);
+      button.setAttribute('aria-keyshortcuts', key);
+      button.append(element('kbd', key));
+      button.onclick = () => sortInto(i);
+    });
+    inputs.forEach((input, i) => {
+      input.onchange = () => {
+        remember();
+        if (input.checked) labels[current].add(i);
+        else labels[current].delete(i);
+        filter = 0;
+        render();
+      };
+    });
+    filters.forEach((button, i) => {
+      button.onclick = () => {
+        filter = i;
+        const first = labels.findIndex(group => !i || group.has(i - 1));
+        showPost(Math.max(0, first));
+      };
+    });
+    one('.undo').onclick = () => {
+      const edit = edits.pop();
+      labels[edit.index] = edit.before;
+      filter = 0;
+      showPost(edit.index);
+      if (!edits.length) trigger.focus({ preventScroll: true });
+    };
+    one('#reset').onclick = () => {
+      labels.forEach(group => group.clear());
+      edits.length = 0;
+      filter = 0;
+      showPost(0);
+    };
+    // アンカー移動直後はまだ整列中のため、操作できるようになってからフォーカスを渡す。
+    let focusTarget;
+    all('a[href="#try"]').forEach(link => {
+      link.addEventListener('click', () => {
+        focusTarget = link.id === 'multi' ? inputs[0] : cells[current];
+        requestAnimationFrame(() => {
+          if (ready) focusDemo();
+        });
+      });
+    });
+    function focusDemo() {
+      focusTarget?.focus({ preventScroll: true });
+      focusTarget = undefined;
+    }
+    let openMultiple = false;
+    one('#multi').onclick = () => {
+      filter = 0;
+      showPost(0);
+      openMultiple = true;
+    };
+    if (scene.clientHeight) {
+      measure();
+      if (!ready && window.scrollY === 0) workspace.classList.add('enter');
+      window.addEventListener('scroll', () => {
+        if (!pending) requestAnimationFrame(paint);
+        pending = true;
+      }, { passive: true });
+      window.addEventListener('resize', measure);
+      reduced.addEventListener('change', measure);
+      document.fonts.ready.then(measure);
+    }
+    // 数字キーの割り当ては体験エリア内にフォーカスがある間だけ有効にする。
+    one('.workspace').addEventListener('keydown', event => {
+      if (event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (picker.hidden && /^[123]$/.test(event.key)) sortInto(Number(event.key) - 1);
+    });
+    trigger.onclick = () => openPicker(picker.hidden);
+    menu.onclick = () => openMenu(!one('nav').classList.contains('open'));
+    document.addEventListener('click', event => {
+      if (!menu.contains(event.target)) openMenu(false);
+      if (openMultiple) {
+        openMultiple = false;
+        openPicker(true);
+      } else if (!picker.contains(event.target) && !trigger.contains(event.target)) {
+        openPicker(false);
+      }
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      if (!picker.hidden) {
+        openPicker(false);
+        trigger.focus();
+      }
+      if (one('nav').classList.contains('open')) {
+        openMenu(false);
+        menu.focus();
+      }
+    });
+
+    function theme() {
+      const i = themes.indexOf(root.dataset.theme);
+      const button = one('#theme');
+      button.querySelector('use').setAttribute('href', '#i-' + ['monitor', 'sun', 'moon'][i]);
+      button.title = t('テーマを切り替える（現在は' + ['自動', 'ライト', 'ダーク'][i] + '）',
+        'Change theme (currently ' + themes[i] + ')');
+      button.setAttribute('aria-label', button.title);
+    }
+
+    function language() {
+      document.title = t('PostShelf — X のブックマークをフォルダに整理する', 'PostShelf — Sort your X bookmarks into folders');
+      one('meta[property="og:locale"]').content = t('ja_JP', 'en_US');
+      all('button[lang]').forEach(button => button.setAttribute('aria-pressed', String(button.lang === root.lang)));
+      one('#mcp').href = 'https://github.com/tabunugoku/PostShelf' +
+        t('/blob/main/docs/MCP.md', '#ai-agent-integration-mcp');
+      one('#guide').href = 'https://github.com/tabunugoku/PostShelf/blob/main/docs/INSTALL' + t('', '.en') + '.md';
+      menu.setAttribute('aria-label', t('メニュー', 'Menu'));
+      dialog.setAttribute('aria-label', t('PostShelf 紹介動画', 'PostShelf introduction'));
+      one('#copy').setAttribute('aria-label', t('chrome://extensions をコピー', 'Copy chrome://extensions'));
+      scrollLink.setAttribute('aria-label', t('スクロールして整える', 'Scroll to organize'));
+      one('dialog button').setAttribute('aria-label', t('閉じる', 'Close'));
+      one('#copy-result').textContent = '';
+      one('#share-result').textContent = '';
+      theme();
+      render();
     }
     all('button[lang]').forEach(button => {
       button.onclick = () => {
         root.lang = button.lang;
-        one('#copy-result').textContent = '';
-        shareResult.textContent = '';
-        one('#share-url').hidden = true;
-        remember('ps-lang', root.lang);
-        render();
+        save('ps-lang', root.lang);
+        language();
       };
     });
     one('#theme').onclick = () => {
       root.dataset.theme = themes[(themes.indexOf(root.dataset.theme) + 1) % themes.length];
-      remember('ps-theme', root.dataset.theme);
-      render();
+      save('ps-theme', root.dataset.theme);
+      theme();
     };
-    if (media) media.onchange = render;
+
+    const error = one('#film-error');
+    function filmError() {
+      if (!dialog.open) return;
+      error.hidden = false;
+      one('#film-error a').href = video.src;
+    }
+    video.onerror = filmError;
     one('#play').onclick = () => {
-      // 再生操作があるまで動画・字幕を取得しない。字幕は映像にも入っているので既定では重ねない。
-      const base = 'assets/' + root.lang;
-      filmError.hidden = true;
-      one('#film-error a').href = base + '.mp4';
-      if (location.protocol !== 'file:') {
-        const captions = document.createElement('track');
-        captions.kind = 'captions';
-        captions.srclang = root.lang;
-        captions.label = root.lang === 'ja' ? '日本語' : 'English';
-        captions.src = base + '.vtt';
-        film.replaceChildren(captions);
-      }
-      film.src = base + '.mp4';
+      error.hidden = true;
+      const track = video.querySelector('track');
+      track.srclang = root.lang;
+      track.label = t('日本語', 'English');
+      track.src = 'assets/' + root.lang + '.vtt';
+      video.src = 'assets/' + root.lang + '.mp4';
       dialog.showModal();
-      film.play().catch(error => {
-        if (dialog.open && error.name !== 'AbortError') filmError.hidden = false;
+      video.play().catch(() => {
+        if (video.error) filmError();
       });
     };
-    film.onerror = () => {
-      if (dialog.open && film.hasAttribute('src')) filmError.hidden = false;
+    dialog.onclose = () => {
+      video.pause();
+      video.removeAttribute('src');
+      video.querySelector('track').removeAttribute('src');
+      video.load();
     };
-    film.onplaying = () => {
-      filmError.hidden = true;
-    };
-    one('dialog button').onclick = () => dialog.close();
     dialog.onclick = event => {
       if (event.target === dialog) dialog.close();
     };
-    dialog.onclose = () => {
-      if (dialog.open) return;
-      film.pause();
-      film.removeAttribute('src');
-      film.replaceChildren();
-      film.load();
-      one('#play').focus({ preventScroll: true });
+
+    async function copy(id, address) {
+      const result = one(id + '-result');
+      try {
+        await navigator.clipboard.writeText(address);
+        result.textContent = t('コピーしました', 'Copied');
+      } catch {
+        result.textContent = t('このアドレスをコピーしてください ', 'Copy this address manually ') + address;
+      }
+    }
+    one('#copy').onclick = () => copy('#copy', 'chrome://extensions');
+    one('#share').onclick = async () => {
+      const url = location.href;
+      if (navigator.share) {
+        try {
+          await navigator.share({ url });
+          return;
+        } catch (e) {
+          if (e.name === 'AbortError') return;
+        }
+      }
+      await copy('#share', url);
     };
-    render();
+    language();
   </script>
 </body>
 </html>

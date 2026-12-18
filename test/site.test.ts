@@ -171,7 +171,7 @@ describe('紹介サイト', () => {
   });
 
   it('ships the films, captions, logo and backgrounds with the page', () => {
-    const files = ['en.mp4', 'ja.mp4', 'en.vtt', 'ja.vtt', 'logo.svg', 'lake.jpg', 'pier.jpg', 'stars.jpg', 'sunset.jpg'];
+    const files = ['en.mp4', 'ja.mp4', 'en.vtt', 'ja.vtt', 'logo.svg', 'lake.jpg', 'pier.jpg', 'stars.jpg', 'sunset.jpg', 'coffee.jpg', 'city.jpg', 'jp-head.ttf', 'instrument.woff2'];
     for (const file of files) expect(statSync(resolve('site/assets', file)).size, file).toBeGreaterThan(0);
   });
 
@@ -191,13 +191,57 @@ describe('紹介サイト', () => {
     dom.window.close();
   });
 
-  it('marks only the selected backdrop as active', () => {
+  it('marks only the selected folder filter as active', () => {
     const dom = page();
     const d = dom.window.document;
     const choices = d.querySelectorAll<HTMLButtonElement>('.strip button');
     expect(choices).toHaveLength(4);
     choices[2].click();
     expect([...d.querySelectorAll('.strip [aria-pressed="true"]')]).toEqual([choices[2]]);
+    dom.window.close();
+  });
+
+  it('sorts the selected post, advances and restores it on undo', () => {
+    const dom = page();
+    const d = dom.window.document;
+    const cards = d.querySelectorAll<HTMLButtonElement>('.collection .post');
+    cards[2].click();
+    d.querySelector<HTMLButtonElement>('.destinations button')!.click();
+    expect(cards[3].getAttribute('aria-pressed')).toBe('true');
+    expect(cards[2].querySelector('.saved')!.textContent).toBe('Travel');
+    d.querySelector<HTMLButtonElement>('.undo')!.click();
+    expect(cards[2].getAttribute('aria-pressed')).toBe('true');
+    expect(cards[2].querySelector('.saved')!.textContent).toBe('');
+    dom.window.close();
+  });
+
+  it('shows a post in both selected folders and clears the demo on reset', () => {
+    const dom = page();
+    const d = dom.window.document;
+    const inputs = d.querySelectorAll<HTMLInputElement>('.folders input');
+    const filters = d.querySelectorAll<HTMLButtonElement>('.strip button');
+    inputs[0].click();
+    inputs[1].click();
+    for (const i of [1, 2]) {
+      filters[i].click();
+      expect(d.querySelectorAll('.post:not([hidden])')).toHaveLength(1);
+    }
+    filters[3].click();
+    expect(d.querySelector<HTMLButtonElement>('.destinations button')!.disabled).toBe(true);
+    d.querySelector<HTMLButtonElement>('#reset')!.click();
+    expect(d.querySelectorAll('.post:not([hidden])')).toHaveLength(6);
+    expect(d.querySelector('.summary')!.textContent).toBe('Unsorted');
+    dom.window.close();
+  });
+
+  it('uses number keys only in the sorting demo', () => {
+    const dom = page();
+    const d = dom.window.document;
+    const press = () => new dom.window.KeyboardEvent('keydown', { key: '2', bubbles: true });
+    d.body.dispatchEvent(press());
+    expect(d.querySelector('.saved')!.textContent).toBe('');
+    d.querySelector('.post')!.dispatchEvent(press());
+    expect(d.querySelector('.saved')!.textContent).toBe('Photos');
     dom.window.close();
   });
 
