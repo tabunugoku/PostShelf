@@ -432,6 +432,12 @@
   "savedInInbox": {
     "message": "已儲存到未分類"
   },
+  "managerModeHeading": {
+    "message": "管理頁面的開啟方式"
+  },
+  "openInWindow": {
+    "message": "在獨立視窗中開啟"
+  },
   "openInTab": {
     "message": "在分頁中開啟"
   },

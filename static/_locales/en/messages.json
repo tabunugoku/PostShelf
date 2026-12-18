@@ -432,6 +432,12 @@
   "savedInInbox": {
     "message": "Saved to Unsorted"
   },
+  "managerModeHeading": {
+    "message": "How to open the manager"
+  },
+  "openInWindow": {
+    "message": "Open in a separate window"
+  },
   "openInTab": {
     "message": "Open in a tab"
   },

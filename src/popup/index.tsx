@@ -5,13 +5,11 @@ import { inboxOf } from '../shared/folderPicker';
 import { Icon } from '../shared/Icon';
 import { HealthNotice } from '../manager/HealthNotice';
 import { UpdateAvailable } from '../manager/UpdateAvailable';
-import { hasSidePanel, openManagerTab, openSidePanel } from '../shared/panel';
+import { hasSidePanel, openManager, openSidePanel } from '../shared/panel';
 import { INBOX_ID, UNKNOWN_ACCOUNT_ID, accountLabel, displayName, type Account, type Bookmark, type Folder } from '../shared/models';
 import { setDocumentLang, t } from '../shared/strings';
 import { countFolder } from '../shared/query';
 import { getLastSeenAccount, listBookmarks, listFolders, onDataChanged, onLastSeenAccountChanged, setAccountScope } from '../shared/storage';
-
-const openManager = (hash = '') => void openManagerTab(hash);
 
 /** 「最近の保存」の色の点。所属は祖先にも保存しているので、いちばん下のフォルダだけ出す (最大 3 つ) */
 function recentDots(b: Bookmark, folders: Folder[]) {

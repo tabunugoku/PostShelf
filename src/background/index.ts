@@ -1,4 +1,4 @@
-import { applyActionMode, openManagerTab } from '../shared/panel';
+import { applyActionMode, openManager } from '../shared/panel';
 import { getSettings, onSettingsChanged, type ActionMode } from '../shared/settings';
 import { afterPostsRemoved, cachePostById } from '../shared/cacheops';
 import { runStorageMigration, setLocalMigrationRunner } from '../shared/storage';
@@ -146,7 +146,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg?.type === 'stopFullText') void startupCleanup.then(() => fullText.stop('user')).catch(() => {});
   // x.com の進捗パネルの「管理画面を開く」: 管理画面を開く (開いていればそれを前面に出す)
-  if (msg?.type === 'openManager') void openManagerTab(msg.hash === '#triage' ? '#triage' : '', true); // 開く先は、決まったものだけ (仕分けモード)
+  if (msg?.type === 'openManager') void openManager(msg.hash === '#triage' ? '#triage' : '', true); // 開く先は、決まったものだけ (仕分けモード)
   if (msg?.type === 'openSidePanel' && sender.tab?.id !== undefined && chrome.sidePanel?.open) {
     void chrome.sidePanel.open({ tabId: sender.tab.id }).catch(() => {});
   }

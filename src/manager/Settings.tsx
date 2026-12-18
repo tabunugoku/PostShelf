@@ -37,6 +37,7 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
   const [sync, setSync] = useState(false);
   const [bmode, setBmode] = useState<ButtonMode>('separate');
   const [amode, setAmode] = useState<ActionMode>('popup');
+  const [managerMode, setManagerMode] = useState<'tab' | 'window'>('tab');
   const [autoOn, setAutoOn] = useState(true);
   const [autoCountdown, setAutoCountdown] = useState(true);
   const [showInAncestors, setShowInAncestors] = useState(true);
@@ -51,6 +52,11 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
     }
   };
   const [diag, setDiag] = useState(location.hash === '#diagnostics');
+  useEffect(() => {
+    const onHash = () => setDiag(location.hash === '#diagnostics');
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
   const [dialog, setDialog] = useState<'reset' | 'deleteAll' | null>(null);
   const [counts, setCounts] = useState<DataCounts | null>(null);
   const [cacheKey, setCacheKey] = useState(0);
@@ -65,6 +71,7 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
         setSync(s.syncNative);
         setBmode(s.buttonMode);
         setAmode(s.actionMode);
+        setManagerMode(s.managerMode);
         setAutoOn(s.autoCollect.enabled);
         setAutoCountdown(s.autoCollect.countdown);
         setTriageMulti(s.triageMulti === true);
@@ -488,6 +495,20 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
           </label>
         ))}
       </fieldset>
+      <fieldset class="setting-group">
+        <legend>{t('managerModeHeading')}</legend>
+        {(['tab', 'window'] as const).map((m) => (
+          <label class="setting">
+            <input
+              type="radio"
+              name="managerMode"
+              checked={managerMode === m}
+              onChange={() => void saveOf(updateSettings({ managerMode: m }), (s) => setManagerMode(s.managerMode))}
+            />
+            <span>{t(m === 'tab' ? 'openInTab' : 'openInWindow')}</span>
+          </label>
+        ))}
+      </fieldset>
       {heading('data', 'groupData')}
       <fieldset class="setting-group">
         <legend>{t('dataMoveSection')}</legend>
@@ -582,7 +603,14 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
           onSaved={flashSaved}
         />
       )}
-      {diag && <DiagnosticsDialog onClose={() => setDiag(false)} />}
+      {diag && (
+        <DiagnosticsDialog
+          onClose={() => {
+            if (location.hash === '#diagnostics') history.replaceState(null, '', '#settings');
+            setDiag(false);
+          }}
+        />
+      )}
       {dialog === 'reset' && (
         <Confirm message={t('settingsResetConfirm')} confirmLabel={t('settingsResetConfirmBtn')} onCancel={() => setDialog(null)} onConfirm={() => void doReset()} />
       )}
