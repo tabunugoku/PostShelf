@@ -90,7 +90,7 @@
     .row { justify-content: space-between; }
     .brand { font-size: 27px; letter-spacing: -.055em; font-weight: 700; gap: 5px; }
     .brand img { width: 44px; margin-left: -5px; }
-    .icon { width: 21px; height: 21px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+    .icon { width: 21px; height: 21px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
     .hero {
       background: #362724 url(assets/sunset.jpg) 40% 50% / cover;
       position: relative;
@@ -343,10 +343,46 @@
 <body>
   <a class="skip" href="#main"><span class="ja">本文へ移動</span><span class="en">Skip to content</span></a>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <symbol id="arrow" viewBox="0 0 24 24"><path d="M12 3v18m-8-8 8 8 8-8"/></symbol>
-    <symbol id="auto" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8m-4-3v3"/></symbol>
-    <symbol id="dark" viewBox="0 0 24 24"><path d="M21 13A9 9 0 0 1 11 3a9.1 9.1 0 1 0 10 10Z"/></symbol>
-    <symbol id="light" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"/></symbol>
+    <!-- Keyline Icons (MIT) / assets/keyline-LICENSE.txt -->
+    <symbol id="arrow" viewBox="0 0 24 24">
+      <path d="M5 12.1229L11.5875 18.8261C11.8153 19.058 12.1847 19.058 12.4125 18.8261L19 12.1229M12 5V18.0587"/>
+    </symbol>
+    <symbol id="auto" viewBox="0 0 24 24">
+      <path d="M5 4H19C20.65685 4 22 5.34315 22 7V13C22 14.65685 20.65685 16 19 16H5C3.34315 16 2 14.65685 2 13V7C2 5.34315 3.34315 4 5 4ZM12 16V20M8 20H16"/>
+    </symbol>
+    <symbol id="dark" viewBox="0 0 24 24">
+      <path d="M21 12C21 16.9706 16.9706 21 12 21C7.0294 21 3 16.9706 3 12C3 7.0294 7.0294 3 12 3C9.9618 5.5477 10.1652 9.2206 12.4723 11.5277C14.7794 13.8348 18.4523 14.0382 21 12Z" fill="none"/>
+    </symbol>
+    <symbol id="light" viewBox="0 0 24 24">
+      <path d="M16.5 12C16.5 14.4854 14.4854 16.5 12 16.5C9.5147 16.5 7.5 14.4854 7.5 12C7.5 9.5147 9.5147 7.5 12 7.5C14.4854 7.5 16.5 9.5147 16.5 12ZM20.5 12L22 12M18.0104 18.0104L19.0711 19.0711M12 20.5L12 22M5.9896 18.0104L4.9289 19.0711M3.5 12L2 12M5.9896 5.9896L4.9289 4.9289M12 3.5L12 2M18.0104 5.9896L19.0711 4.9289" fill="none"/>
+    </symbol>
+    <symbol id="kl-play" viewBox="0 0 24 24">
+      <path d="M6 6C6 5.2291 6.4431 4.5268 7.1389 4.1949C7.8347 3.8629 8.6593 3.9605 9.2585 4.4456L17.6292 11.2228C17.8638 11.4127 18 11.6983 18 12C18 12.3017 17.8638 12.5873 17.6292 12.7772L9.2585 19.5544C8.6593 20.0395 7.8347 20.1371 7.1389 19.8051C6.4431 19.4732 6 18.7709 6 18Z"/>
+    </symbol>
+    <symbol id="kl-bookmark" viewBox="0 0 24 24">
+      <path d="M4 5C4 3.3431 5.3431 2 7 2L17 2C18.6569 2 20 3.3431 20 5L20 20.9983C20 21.7895 19.1248 22.2673 18.4592 21.8395L12.8111 18.8514C12.317 18.5338 11.683 18.5338 11.1889 18.8514L5.5408 21.8395C4.8752 22.2673 4 21.7895 4 20.9983Z"/>
+    </symbol>
+    <symbol id="kl-folder-plus" viewBox="0 0 24 24">
+      <path d="M10 20L6 20C4.3431 20 3 18.6569 3 17L3 7C3 5.3431 4.3431 4 6 4L8.6716 4C9.202 4 9.7107 4.2107 10.0858 4.5858L11.4142 5.9142C11.7893 6.2893 12.298 6.5 12.8284 6.5L18 6.5C19.6569 6.5 21 7.8431 21 9.5L21 10M18 14V20M15 17H21"/>
+    </symbol>
+    <symbol id="kl-folder-check" viewBox="0 0 24 24">
+      <path d="M10 20L6 20C4.3431 20 3 18.6569 3 17L3 7C3 5.3431 4.3431 4 6 4L8.6716 4C9.202 4 9.7107 4.2107 10.0858 4.5858L11.4142 5.9142C11.7893 6.2893 12.298 6.5 12.8284 6.5L18 6.5C19.6569 6.5 21 7.8431 21 9.5L21 10M15 17L17 19L21 15"/>
+    </symbol>
+    <symbol id="kl-briefcase" viewBox="0 0 24 24">
+      <path d="M8.25 6.5V6C8.25 4.3431 9.5931 3 11.25 3H12.75C14.4069 3 15.75 4.3431 15.75 6V6.5M2 10.5C6 12.75 18 12.75 22 10.5M9.5 12.1132V13.5C9.5 14.6046 10.3954 15.5 11.5 15.5H12.5C13.6046 15.5 14.5 14.6046 14.5 13.5V12.1132M5 6.5H19C20.6569 6.5 22 7.8431 22 9.5V18C22 19.6569 20.6569 21 19 21H5C3.3431 21 2 19.6569 2 18V9.5C2 7.8431 3.3431 6.5 5 6.5Z"/>
+    </symbol>
+    <symbol id="kl-camera" viewBox="0 0 24 24">
+      <path d="M2 9C2 7.3431 3.3431 6 5 6L7.5 6L8.7 4.4C8.8889 4.1482 9.1852 4 9.5 4L14.5 4C14.8148 4 15.1111 4.1482 15.3 4.4L16.5 6L19 6C20.6569 6 22 7.3431 22 9L22 17C22 18.6569 20.6569 20 19 20L5 20C3.3431 20 2 18.6569 2 17ZM15 13C15 14.6569 13.6569 16 12 16C10.3431 16 9 14.6569 9 13C9 11.3431 10.3431 10 12 10C13.6569 10 15 11.3431 15 13Z"/>
+    </symbol>
+    <symbol id="kl-folder" viewBox="0 0 24 24">
+      <path d="M3 7C3 5.3431 4.3431 4 6 4L8.6716 4C9.202 4 9.7107 4.2107 10.0858 4.5858L11.4142 5.9142C11.7893 6.2893 12.298 6.5 12.8284 6.5L18 6.5C19.6569 6.5 21 7.8431 21 9.5L21 17C21 18.6569 19.6569 20 18 20L6 20C4.3431 20 3 18.6569 3 17Z"/>
+    </symbol>
+    <symbol id="kl-copy" viewBox="0 0 24 24">
+      <path d="M15.8284 4C15.4046 2.8015 14.2714 2 13 2H5C3.34315 2 2 3.34315 2 5V13C2 14.2714 2.8015 15.4046 4 15.8284M11 8H19C20.65684 8 22 9.34316 22 11V19C22 20.65684 20.65684 22 19 22H11C9.34316 22 8 20.65684 8 19V11C8 9.34316 9.34316 8 11 8Z"/>
+    </symbol>
+    <symbol id="kl-x" viewBox="0 0 24 24">
+      <path d="M7 7L17 17M17 7L7 17"/>
+    </symbol>
   </svg>
   <main>
     <section class="hero" id="top">
@@ -376,7 +412,7 @@
               <svg class="icon"><use href="#arrow"/></svg>
             </a>
             <button id="play" aria-haspopup="dialog" aria-controls="film-dialog">
-              <span class="round"><svg width="16" height="18" viewBox="0 0 16 18"><path fill="white" d="M3 1q-2-1-2 1v14q0 2 2 1l12-7q1-1 0-2Z"/></svg></span>
+              <span class="round"><svg class="icon" style="color:white"><use href="#kl-play"/></svg></span>
               <span class="ja">動画を見る</span><span class="en">Watch the film</span><small>01:15</small>
             </button>
           </div>
@@ -416,27 +452,26 @@
           <div class="post-tools">
             <div class="summary" aria-live="polite"></div>
             <svg class="icon bookmark" aria-hidden="true" viewBox="0 0 24 24">
-              <path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-4Z"/>
+              <use href="#kl-bookmark"/>
             </svg>
             <button class="folder-trigger" aria-expanded="true" aria-controls="folder-list">
               <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
-                <path d="M11 19H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v3"/>
-                <path id="folder-state" d="m15 17 2 2 5-5"/>
+                <use id="folder-state" href="#kl-folder-check"/>
               </svg>
               <span class="ja">仕分け</span><span class="en">Folders</span>
             </button>
             <div class="folders panel" id="folder-list" role="group" aria-label="PostShelf">
               <div class="author"><img src="assets/logo.svg" alt=""><b>PostShelf</b></div>
               <label>
-                <svg class="icon" viewBox="0 0 24 24" stroke="#299ee9" style="color:#299ee9"><rect x="3" y="7" width="18" height="14" rx="3"/><path d="M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3M8 7v14m8-14v14"/></svg>
+                <svg class="icon" viewBox="0 0 24 24" stroke="#299ee9" style="color:#299ee9"><use href="#kl-briefcase"/></svg>
                 <span class="ja">旅行</span><span class="en">Travel</span><input type="checkbox" checked>
               </label>
               <label>
-                <svg class="icon" viewBox="0 0 24 24" style="color:#df832b"><path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="4"/></svg>
+                <svg class="icon" viewBox="0 0 24 24" style="color:#df832b"><use href="#kl-camera"/></svg>
                 <span class="ja">写真</span><span class="en">Photos</span><input type="checkbox" checked>
               </label>
               <label>
-                <svg class="icon" viewBox="0 0 24 24" style="color:#31ab81"><path d="M3 6h6l3 3h9v11H3Z"/></svg>
+                <svg class="icon" viewBox="0 0 24 24" style="color:#31ab81"><use href="#kl-folder"/></svg>
                 <span class="ja">資料</span><span class="en">Reference</span><input type="checkbox">
               </label>
             </div>
@@ -522,8 +557,7 @@
             <code id="url">chrome://extensions</code>
             <button id="copy">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                <rect x="8" y="8" width="13" height="13" rx="2"/>
-                <path d="M5 16a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2"/>
+                <use href="#kl-copy"/>
               </svg>
               <span class="ja">アドレスをコピー</span><span class="en">Copy address</span>
             </button>
@@ -609,7 +643,7 @@
     </p>
   </footer>
   <dialog id="film-dialog">
-    <button class="round" autofocus><svg class="icon"><path d="M4 4l13 13M4 17 17 4"/></svg></button>
+    <button class="round" autofocus><svg class="icon"><use href="#kl-x"/></svg></button>
     <video controls playsinline preload="none"></video>
     <div role="status" id="film-error" hidden>
       <span class="ja">動画を再生できませんでした。</span><span class="en">The video couldn’t play.</span>
@@ -697,7 +731,7 @@
     });
     function refreshFolders() {
       const selected = [...all('.folders input:checked')];
-      one('#folder-state').setAttribute('d', selected.length ? 'm15 17 2 2 5-5' : 'M15 17h7m-3.5-3.5v7');
+      one('#folder-state').setAttribute('href', selected.length ? '#kl-folder-check' : '#kl-folder-plus');
       const names = selected.map(input => input.parentElement.querySelector('.' + root.lang).textContent);
       if (!names.length) names.push(root.lang === 'ja' ? '未分類' : 'Unsorted');
       one('.summary').replaceChildren(...names.map(name => {

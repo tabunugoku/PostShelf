@@ -36,13 +36,13 @@ export const POPOVER_SHADOW = {
 export const EASE = 'cubic-bezier(.2,0,0,1)';
 /** CSS の --dur と共通の動きの時間 (ms) */
 export const DURATION_MS = 120;
-/** 管理画面と同じ Tabler check の線を描くローカルの mask */
+/** 管理画面と同じ Keyline check の線を描くローカルの mask */
 export const CHECK_MASK = 'url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 '
   + 'viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27white%27 stroke-width=%272%27 '
-  + 'stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M5 12l4 4L19 6%27/'
+  + 'stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M5 12L9.66667 17L19 7%27/'
   + '%3E%3C/svg%3E") center/contain no-repeat';
-/** 一部だけ選択されたフォルダの Tabler minus の線を描くローカルの mask */
+/** 一部だけ選択されたフォルダの Keyline minus の線を描くローカルの mask */
 export const MINUS_MASK = 'url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 '
   + 'viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27white%27 stroke-width=%272%27 '
-  + 'stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M5 12h14%27/'
+  + 'stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M5 12H19%27/'
   + '%3E%3C/svg%3E") center/contain no-repeat';

@@ -57,5 +57,6 @@ it('keeps nine controls on a dedicated row, scales only this row and uses the sh
   expect(more().style.borderStyle).toBe('dashed');
   const css = readFileSync('static/manager.css', 'utf8');
   expect(css).toContain('.menu-wide{min-width:min(300px,calc(100vw - 16px));max-width:min(340px,calc(100vw - 16px))}');
-  expect(readFileSync('node_modules/@tabler/icons-webfont/dist/tabler-icons.min.css', 'utf8')).toContain('.ti-dots:before');
+  const icons = JSON.parse(readFileSync('vendor/keyline/stroke.json', 'utf8'));
+  expect(icons['ti-dots'].name).toBe('more-horizontal');
 });

@@ -1,8 +1,9 @@
 // npm run release:check — typecheck / test / build / package と、リリース前の機械的な確認
 import { execSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { keylineCss } from '../build.mjs';
 import {
-  LOCALES, checkCssFontsInZip, checkKeyId, checkLocales, checkManifestFilesInZip, checkMcpVersion, checkNativeMessaging,
+  LOCALES, checkKeyId, checkLocales, checkManifestFilesInZip, checkMcpVersion, checkNativeMessaging,
   checkNoRemoteCode, checkPermissions, checkReleaseNotes, checkVersion, listZip, readJson,
 } from './checks.mjs';
 
@@ -46,8 +47,8 @@ const results = [
   ['Native Messaging の connectNative は background.js の com.tabunugoku.postshelf だけ (src も同じ決まりで確かめる)', checkNativeMessaging('dist', 'src')],
   ['manifest が指すファイルがすべて zip に入っている', checkManifestFilesInZip(manifest, listZip(readFileSync(zipPath)))],
   [
-    'アイコンの CSS が指すフォントがすべて zip に入っている',
-    checkCssFontsInZip(readFileSync('dist/icons/tabler-icons.min.css', 'utf8'), listZip(readFileSync(zipPath))),
+    '使用する Keyline アイコンをすべて CSS に埋め込んでいる',
+    readFileSync('dist/icons/keyline.css', 'utf8') === keylineCss() ? [] : ['icons/keyline.css がビルド結果と一致しません'],
   ],
   ['key から求めた拡張機能 ID が docs/INSTALL.md と同じ', checkKeyId(manifest, readFileSync('docs/INSTALL.md', 'utf8'))],
 ];

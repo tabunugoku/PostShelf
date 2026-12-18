@@ -46,8 +46,7 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "icons/tabler-icons.min.css",
-        "icons/fonts/*"
+        "icons/keyline.css"
       ],
       "matches": [
         "https://x.com/*",

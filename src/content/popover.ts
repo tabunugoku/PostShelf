@@ -178,7 +178,7 @@ function ensureWrapStyle(): void {
   document.head.append(s);
 }
 
-/** ポップオーバーのアイコン用に、同梱の Tabler Icons CSS を 1 度だけ読み込む (拡張内ファイル。外部通信なし) */
+/** ポップオーバーのアイコン用に、同梱の Keyline Icons CSS を 1 度だけ読み込む (拡張内ファイル。外部通信なし) */
 export function ensureIconCss(): void {
   ensureWrapStyle();
   if (document.getElementById('postshelf-icons')) return;
@@ -187,7 +187,7 @@ export function ensureIconCss(): void {
   link.rel = 'stylesheet';
   let href = '';
   try {
-    href = chrome.runtime?.getURL?.('icons/tabler-icons.min.css') ?? '';
+    href = chrome.runtime?.getURL?.('icons/keyline.css') ?? '';
   } catch {
     return;
   }

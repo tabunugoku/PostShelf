@@ -93,5 +93,6 @@ it('has the exact Select all translations in every locale', () => {
   for (const [locale, message] of Object.entries(labels)) {
     expect(JSON.parse(readFileSync(`static/_locales/${locale}/messages.json`, 'utf8')).selectAll).toEqual({ message });
   }
-  expect(readFileSync('node_modules/@tabler/icons-webfont/dist/tabler-icons.min.css', 'utf8')).toContain('.ti-checks:before');
+  const icons = JSON.parse(readFileSync('vendor/keyline/stroke.json', 'utf8'));
+  expect(icons['ti-checks'].name).toBe('double-check');
 });

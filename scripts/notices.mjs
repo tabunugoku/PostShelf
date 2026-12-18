@@ -3,7 +3,6 @@ import { readJson } from './checks.mjs';
 
 const components = [
   ['Preact', 'preact'],
-  ['Tabler Icons (webfont, outline)', '@tabler/icons-webfont'],
 ];
 
 /** 配布物にはロックファイルへのリンクを残さず、実際に同梱する版を載せる。 */

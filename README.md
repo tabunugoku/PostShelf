@@ -1,5 +1,9 @@
 # PostShelf
 
+[![Latest release](https://img.shields.io/github/v/release/tabunugoku/PostShelf?style=flat-square&color=087fc4)](https://github.com/tabunugoku/PostShelf/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/tabunugoku/PostShelf/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/tabunugoku/PostShelf/actions/workflows/ci.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-526675?style=flat-square)](LICENSE)
+
 A Chrome extension (Manifest V3) that lets you sort your X (formerly Twitter) bookmarks into your own folders. It works with a free account. Your data stays on your computer.
 
 **Website:** https://tabunugoku.github.io/PostShelf/ · **Download:** [Releases](https://github.com/tabunugoku/PostShelf/releases) · **License:** MIT
@@ -99,7 +103,7 @@ No artifact is produced when tests or the type check fail. Artifacts are kept fo
 - `src/shared`: models / storage (the only place that touches `chrome.storage`) / selectors (X DOM selectors) / strings (UI text)
 - `src/content`: the post buttons and popover, snapshot extraction, collecting from the bookmarks page
 - `src/manager`, `src/popup`: Preact UI
-- Icons are bundled locally from Tabler Icons
+- [Keyline Icons](https://keylineicons.com/) and the GitHub mark from [Octicons](https://github.com/primer/octicons) are bundled locally
 
 ### Keeping up with changes on X
 
@@ -227,7 +231,7 @@ GitHub Actions が push / PR ごとにビルドし、`dist/` を zip にして�
 - `src/shared`: models / storage (chrome.storage はここだけ) / selectors (X の DOM セレクタ) / strings (UI 文言)
 - `src/content`: ポストのボタンとポップオーバー、スナップショット抽出、ブックマーク画面の収集
 - `src/manager`, `src/popup`: Preact UI
-- アイコンは Tabler Icons をローカル同梱
+- [Keyline Icons](https://keylineicons.com/) と [Octicons](https://github.com/primer/octicons) の GitHub マークをローカル同梱
 
 ### X の仕様変更への備え
 
