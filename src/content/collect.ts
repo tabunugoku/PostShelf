@@ -204,7 +204,7 @@ export const watchCollectData = (): (() => void) => {
     onDataChanged(() => {
       dropSavedCache();
       void refreshCollectButton().catch(() => {});
-    }),
+    }, 'ignore'),
     subscribeAccount(() => {
       dropSavedCache();
       void refreshCollectButton().catch(() => {});

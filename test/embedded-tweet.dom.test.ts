@@ -8,6 +8,16 @@ import { collectorWorld, loadFixture, markLoaded } from './collector-helpers';
 
 afterEach(() => vi.restoreAllMocks());
 
+it('本体の動画リンク直下にあるサムネイルだけを動画として扱う', () => {
+  loadFixture('video-thumbnail.html');
+  expect(collectVisible()[0].snapshot).toMatchObject({
+    hasVideo: true,
+    videoPoster: 'https://pbs.twimg.com/amplify_video_thumb/302/img/sample.jpg',
+  });
+  document.querySelector<HTMLAnchorElement>('[data-engagement-action]')!.href = '/sample/status/303/video/1';
+  expect(collectVisible()[0].snapshot.hasVideo).toBe(false);
+});
+
 beforeEach(() => {
   installChromeMock();
   setAccountScope('me');

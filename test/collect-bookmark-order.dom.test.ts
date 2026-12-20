@@ -2,6 +2,7 @@ import { beforeEach, expect, it } from 'vitest';
 import { handleStorageOp } from '../src/background/storageOps';
 import { collectVisible } from '../src/content/collect';
 import type { Bookmark } from '../src/shared/models';
+import { COLLECT_BATCH_SIZE } from '../src/shared/ordering';
 import { queryBookmarks } from '../src/shared/query';
 import { addCollected, listBookmarks, setAccountScope } from '../src/shared/storage';
 import { installChromeMock } from './chrome-mock';
@@ -28,6 +29,22 @@ async function collect() {
 beforeEach(() => {
   setAccountScope('me');
   loadFixture('bookmark-order.html');
+});
+
+it('先頭が新規でも直後の未分類の逆転を補正する', async () => {
+  seedBookmarks(installChromeMock(), previous.slice(1));
+  expect((await collect())?.imported).toBe(1);
+  expect((await savedOrder()).map((b) => b.tweetId)).toEqual(ids);
+});
+
+it('先頭の新規分を既存の補正件数に含めない', async () => {
+  const old = Array.from({ length: COLLECT_BATCH_SIZE }, (_, i) => ({
+    ...previous[0], tweetId: String(200 + i), savedAt: 100 + i,
+  }));
+  seedBookmarks(installChromeMock(), old);
+  const items = [previous[0], ...old].map(({ tweetId, snapshot }, listIndex) => ({ tweetId, snapshot, listIndex }));
+  await addCollected(items, 1000);
+  expect((await savedOrder()).map((b) => b.tweetId)).toEqual(items.map((item) => item.tweetId));
 });
 
 it('保存済みの行が DOM で先に出ても、新しい 5 件を X の先頭順で保存する', async () => {

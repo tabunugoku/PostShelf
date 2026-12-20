@@ -221,7 +221,7 @@ function watchShared(): void {
   unwatchShared = onDataChanged(() => {
     dropShared();
     for (const subscriber of sharedSubscribers) subscriber();
-  });
+  }, 'ignore');
 }
 async function loadShared(): Promise<Shared> {
   const account = getCurrentAccount()!.id;

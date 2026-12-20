@@ -60,7 +60,14 @@ export function detectAccount(root: ParentNode = document): DetectedAccount | nu
   if (!validHandle(handle)) return null;
   // @ と名前の間にコメントが入るため、テキストノード単位で読まない。
   const labels = queryAllFirst(menu, 'menuHandle').els;
-  if (labels.length !== 1 || labels[0].textContent?.trim().toLowerCase() !== '@' + accountIdOf(handle)) return null;
+  if (!labels.length) {
+    // 狭幅で文字列が省略される場合（実機未確認）も、画像だけで保存先を決めない。
+    const nav = closestFirst(menu, 'accountNav')?.el;
+    const links = nav && queryAllFirst(nav, 'profileLink').els;
+    if (links?.length !== 1 || links[0].getAttribute('href')?.toLowerCase() !== '/' + accountIdOf(handle)) return null;
+  } else if (labels.length !== 1 || labels[0].textContent?.trim().toLowerCase() !== '@' + accountIdOf(handle)) {
+    return null;
+  }
   return readAccount(menu, handle);
 }
 

@@ -153,7 +153,7 @@ export function defaultDeps(): CollectDeps {
     accountId: () => getCurrentAccount()?.id ?? null,
     subscribeAccount: (cb) => subscribeAccount(cb),
     savedIds: (accountId) => getSavedIds(accountId),
-    onDataChanged: (cb) => onDataChanged(cb),
+    onDataChanged: (cb) => onDataChanged(cb, 'ignore'),
     loadRun: () => getCollectRun(),
     addCollected: (seq, startedAt, accountId) => addCollected(seq, startedAt, accountId),
     fillMissing,

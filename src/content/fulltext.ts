@@ -5,6 +5,7 @@
  * 読むのは、いま見ている画面の DOM だけ。保存されていないポストは保存しない。
  */
 import { bookmarkKey } from '../shared/models';
+import { queryOwn } from '../shared/selectors';
 import { fillMissing, refreshFullText, repairCollected } from '../shared/storage';
 import { getCurrentAccount } from './account';
 import { findArticle } from './messages';
@@ -75,6 +76,10 @@ export async function updateFromStatusPage(): Promise<boolean> {
     return false;
   }
   const article = findArticle(id);
+  // 画像だけの保存分では遅れて表示される本文だけを待ち、描画のたびの画像・引用の再解析を省く。
+  if (article && filled.has(key) && emptyText.has(key) && !queryOwn(article, 'tweetText')?.el.textContent?.trim()) {
+    return false;
+  }
   const ex = article ? extractTweet(article) : null;
   const nextPendingKey = ex && hasPending(ex)
     ? `${key}:${!!ex.avatarPending}:${!!ex.mediaPending}:${!!ex.quoteAvatarPending}`

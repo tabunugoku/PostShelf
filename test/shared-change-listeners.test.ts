@@ -20,6 +20,29 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+it('補完だけなら差分を通知し、新規や仕分けが混ざれば一覧を更新する', async () => {
+  const all = vi.fn();
+  const reload = vi.fn();
+  const patch = vi.fn();
+  const off = [onDataChanged(all), onDataChanged(reload, 'ignore'), onDataChanged(vi.fn(), patch)];
+  const snapshot = { author: '見本', handle: '@sample', url: 'https://x.com/sample/status/1', text: '', media: [] };
+  const saved = { accountId: 'me', tweetId: '1', folderIds: ['inbox'], savedAt: 1, snapshot };
+  data['bm:me:1'] = saved;
+  try {
+    await chrome.storage.local.set({ 'bm:me:1': { ...saved, snapshot: { ...snapshot, text: '補完' } } });
+    expect(all).toHaveBeenCalledOnce();
+    expect(reload).not.toHaveBeenCalled();
+    expect(patch).toHaveBeenCalledWith([expect.objectContaining({ accountId: 'me', tweetId: '1' })]);
+    await chrome.storage.local.set({ 'bm:me:1': saved, 'bm:me:2': { ...saved, tweetId: '2' } });
+    await chrome.storage.local.set({ 'bm:me:1': { ...saved, folderIds: ['sample'] } });
+    await chrome.storage.local.remove('bm:me:1');
+    expect(reload).toHaveBeenCalledTimes(3);
+    expect(patch).toHaveBeenCalledOnce();
+  } finally {
+    off.forEach((unsubscribe) => unsubscribe());
+  }
+});
+
 it('設定の購読者が何人いても、storage.onChanged のリスナーは 1 本で、最後の解除で外す', async () => {
   const add = vi.spyOn(chrome.storage.onChanged, 'addListener');
   const remove = vi.spyOn(chrome.storage.onChanged, 'removeListener');

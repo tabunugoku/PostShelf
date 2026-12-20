@@ -50,11 +50,17 @@ const postBody = 'div[dir="auto"].whitespace-pre-wrap.letterforms-chirp.wrap-any
   + ':not(form *, [data-composer] *, [aria-hidden="true"], [hidden])';
 const postTextSpans = ['div[lang]', postBody].map((body) => body + ' > span[id$="-text"]');
 const engagementText = postTextSpans.join(', ');
+const accountTrigger = 'button[data-slot="xds-menu-trigger"][aria-haspopup="menu"]'
+  + ':not(article *, main *, [data-slot="xds-dock"] *, [role="dialog"] *):has(.x-avatar img[alt^="@"])';
+const videoThumbs = [
+  'img[src^="https://pbs.twimg.com/amplify_video_thumb/"]',
+  'img[src^="https://pbs.twimg.com/ext_tw_video_thumb/"]',
+] as const;
 
 export const CANDIDATES = {
-  // 2 番目: X の article は role="article" を持つ (推測)
-  tweet: ['article[data-testid="tweet"]', 'article[role="article"]', engagementArticle],
-  tweetText: ['[data-testid="tweetText"]', engagementText, 'div[lang], ' + postBody],
+  // 広告の article や本文の前にある別の言語表示より、新しい X の目印を優先する。
+  tweet: ['article[data-testid="tweet"]', engagementArticle, 'article[role="article"]'],
+  tweetText: ['[data-testid="tweetText"]', engagementText, postBody, 'div[lang]'],
   // 2 番目: 投稿者名のリンクは「/status/ を含まない、先頭が / のリンク」(推測)
   userName: [
     '[data-testid="User-Name"]',
@@ -76,10 +82,7 @@ export const CANDIDATES = {
   ],
   embeddedAuthor: ['.x-middot-group div[dir="auto"]'],
   embeddedAvatar: ['.x-avatar img[alt^="@"]'],
-  embeddedPoster: [
-    'img[src^="https://pbs.twimg.com/amplify_video_thumb/"]',
-    'img[src^="https://pbs.twimg.com/ext_tw_video_thumb/"]',
-  ],
+  embeddedPoster: videoThumbs,
   // 引用内の写真リンクからだけ、引用元の ID を読む (time は a に包まれない)。
   quotePhotoLink: ['a[href*="/status/"][href*="/photo/"]'],
   // 引用内のアバターの入れ物 (data-testid にハンドルが入る)。ハンドルは handleFromAvatarTestId で読む
@@ -100,6 +103,8 @@ export const CANDIDATES = {
   nameText: ['span'],
   // 新しい X では表示名と @ハンドルが別のリンク。返信欄は除く。
   displayName: ['a[href^="/"]:not(form *, [data-composer] *) > div.font-semibold[dir="auto"]'],
+  plainDisplayName: ['a[href^="/"]:not(form *, [data-composer] *, .letterforms-chirp *) > div[dir="auto"]'],
+  editedTime: ['a[href$="/history"] > time:not([datetime])'],
   pageUrl: ['meta[property="og:url"]'],
   publishedTime: ['meta[property="article:published_time"]'],
   bodyLink: ['a[href]'],
@@ -115,8 +120,12 @@ export const CANDIDATES = {
   accountLabel: ['span,div'],
   // 新しいアカウントメニュー。ポスト内の投稿者メニューを除き、アバターとハンドルを照合する。
   accountMenu: [
-    'button[data-slot="xds-menu-trigger"][aria-haspopup="menu"]:not(article *, main *):has(.x-avatar img[alt^="@"])',
+    '[data-app-frame-nav] ' + accountTrigger,
+    'header[role="banner"] ' + accountTrigger,
+    accountTrigger,
   ],
+  accountNav: ['[data-app-frame-nav]'],
+  profileLink: ['nav a[href^="/"]:has([data-icon="icon-person"], [data-icon="icon-person-fill"])'],
   menuAvatar: ['.x-avatar img[alt^="@"]'],
   menuHandle: ['span[dir="ltr"]'],
   // 診断 (health.ts) 用: ポストへのリンクに包まれた time。tweet の容器が読めないときに、ポストらしい DOM かを見る
@@ -126,6 +135,11 @@ export const CANDIDATES = {
   photoLink: ['a[href*="/photo/"]'],
   // 以下は実機未確認の推測。動画は videoPlayer か video 要素
   video: ['[data-testid="videoPlayer"], [data-testid="videoComponent"]', 'video'],
+  // 本体がサムネイルだけの場合は実機未確認。外部カードのプレビューと区別できる動画リンクに限る。
+  videoThumbnail: [
+    'a[data-engagement-action="media"][href^="/"][href*="/status/"][href*="/video/"] > :is('
+      + videoThumbs.join(', ') + ')',
+  ],
   // 動画のサムネイル (poster 属性)。実機未確認の推測
   videoPoster: ['[data-testid="videoPlayer"] video[poster]', 'video[poster]'],
   // 長いポストのたたみ (「さらに表示」)。本文の後ろのボタンで、たたまれたポストにだけある (2026-10 の実機観測)。
@@ -164,7 +178,7 @@ export function usesEngagementLayout(tweetIndex: number): boolean {
   return CANDIDATES.tweet[tweetIndex] === engagementArticle;
 }
 
-/** 汎用の div[lang] は新しい X の本文とも同じ候補に入るため、実際の要素まで確かめる。 */
+/** 新しい X で確認した候補と汎用の代替候補を区別する。 */
 export function isEngagementMatch(key: SelKey, found: Found): boolean {
   const selector = CANDIDATES[key][found.index];
   switch (key) {
@@ -172,7 +186,7 @@ export function isEngagementMatch(key: SelKey, found: Found): boolean {
     case 'bookmarkButton': return selector === bookmarkToggle;
     case 'actionGroup': return selector === engagementButton;
     case 'time': return selector === postTimeLink || selector === detailTimeLink;
-    case 'tweetText': return selector === engagementText || found.el.matches(postBody);
+    case 'tweetText': return selector === engagementText || selector === postBody;
     default: return false;
   }
 }

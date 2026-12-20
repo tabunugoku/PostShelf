@@ -1851,13 +1851,17 @@ export function missingFields(saved: FillView, incoming: FillView): Partial<Snap
   return Object.keys(patch).length ? patch : null;
 }
 
+function fillViewOf(snapshot: Snapshot): FillView {
+  const { author, handle, avatar, media, hasVideo, hasLink, videoPoster, createdAt, quote } = snapshot;
+  return { author, handle, avatar, media, hasVideo, hasLink, videoPoster, createdAt, quote };
+}
+
 /** 画面側の判定用に、保存済みポストの補う対象の項目だけを返す (snapshot 全体は運ばない) */
 export async function getFillViews(accountId: string = scope): Promise<Map<string, FillView>> {
   const views = new Map<string, FillView>();
   for (const b of Object.values(await readMap(accountId))) {
     if (b.accountId !== accountId) continue;
-    const { author, handle, avatar, media, hasVideo, hasLink, videoPoster, createdAt, quote } = b.snapshot;
-    views.set(b.tweetId, { author, handle, avatar, media, hasVideo, hasLink, videoPoster, createdAt, quote });
+    views.set(b.tweetId, fillViewOf(b.snapshot));
   }
   return views;
 }
@@ -1954,10 +1958,15 @@ type CollectedItem = { tweetId: string; snapshot?: Bookmark['snapshot']; listInd
 /** X の先頭から位置を照合できた最初の一括保存分で、逆転した未分類の保存順だけを直す。 */
 function repairInboxOrder(items: CollectedItem[], map: BookmarkMap, accountId: string): boolean {
   const head: string[] = [];
+  const seen = new Set<string>();
   for (const item of items) {
-    if (head.length >= COLLECT_BATCH_SIZE || item.listIndex !== head.length) break;
+    if (head.length >= COLLECT_BATCH_SIZE || item.listIndex !== seen.size) break;
     const key = bookmarkKey(accountId, item.tweetId);
-    if (!map[key] || map[key].archived || head.includes(key)) break;
+    if (seen.has(key) || map[key]?.archived) break;
+    seen.add(key);
+    // 先頭の新規分は補正後に日時を割り当てる。欠番や保存済みの間の新規行はまたがない。
+    if (!map[key] && !head.length && item.snapshot) continue;
+    if (!map[key]) break;
     head.push(key);
   }
   let changed = false;
@@ -1979,7 +1988,7 @@ function repairInboxOrder(items: CollectedItem[], map: BookmarkMap, accountId: s
  *
  * items は x.com の一覧の並び (上から下 = 新しい追加順) のまま渡す。savedAt は取り込んだ時刻ではなく、
  * 一覧での位置から決めるので (src/shared/ordering.ts)、「保存が新しい順」が x.com のブックマークの並びと一致する。
- * 取り込み済みのポストは、並びの基準 (すぐ上・すぐ下) として使うだけで、変更しない。
+ * 取り込み済みのポストは位置を確認できた先頭側の未分類だけ補正し、並びの基準にする。
  * @param startedAt 取り込みの開始時刻 (いちばん上の区間の基準)
  */
 export function addCollected(
@@ -2068,11 +2077,29 @@ export interface DataChange {
 }
 
 type DataChangeListener = (change: DataChange) => void;
+type SnapshotListener = 'ignore' | ((updates: readonly { accountId: string; tweetId: string; view: FillView }[]) => void);
+
+// 作成・削除・仕分けが一件でも混ざれば通常の変更通知に戻す。補完と他タブの操作を時間で区別しない。
+function snapshotUpdates(change: DataChange, changes: Record<string, chrome.storage.StorageChange>) {
+  if (change.folders || change.accounts || change.bookmarkKeys.length > 100) return null;
+  const updates = [];
+  for (const key of change.bookmarkKeys) {
+    const { oldValue: before, newValue: after } = changes['bm:' + key];
+    if (!validBookmark(before) || !validBookmark(after)
+      || before.accountId !== after.accountId || before.tweetId !== after.tweetId
+      || bookmarkKey(after.accountId, after.tweetId) !== key
+      || before.savedAt !== after.savedAt || before.archived !== after.archived
+      || before.folderIds.length !== after.folderIds.length
+      || before.folderIds.some((id, i) => id !== after.folderIds[i])) return null;
+    updates.push({ accountId: after.accountId, tweetId: after.tweetId, view: fillViewOf(after.snapshot) });
+  }
+  return updates;
+}
 
 /** データの変更の購読者と、それらが共有する 1 本の storage.onChanged のリスナー */
 interface DataChannel {
   events: typeof chrome.storage.onChanged;
-  subscribers: Set<{ cb: DataChangeListener }>;
+  subscribers: Set<{ cb: DataChangeListener; snapshots?: SnapshotListener }>;
   listener: (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
 }
 /** storage.onChanged ごとの窓口。chrome が A → B → A と入れ替わっても、A のリスナーを二重に付けない */
@@ -2100,8 +2127,16 @@ function dataChannelOf(events: typeof chrome.storage.onChanged): DataChannel {
     if (!change) return;
     // 通知の中で読み出す購読者がいるので、これまでどおり同期で呼ぶ。1 人の失敗で、ほかの購読者を止めない
     let failure: { error: unknown } | undefined;
+    let updates: ReturnType<typeof snapshotUpdates> | undefined;
     for (const subscriber of [...subscribers]) {
       try {
+        if (subscriber.snapshots) {
+          if (updates === undefined) updates = snapshotUpdates(change, changes);
+          if (updates) {
+            if (subscriber.snapshots !== 'ignore') subscriber.snapshots(updates);
+            continue;
+          }
+        }
         subscriber.cb(change);
       } catch (error) {
         failure ??= { error };
@@ -2116,13 +2151,13 @@ function dataChannelOf(events: typeof chrome.storage.onChanged): DataChannel {
 
 /**
  * フォルダ/ブックマーク/アカウントが変わったら、変更の概要とともに呼ばれる (別タブ・manager からの変更も拾う)。解除関数を返す。
- * 概要の配列は購読者の間で共有するので、書き換えない
+ * 概要と補完の差分は購読者間で共有するので、配列も中身も書き換えない。
  */
-export function onDataChangedDetail(cb: DataChangeListener): () => void {
+export function onDataChangedDetail(cb: DataChangeListener, snapshots?: SnapshotListener): () => void {
   const events = chrome.storage.onChanged;
   if (!events) return () => {};
   const channel = dataChannelOf(events);
-  const entry = { cb };
+  const entry = { cb, snapshots };
   // 最初の購読者でリスナーを付け、最後の購読者が抜けたら外す
   if (channel.subscribers.size === 0) events.addListener(channel.listener as never);
   channel.subscribers.add(entry);
@@ -2132,9 +2167,9 @@ export function onDataChangedDetail(cb: DataChangeListener): () => void {
   };
 }
 
-/** フォルダ/ブックマーク/アカウントが変わったら呼ばれる (別タブ・manager からの変更も拾う)。解除関数を返す */
-export function onDataChanged(cb: () => void): () => void {
-  return onDataChangedDetail(() => cb());
+/** 保存データの変更を購読する。補完のみの通知は省略または共有の差分（変更不可）で受け取れる。 */
+export function onDataChanged(cb: () => void, snapshots?: SnapshotListener): () => void {
+  return onDataChangedDetail(() => cb(), snapshots);
 }
 
 // ---- Bulk operations (manager) ----

@@ -2,6 +2,7 @@ import { beforeEach, expect, it } from 'vitest';
 import { resetAccount, setCurrentAccount } from '../src/content/account';
 import { collectVisible } from '../src/content/collect';
 import { updateFromStatusPage } from '../src/content/fulltext';
+import { inspect } from '../src/content/health';
 import { getBookmark, setAccountScope, setBookmarkFolders } from '../src/shared/storage';
 import { installChromeMock } from './chrome-mock';
 import { collectorWorld, loadFixture } from './collector-helpers';
@@ -10,6 +11,19 @@ beforeEach(() => {
   installChromeMock();
   setAccountScope('me');
   loadFixture('translated-engagement.html');
+});
+
+it('汎用の記事や言語指定が混ざっても翻訳本文を優先する', () => {
+  document.body.insertAdjacentHTML('afterbegin', '<article role="article"></article>');
+  document.querySelector('article:last-of-type')!.insertAdjacentHTML('afterbegin', '<div lang="ja">広告</div>');
+  expect(inspect()).toMatchObject({ state: 'ok', articles: 1 });
+  expect(collectVisible()[0].snapshot.text).toBe('架空の#Sample 翻訳文');
+});
+
+it('編集時刻と太字指定のない表示名を読み取る', () => {
+  document.querySelector('article')!.insertAdjacentHTML('afterbegin',
+    '<a href="/sample_author"><div dir="auto"></div><div dir="auto">@sample_author</div></a>');
+  expect(collectVisible()[0]).toMatchObject({ inlineTimeLink: true, snapshot: { author: '見本' } });
 });
 
 it('翻訳文とハッシュタグを保存し、評価欄の文字を含めない', async () => {
@@ -50,14 +64,22 @@ it.each(['', '保存済みの本文'])('再取り込みでは空欄だけを補�
   expect(saved?.snapshot.segments).toEqual(text ? undefined : post.snapshot.segments);
 });
 
-it('保存済みの個別ページで後から表示された翻訳文を補う', async () => {
+it.each(['image', 'original'])('個別ページで後から表示された翻訳文を補う (%s)', async (mode) => {
   resetAccount();
-  setCurrentAccount({ id: 'me', handle: 'me', lastSeenAt: 0 });
+  setCurrentAccount({ id: mode, handle: mode, lastSeenAt: 0 });
+  setAccountScope(mode);
   history.pushState(null, '', '/sample_author/status/301');
   const [post] = collectVisible();
   await setBookmarkFolders('301', [], { ...post.snapshot, text: '', translated: undefined, segments: undefined });
   document.querySelectorAll('.rating, .band').forEach((el) => el.remove());
-  document.querySelector('.text-lead')!.textContent = '表示切り替え前';
+  if (mode === 'image') {
+    document.querySelector('.text-lead')!.remove();
+    document.querySelector('article')!.insertAdjacentHTML('beforeend',
+      '<a href="/sample_author/status/301/photo/1"><img src="https://pbs.twimg.com/media/sample.jpg"></a>');
+  } else {
+    document.querySelector('.text-lead')!.textContent = '表示切り替え前';
+  }
+  await updateFromStatusPage();
   await updateFromStatusPage();
   loadFixture('translated-engagement.html');
   await updateFromStatusPage();

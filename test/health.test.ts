@@ -34,13 +34,13 @@ afterEach(() => {
 });
 
 describe('queryFirst reports which candidate matched', () => {
-  it('first candidate = index 0, structural fallback = index 1', () => {
+  it('従来の目印を優先し、新しい X の目印の後で汎用候補を使う', () => {
     document.body.innerHTML = NORMAL;
     expect(queryFirst(document, 'tweet')!.index).toBe(0);
     document.body.innerHTML = DEGRADED;
-    expect(queryFirst(document, 'tweet')!.index).toBe(1);
+    expect(queryFirst(document, 'tweet')!.index).toBe(2);
     expect(queryFirst(document, 'userName')!.index).toBe(1);
-    expect(queryFirst(document, 'tweetText')!.index).toBe(2);
+    expect(queryFirst(document, 'tweetText')!.index).toBe(3);
     expect(queryFirst(document, 'bookmarkButton')!.index).toBe(0);
     expect(queryFirst(document, 'removeBookmark')).toBeNull();
   });

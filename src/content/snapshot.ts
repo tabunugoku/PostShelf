@@ -7,10 +7,12 @@ import {
   quoteTranslationState,
   hasTranslationBand,
   findQuote,
+  isEngagementMatch,
   ownPostLink,
   queryAllFirst,
   queryAllInQuote,
   queryAllOwn,
+  selfOrDescendant,
   queryFirst,
   queryFirstInQuote,
   queryOwn,
@@ -56,7 +58,7 @@ export interface Extracted {
   legacyText?: string;
   /** 旧版の誤判定を再取り込みで直すための印。保存しない。 */
   quoteAuthorBadge?: true;
-  /** 時刻リンク自体が時刻表示になっている新しい操作列。待ち時間の判定だけに使う。 */
+  /** 新しい操作列の時刻リンクまたは編集時刻。待ち時間の判定だけに使う。 */
   inlineTimeLink?: true;
   /** DOM のメディアがまだ読めない印。snapshot には含めず、保存しない。 */
   mediaPending?: true;
@@ -173,7 +175,14 @@ export function extractTweet(article: Element): Extracted | null {
   const displayName = queryAllOwn(article, 'displayName').els.find((el) =>
     el.parentElement?.getAttribute('href')?.toLowerCase() === '/' + lowerHandle)?.textContent?.trim();
   const nameEl = displayName ? undefined : queryOwn(article, 'userName')?.el;
-  const author = displayName
+  const plainName = nameEl && nameEl.textContent?.trim().toLowerCase() === '@' + lowerHandle
+    ? queryAllOwn(article, 'plainDisplayName').els.find((el) => {
+      const name = el.textContent?.trim();
+      return name && name.toLowerCase() !== '@' + lowerHandle
+        && el.parentElement?.getAttribute('href')?.toLowerCase() === '/' + lowerHandle;
+    })?.textContent?.trim()
+    : undefined;
+  const author = displayName || plainName
     || (nameEl ? queryFirst(nameEl, 'nameText')?.el.textContent?.trim() : '') || handle;
   const textEl = queryOwn(article, 'tweetText')?.el;
   const text = textEl?.textContent?.trim() ?? '';
@@ -192,8 +201,14 @@ export function extractTweet(article: Element): Extracted | null {
   // 外部リンク: リンクカード、または本文中の t.co 等の外部 URL (メンション/ハッシュタグ/ポスト間リンクは除く)。推測 (実機未確認)
   const bodyLinks = (textEl ? queryAllFirst(textEl, 'bodyLink').els : []).some((a) => /^https?:\/\//i.test(a.getAttribute('href') ?? ''));
   const hasLink = !!queryOwn(article, 'linkCard') || bodyLinks;
-  const hasVideo = !!queryOwn(article, 'video');
-  const videoPoster = hasVideo ? httpsPoster(queryOwn(article, 'videoPoster')?.el.getAttribute('poster')) : undefined;
+  const video = queryOwn(article, 'video')?.el;
+  const videoPath = '/' + handle + '/status/' + tweetId + '/video/';
+  const thumb = video ? undefined : queryOwn(article, 'videoThumbnail')?.el;
+  const ownThumb = thumb?.parentElement?.getAttribute('href')?.startsWith(videoPath) ? thumb : undefined;
+  const hasVideo = !!video || !!ownThumb;
+  const videoPoster = video
+    ? httpsPoster(queryOwn(article, 'videoPoster')?.el.getAttribute('poster'))
+    : httpsPoster(ownThumb?.getAttribute('src'));
 
   // 自動翻訳後に出る「この翻訳を評価」のボタンを、翻訳済みの目印にする。実機で確認した範囲の推測。
   const translated = !!queryOwn(article, 'translationVote') || !!(textEl && hasTranslationBand(textEl));
@@ -210,13 +225,15 @@ export function extractTweet(article: Element): Extracted | null {
   // 写真リンク自体が後から DOM に入る画像だけのポストを想定 (原因・DOM 構造は実機未確認の推測)。
   // 投票だけや削除済みなど、本当に本文も添付内容も無い表示でも、最大 8 秒で打ち切り保存は止まらない。
   const emptyPending = !text && !media.length && !hasVideo && !hasLink && !quote;
+  const editedBookmark = time && selfOrDescendant(time, 'editedTime') && queryOwn(article, 'bookmarkButton');
+  const inlineTimeLink = time === link || (editedBookmark && isEngagementMatch('bookmarkButton', editedBookmark));
   // img 自体が後から DOM に入る可能性も待つ (原因・DOM 構造は実機未確認の推測)。
   // 広告や削除・非表示など、元からアイコンが無い表示も、1 ポストあたり最大 8 秒で打ち切り保存は止まらない。
   return {
     tweetId,
     ...(legacyText ? { legacyText } : {}),
     ...(quoteAuthorBadge ? { quoteAuthorBadge } : {}),
-    ...(time === link ? { inlineTimeLink: true as const } : {}),
+    ...(inlineTimeLink ? { inlineTimeLink: true as const } : {}),
     ...(!imageReady(avatarEl) ? { avatarPending: true as const } : {}),
     ...(quoteEl && !imageReady(quoteAvatarEl) ? { quoteAvatarPending: true as const } : {}),
     ...((emptyPending || (hasVideo ? !videoPoster : photoPending)) ? { mediaPending: true as const } : {}),
