@@ -1871,28 +1871,39 @@ export function fillMissing(items: FillItem[], accountId: string = scope): Promi
   });
 }
 
-/** 再取り込みで折りたたみを確認した保存分だけを全文取得に戻し、その ID を返す。 */
+/** 再取り込みで欠けた引用を補い、全文取得の対象に戻した ID を返す。 */
 export function repairCollected(
   items: { tweetId: string; snapshot: Snapshot; legacyText?: string }[],
   accountId: string,
 ): Promise<string[]> {
-  const candidates = items.filter((it) => it.snapshot.truncated && it.snapshot.text);
+  const candidates = items.filter((it) => it.snapshot.quote?.url || (it.snapshot.truncated && it.snapshot.text));
   if (!candidates.length) return Promise.resolve([]);
   if (shouldRelayToBackground()) return relayStorageOp<string[]>('repairCollected', { accountId, items: candidates });
   return serial(async () => {
     const map = await readMany(candidates.map((it) => bookmarkKey(accountId, it.tweetId)));
     const before = { ...map };
     const ids: string[] = [];
+    let changed = false;
     for (const { tweetId, snapshot, legacyText } of candidates) {
       const key = bookmarkKey(accountId, tweetId);
       const saved = map[key];
-      if (!saved || saved.archived || saved.snapshot.truncated !== undefined) continue;
+      if (!saved || saved.archived) continue;
       // 全文や編集後の本文を上書きしない。旧版で「さらに表示」まで保存した場合も照合する。
-      if (saved.snapshot.text !== snapshot.text && saved.snapshot.text !== legacyText) continue;
-      map[key] = { ...saved, snapshot: { ...saved.snapshot, truncated: true } };
-      ids.push(tweetId);
+      const restore = snapshot.truncated && snapshot.text && saved.snapshot.truncated === undefined
+        && (saved.snapshot.text === snapshot.text || saved.snapshot.text === legacyText);
+      // 通常の欠損補完と違い、一覧を再取り込みしたときだけ投稿先が分かる引用を追加する。
+      const quote = !saved.snapshot.quote && snapshot.quote?.url ? cleanQuote(snapshot.quote) : undefined;
+      if (!restore && !quote) continue;
+      const next = { ...saved.snapshot };
+      if (restore) {
+        next.truncated = true;
+        ids.push(tweetId);
+      }
+      if (quote) next.quote = quote;
+      map[key] = { ...saved, snapshot: next };
+      changed = true;
     }
-    if (ids.length) await writeBookmarkChanges(before, map);
+    if (changed) await writeBookmarkChanges(before, map);
     return ids;
   });
 }

@@ -2,6 +2,7 @@ import type { QuoteSnapshot, Snapshot } from '../shared/models';
 import type { FillView } from '../shared/storage';
 import { mergeSegments, safeHref, type Segment } from '../shared/segments';
 import {
+  embeddedPost,
   handleFromAvatarTestId,
   isTranslatedQuoteText,
   findQuote,
@@ -99,30 +100,36 @@ const httpsPoster = (poster: string | null | undefined): string | undefined =>
   poster && /^https:\/\//i.test(poster) ? poster : undefined;
 
 /** 引用は表示されていた本文・画像と動画のサムネイルだけ。再生や原文の取得はしない。 */
-function extractQuote(el: Element | null): QuoteSnapshot | undefined {
+function extractQuote(el: Element | null, avatarEl?: HTMLImageElement): QuoteSnapshot | undefined {
   if (!el) return undefined;
+  const embedded = embeddedPost(el);
   const name = queryFirstInQuote(el, 'userName')?.el;
-  const author = (name ? queryFirstInQuote(name, 'nameText')?.el.textContent?.trim() : '') ?? '';
+  const authorEl = embedded ? queryFirstInQuote(el, 'embeddedAuthor')?.el : undefined;
+  const author = authorEl?.textContent?.trim()
+    || (name && queryFirstInQuote(name, 'nameText')?.el.textContent?.trim())
+    || '';
   const avatarContainer = queryFirstInQuote(el, 'quoteAvatarHandle')?.el;
   const avatarHandle = avatarContainer ? handleFromAvatarTestId(avatarContainer) : undefined;
   const visibleHandle = name?.textContent?.match(/@([A-Za-z0-9_]+)/)?.[1];
-  const handle = avatarHandle || visibleHandle;
+  const handle = embedded?.handle || avatarHandle || visibleHandle;
   const textEl = queryFirstInQuote(el, 'tweetText')?.el;
   const text = textEl?.textContent?.trim() ?? '';
   const media = queryAllInQuote<HTMLImageElement>(el, 'quoteMedia').els.map((i) => i.src).filter(Boolean);
-  const hasVideo = !!queryFirstInQuote(el, 'quoteVideo');
-  const poster = hasVideo ? queryFirstInQuote(el, 'quoteVideoPoster')?.el.getAttribute('poster') : undefined;
+  const thumb = embedded && queryFirstInQuote<HTMLImageElement>(el, 'embeddedPoster')?.el;
+  const hasVideo = !!thumb || !!queryFirstInQuote(el, 'quoteVideo');
+  const poster = thumb?.src ?? queryFirstInQuote(el, 'quoteVideoPoster')?.el.getAttribute('poster');
   const videoPoster = httpsPoster(poster);
   if (!author && !handle && !text && !media.length && !hasVideo) return undefined;
-  const avatar = queryFirstInQuote<HTMLImageElement>(el, 'avatar')?.el.src;
+  const avatar = avatarEl?.src;
   const createdAt = queryFirstInQuote(el, 'time')?.el.getAttribute('datetime');
   const segments = textEl ? extractSegments(textEl) : undefined;
   const photo = queryAllInQuote(el, 'quotePhotoLink').els.map((a) => a.getAttribute('href')?.match(/^\/([A-Za-z0-9_]+)\/status\/(\d+)\/photo\/\d+(?:[?#].*)?$/)).find(Boolean);
+  const url = embedded?.url ?? (photo ? 'https://x.com/' + photo[1] + '/status/' + photo[2] : undefined);
   return {
     ...(hasVideo ? { hasVideo: true as const } : {}), ...(videoPoster ? { videoPoster } : {}),
     author, handle: handle ? '@' + handle : '', text, media,
     ...(avatar ? { avatar } : {}), ...(createdAt ? { createdAt } : {}), ...(segments ? { segments } : {}),
-    ...(photo ? { url: 'https://x.com/' + photo[1] + '/status/' + photo[2] } : {}),
+    ...(url ? { url } : {}),
     ...(textEl && isTranslatedQuoteText(textEl) ? { translated: true } : {}),
   };
 }
@@ -140,10 +147,10 @@ export function extractTweet(article: Element): Extracted | null {
   const textEl = queryOwn(article, 'tweetText')?.el;
   const text = textEl?.textContent?.trim() ?? '';
   const segments = textEl ? extractSegments(textEl) : undefined;
-  const more = queryOwn(article, 'showMore')?.el;
+  const more = queryOwn(article, 'showMore');
   const truncated = !!more;
-  const legacyText = more && textEl && more.parentElement === textEl.parentElement
-    ? more.parentElement?.textContent?.trim()
+  const legacyText = more?.index === 1 && textEl && more.el.parentElement === textEl.parentElement
+    ? more.el.parentElement?.textContent?.trim()
     : undefined;
   const avatarEl = queryOwn<HTMLImageElement>(article, 'avatar')?.el
     ?? queryAllOwn<HTMLImageElement>(article, 'profileAvatar').els
@@ -164,11 +171,14 @@ export function extractTweet(article: Element): Extracted | null {
   const photoLinks = queryAllOwn(article, 'photoLink').els.length;
   const photoPending = photoLinks > 0 && media.length < photoLinks;
   const quoteEl = findQuote(article);
-  const quote = extractQuote(quoteEl);
+  const quoteAvatarEl = quoteEl
+    ? queryFirstInQuote<HTMLImageElement>(quoteEl, 'embeddedAvatar')?.el
+      ?? queryFirstInQuote<HTMLImageElement>(quoteEl, 'avatar')?.el
+    : undefined;
+  const quote = extractQuote(quoteEl, quoteAvatarEl);
   // 写真リンク自体が後から DOM に入る画像だけのポストを想定 (原因・DOM 構造は実機未確認の推測)。
   // 投票だけや削除済みなど、本当に本文も添付内容も無い表示でも、最大 8 秒で打ち切り保存は止まらない。
   const emptyPending = !text && !media.length && !hasVideo && !hasLink && !quote;
-  const quoteAvatarEl = quoteEl ? queryFirstInQuote<HTMLImageElement>(quoteEl, 'avatar')?.el : undefined;
   // img 自体が後から DOM に入る可能性も待つ (原因・DOM 構造は実機未確認の推測)。
   // 広告や削除・非表示など、元からアイコンが無い表示も、1 ポストあたり最大 8 秒で打ち切り保存は止まらない。
   return {

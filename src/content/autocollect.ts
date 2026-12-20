@@ -517,7 +517,9 @@ export class AutoCollector {
     const s = this.state!;
     await this.rereadTimedOut(items, saved, s.accountId);
     if (token !== this.token) return 0;
-    const prior = items.filter((it) => !this.seen.has(it.tweetId) && saved.has(it.tweetId) && it.snapshot.truncated);
+    const prior = items.filter((it) =>
+      !this.seen.has(it.tweetId) && saved.has(it.tweetId) && (it.snapshot.truncated || it.snapshot.quote?.url)
+    );
     if (prior.length) {
       const repaired = await repairCollected(prior, s.accountId);
       if (token !== this.token) return 0;

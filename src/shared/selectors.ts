@@ -63,7 +63,15 @@ export const CANDIDATES = {
   statusLink: ['a[href*="/status/"]'],
   // 詳細ページの実機観測: 引用の time はこの入れ物の中。本体の time より先に現れる。
   quoteContainer: ['div[role="link"]'],
-  nestedQuote: ['[data-testid="nestedQuotePreview"]'],
+  nestedQuote: [
+    '[data-testid="nestedQuotePreview"], [data-slot="embedded-tweet-frame"] [data-slot="embedded-tweet-frame"]',
+  ],
+  embeddedAuthor: ['.x-middot-group div[dir="auto"]'],
+  embeddedAvatar: ['.x-avatar img[alt^="@"]'],
+  embeddedPoster: [
+    'img[src^="https://pbs.twimg.com/amplify_video_thumb/"]',
+    'img[src^="https://pbs.twimg.com/ext_tw_video_thumb/"]',
+  ],
   // 引用内の写真リンクからだけ、引用元の ID を読む (time は a に包まれない)。
   quotePhotoLink: ['a[href*="/status/"][href*="/photo/"]'],
   // 引用内のアバターの入れ物 (data-testid にハンドルが入る)。ハンドルは handleFromAvatarTestId で読む
@@ -72,7 +80,7 @@ export const CANDIDATES = {
   accountAvatarHandle: ['[data-testid^="UserAvatar-Container-"]'],
   // data-testid=tweet が見つからないときの代わり (診断情報の骨格を取るため)
   articleFallback: ['article'],
-  quoteMedia: ['[data-testid="tweetPhoto"] img'],
+  quoteMedia: ['[data-testid="tweetPhoto"] img', '[data-slot="embedded-tweet-frame"] img[src^="https://pbs.twimg.com/media/"]'],
   quoteVideo: ['[data-testid="videoPlayer"], [data-testid="videoComponent"]', 'video'],
   quoteVideoPoster: ['video[poster]'],
   translationVote: ['[data-testid="thumbsUpVoteButton"], [data-testid="thumbsDownVoteButton"]'],
@@ -224,10 +232,21 @@ export function isTranslatedQuoteText(text: Element): boolean {
   return !!band?.querySelector('svg') && !band.querySelector('button');
 }
 
-/** User-Name または動画を含む最も外側の入れ物。所属バッジの role=link は引用にしない (2026-10 の実機観測)。 */
+/** 新しい引用カードの投稿先。外部リンクや通常のリンクカードは対象にしない。 */
+export function embeddedPost(el: Element): { handle: string; url: string } | undefined {
+  if (el.getAttribute('data-slot') !== 'embedded-tweet-frame') return undefined;
+  const match = el.getAttribute('data-href')?.match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)(?:[?#].*)?$/);
+  if (!match) return undefined;
+  return { handle: match[1], url: 'https://x.com/' + match[1] + '/status/' + match[2] };
+}
+
+/** 外側の引用カードだけを選び、所属バッジの role=link を除く。 */
 export function findQuote(article: Element): Element | null {
   const containers = queryAllFirst(article, 'quoteContainer').els.filter(el => !closestFirst(el, 'nestedQuote'));
-  return containers.find((el) => (queryFirstInQuote(el, 'userName') || queryFirstInQuote(el, 'quoteVideo')) && !containers.some((parent) => parent !== el && parent.contains(el))) ?? null;
+  return containers.find((el) =>
+    (embeddedPost(el) || queryFirstInQuote(el, 'userName') || queryFirstInQuote(el, 'quoteVideo'))
+    && !containers.some((parent) => parent !== el && parent.contains(el))
+  ) ?? null;
 }
 
 /** 引用の引用を除いてから候補の優先順を判定する。入れ子自身も対象にしない。 */
