@@ -40,7 +40,7 @@ describe('queryFirst reports which candidate matched', () => {
     document.body.innerHTML = DEGRADED;
     expect(queryFirst(document, 'tweet')!.index).toBe(1);
     expect(queryFirst(document, 'userName')!.index).toBe(1);
-    expect(queryFirst(document, 'tweetText')!.index).toBe(1);
+    expect(queryFirst(document, 'tweetText')!.index).toBe(2);
     expect(queryFirst(document, 'bookmarkButton')!.index).toBe(0);
     expect(queryFirst(document, 'removeBookmark')).toBeNull();
   });

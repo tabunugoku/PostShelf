@@ -1,8 +1,10 @@
 // 版: v67-b
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resetAccount, setCurrentAccount } from '../src/content/account';
 import { installChromeMock, installPanelMock } from './chrome-mock';
-import { dropSavedCache, ensureCollectButton } from '../src/content/collect';
+import { collectVisible, dropSavedCache, ensureCollectButton } from '../src/content/collect';
 import { createFolder, setBookmarkFolders } from '../src/shared/storage';
 
 const article = (id: number, folded = false) =>
@@ -40,6 +42,25 @@ it('たたまれたポストの ID で全文の取得を依頼する', async () 
   document.body.innerHTML = article(1, true) + article(2);
   await press();
   expect(calls.messages).toContainEqual({ type: 'fetchFullText', accountId: 'me', ids: ['1'], kind: 'auto' });
+});
+
+const longPost = readFileSync(resolve('test/fixtures/tweet-engagement-long.html'), 'utf8');
+
+it('新しい X の「さらに表示」を押さず、本文とリンクからボタンの文言を除いて全文を依頼する', async () => {
+  document.body.innerHTML = longPost;
+  const click = vi.spyOn(document.querySelector('button')!, 'click');
+  const [post] = collectVisible();
+  expect(post.snapshot.text).toBe('続きのある投稿');
+  expect(post.snapshot.segments?.map((s) => s.v).join('')).toBe(post.snapshot.text);
+  await press();
+  expect(click).not.toHaveBeenCalled();
+  expect(calls.messages).toContainEqual({ type: 'fetchFullText', accountId: 'me', ids: ['321'], kind: 'auto' });
+});
+
+it('本文の外のボタンは全文取得の対象にしない', () => {
+  document.body.innerHTML = longPost;
+  document.body.append(document.querySelector('button')!);
+  expect(collectVisible()[0].snapshot.truncated).toBeUndefined();
 });
 
 it('新しく保存した各ポストについて画像のキャッシュを依頼する', async () => {

@@ -40,12 +40,13 @@ const bookmarkToggle = engagementButton + ':has('
   + 'svg[data-icon="icon-bookmark"], svg[data-icon="icon-bookmark-fill"])';
 // 新しい X では時刻リンク自体に相対時刻が入る。動的な ID の末尾と投稿先を照合し、本文のリンクと区別する。
 const postTimeLink = 'a[id$="-time"][href^="/"][href*="/status/"]';
+// 新しい X では本文と「さらに表示」が同じ div に入る。ボタンの文字を本文やリンクの並びに含めない。
+const postTextSpan = 'div[lang] > span[id$="-text"]';
 
 export const CANDIDATES = {
   // 2 番目: X の article は role="article" を持つ (推測)
   tweet: ['article[data-testid="tweet"]', 'article[role="article"]', 'article:has(button.x-engagement-button)'],
-  // 2 番目: 本文の div は lang 属性を持つ (推測)
-  tweetText: ['[data-testid="tweetText"]', 'div[lang]'],
+  tweetText: ['[data-testid="tweetText"]', postTextSpan, 'div[lang]'],
   // 2 番目: 投稿者名のリンクは「/status/ を含まない、先頭が / のリンク」(推測)
   userName: [
     '[data-testid="User-Name"]',
@@ -98,8 +99,7 @@ export const CANDIDATES = {
   // 動画のサムネイル (poster 属性)。実機未確認の推測
   videoPoster: ['[data-testid="videoPlayer"] video[poster]', 'video[poster]'],
   // 長いポストのたたみ (「さらに表示」)。本文の後ろのボタンで、たたまれたポストにだけある (2026-10 の実機観測)。
-  // 候補が 1 つだけ: data-testid 以外に目印が無い (文言は表示言語で変わる)
-  showMore: ['[data-testid="tweet-text-show-more-link"]'],
+  showMore: ['[data-testid="tweet-text-show-more-link"]', postTextSpan + ' + button.text-brand[lang][type="button"]'],
   // 候補が 1 つだけ: リンクカードは data-testid 以外に目印が無い
   linkCard: ['[data-testid="card.wrapper"]'],
   // 現在ログイン中のアカウント (v9)。いずれも実機未確認 (2026-10 時点):
