@@ -48,6 +48,9 @@ export const LOAD_POLL_MS = 500;
  * 待つのは、読み込み中のポストがあるときだけ。スクロールの間隔や量は変えない
  */
 export const SETTLE_MAX_MS = 8000;
+// 新しい X では遅延読み込みの画像や動画の poster がスクロールまで現れないことがある (推測)。
+// 画面全体を止めず、次画面での読み直しに回す。通常のスクロール間隔と下端の読み込み待ちは別に保つ。
+const INLINE_TIME_SETTLE_MS = 1200;
 export const SETTLE_POLL_MS = 300;
 export const SETTLE_POLL_JITTER_MS = 200;
 /** 「15 分後に再開する」の待ち時間 */
@@ -629,7 +632,8 @@ export class AutoCollector {
           else this.acceptMedia(last);
         }
         else {
-          if (!hasPending(current) || budget >= SETTLE_MAX_MS) {
+          const limit = current.inlineTimeLink ? INLINE_TIME_SETTLE_MS : SETTLE_MAX_MS;
+          if (!hasPending(current) || budget >= limit) {
             this.diagnosis.complete(id, hasPending(current) ? 'timedOut' : 'resolved');
             if (hasPending(current)) this.timedOut.add(id);
             this.acceptMedia(current);

@@ -50,6 +50,8 @@ export interface Extracted {
   snapshot: Snapshot;
   /** 旧版がボタンごと読んだ文字列。再取り込みでの照合専用。 */
   legacyText?: string;
+  /** 時刻リンク自体が時刻表示になっている新しい操作列。待ち時間の判定だけに使う。 */
+  inlineTimeLink?: true;
   /** DOM のメディアがまだ読めない印。snapshot には含めず、保存しない。 */
   mediaPending?: true;
   /** プロフィールアイコンの img が無い、またはまだ読み込まれていない印。snapshot には含めず、保存しない。 */
@@ -172,6 +174,7 @@ export function extractTweet(article: Element): Extracted | null {
   return {
     tweetId,
     ...(legacyText ? { legacyText } : {}),
+    ...(time === link ? { inlineTimeLink: true as const } : {}),
     ...(!imageReady(avatarEl) ? { avatarPending: true as const } : {}),
     ...(quoteEl && !imageReady(quoteAvatarEl) ? { quoteAvatarPending: true as const } : {}),
     ...((emptyPending || (hasVideo ? !videoPoster : photoPending)) ? { mediaPending: true as const } : {}),

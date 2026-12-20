@@ -45,6 +45,21 @@ it('新しい X で投稿者と一致しない画像はアイコンに使わな�
   expect(extractTweet(document.querySelector('article')!)!.snapshot.avatar).toBeUndefined();
 });
 
+it('新しい X で動画のサムネイルを待ち続けず、次の画面で補う', async () => {
+  loadFixture('tweet-engagement.html');
+  const video = document.createElement('video');
+  document.querySelector('article')!.append(video);
+  const world = collectorWorld();
+  await world.read();
+  expect(world.clock.now).toBe(1200);
+  video.poster = 'https://pbs.twimg.com/amplify_video_thumb/1/img/sample.jpg';
+  await world.read();
+  await world.flush();
+  const saved = await listBookmarks();
+  expect(saved).toHaveLength(1);
+  expect(saved[0].snapshot.videoPoster).toBe(video.poster);
+});
+
 it('アイコンの img がまだ無いポストを pending にする', () => {
   expect(readPost().avatarPending).toBe(true);
   expect(hasPending(readPost())).toBe(true);
