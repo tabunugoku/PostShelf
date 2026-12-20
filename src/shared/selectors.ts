@@ -24,8 +24,6 @@ export function hasTweetStatusLink(root: ParentNode, tweetId: string): boolean {
   return false;
 }
 
-// 新しい操作列では「いいね」も aria-pressed を持つため、ブックマークのアイコンを必ず照合する。
-const bookmarkIcon = ':has(svg use[href="#icon-bookmark"], svg use[href="#icon-bookmark-filled"])';
 const engagementButton = 'button.x-engagement-button';
 /** 新しい操作列で未選択のアイコンに使われるテーマ色。 */
 export const X_SECONDARY_CLASS = 'text-secondary';
@@ -35,7 +33,11 @@ export function isEngagementButton(button: Element): boolean {
   return button.matches(engagementButton);
 }
 
-const bookmarkToggle = engagementButton + bookmarkIcon;
+// ホームの未保存は use、履歴の保存済みは svg 自身にアイコン名がある。逆の組み合わせは実機未確認。
+// 「いいね」も aria-pressed を持つので、アイコン名まで照合する。
+const bookmarkToggle = engagementButton + ':has('
+  + 'svg use[href="#icon-bookmark"], svg use[href="#icon-bookmark-fill"], '
+  + 'svg[data-icon="icon-bookmark"], svg[data-icon="icon-bookmark-fill"])';
 // 新しい X では時刻リンク自体に相対時刻が入る。動的な ID の末尾と投稿先を照合し、本文のリンクと区別する。
 const postTimeLink = 'a[id$="-time"][href^="/"][href*="/status/"]';
 
@@ -50,7 +52,7 @@ export const CANDIDATES = {
     'a[role="link"][href^="/"]:not([href*="/status/"])',
     'a[href^="/"]:not([href*="/status/"]):has(span)',
   ],
-  // 新しい操作列の未保存ボタンは実機の HTML で確認。保存済みのアイコンは実機未確認。
+  // アイコンの描画方法にかかわらず、連動操作の前に保存状態を確認する。
   bookmark: ['[data-testid="bookmark"]', bookmarkToggle + '[aria-pressed="false"]'],
   removeBookmark: ['[data-testid="removeBookmark"]', bookmarkToggle + '[aria-pressed="true"]'],
   bookmarkButton: ['[data-testid="bookmark"], [data-testid="removeBookmark"]', bookmarkToggle],

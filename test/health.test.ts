@@ -80,6 +80,21 @@ describe('inspect: ok / degraded / broken', () => {
     expect(document.querySelectorAll('[data-postshelf-btn]')).toHaveLength(1);
   });
 
+  it('履歴の保存済みボタンの横にフォルダを出し、連動では解除だけを行う', () => {
+    document.body.innerHTML = ENGAGEMENT;
+    const article = document.querySelector('article')!;
+    article.querySelector('button:last-child')!.outerHTML = fx('history-bookmark');
+    const saved = article.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')!;
+    const click = vi.spyOn(saved, 'click');
+    expect(inspect(document, '/i/history')?.missing).toEqual([]);
+    runHealthCheck();
+    injectButtons();
+    expect(saved.nextElementSibling?.hasAttribute('data-postshelf-btn')).toBe(true);
+    expect(setNativeBookmark(article, true)).toBe(false);
+    expect(setNativeBookmark(article, false)).toBe(true);
+    expect(click).toHaveBeenCalledTimes(1);
+  });
+
   it('新しい操作列でいいねを押さず、保存状態に応じて連動する', () => {
     document.body.innerHTML = ENGAGEMENT;
     const buttons = document.querySelectorAll('button');
