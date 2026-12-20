@@ -1871,12 +1871,14 @@ export function fillMissing(items: FillItem[], accountId: string = scope): Promi
   });
 }
 
-/** 再取り込みで欠けた引用を補い、全文取得の対象に戻した ID を返す。 */
+/** 再取り込みで欠けた引用や翻訳文を補い、全文取得の対象に戻した ID を返す。 */
 export function repairCollected(
   items: { tweetId: string; snapshot: Snapshot; legacyText?: string }[],
   accountId: string,
 ): Promise<string[]> {
-  const candidates = items.filter((it) => it.snapshot.quote?.url || (it.snapshot.truncated && it.snapshot.text));
+  const candidates = items.filter(({ snapshot }) =>
+    snapshot.quote?.url || ((snapshot.truncated || snapshot.translated) && snapshot.text)
+  );
   if (!candidates.length) return Promise.resolve([]);
   if (shouldRelayToBackground()) return relayStorageOp<string[]>('repairCollected', { accountId, items: candidates });
   return serial(async () => {
@@ -1888,13 +1890,21 @@ export function repairCollected(
       const key = bookmarkKey(accountId, tweetId);
       const saved = map[key];
       if (!saved || saved.archived) continue;
+      const fillTranslation = snapshot.translated && snapshot.text.trim() && !saved.snapshot.text.trim();
       // 全文や編集後の本文を上書きしない。旧版で「さらに表示」まで保存した場合も照合する。
       const restore = snapshot.truncated && snapshot.text && saved.snapshot.truncated === undefined
-        && (saved.snapshot.text === snapshot.text || saved.snapshot.text === legacyText);
+        && (fillTranslation || saved.snapshot.text === snapshot.text || saved.snapshot.text === legacyText);
       // 通常の欠損補完と違い、一覧を再取り込みしたときだけ投稿先が分かる引用を追加する。
       const quote = !saved.snapshot.quote && snapshot.quote?.url ? cleanQuote(snapshot.quote) : undefined;
-      if (!restore && !quote) continue;
+      if (!restore && !quote && !fillTranslation) continue;
       const next = { ...saved.snapshot };
+      if (fillTranslation) {
+        next.text = snapshot.text;
+        next.translated = true;
+        if (snapshot.segments) next.segments = snapshot.segments;
+        else delete next.segments;
+        if (snapshot.hasLink) next.hasLink = true;
+      }
       if (restore) {
         next.truncated = true;
         ids.push(tweetId);

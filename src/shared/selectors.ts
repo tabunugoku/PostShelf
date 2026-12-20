@@ -41,12 +41,15 @@ const bookmarkToggle = engagementButton + ':has('
 // 新しい X では時刻リンク自体に相対時刻が入る。動的な ID の末尾と投稿先を照合し、本文のリンクと区別する。
 const postTimeLink = 'a[id$="-time"][href^="/"][href*="/status/"]';
 // 新しい X では本文と「さらに表示」が同じ div に入る。ボタンの文字を本文やリンクの並びに含めない。
-const postTextSpan = 'div[lang] > span[id$="-text"]';
+// 翻訳文とリンクだけの返信には lang がない場合がある。返信入力欄の重ね表示は除く。
+const postBody = 'div[dir="auto"].whitespace-pre-wrap.letterforms-chirp.wrap-anywhere'
+  + ':not(form *, [data-composer] *, [aria-hidden="true"], [hidden])';
+const postTextSpans = ['div[lang]', postBody].map((body) => body + ' > span[id$="-text"]');
 
 export const CANDIDATES = {
   // 2 番目: X の article は role="article" を持つ (推測)
   tweet: ['article[data-testid="tweet"]', 'article[role="article"]', 'article:has(button.x-engagement-button)'],
-  tweetText: ['[data-testid="tweetText"]', postTextSpan, 'div[lang]'],
+  tweetText: ['[data-testid="tweetText"]', postTextSpans.join(', '), 'div[lang], ' + postBody],
   // 2 番目: 投稿者名のリンクは「/status/ を含まない、先頭が / のリンク」(推測)
   userName: [
     '[data-testid="User-Name"]',
@@ -83,7 +86,12 @@ export const CANDIDATES = {
   quoteMedia: ['[data-testid="tweetPhoto"] img', '[data-slot="embedded-tweet-frame"] img[src^="https://pbs.twimg.com/media/"]'],
   quoteVideo: ['[data-testid="videoPlayer"], [data-testid="videoComponent"]', 'video'],
   quoteVideoPoster: ['video[poster]'],
-  translationVote: ['[data-testid="thumbsUpVoteButton"], [data-testid="thumbsDownVoteButton"]'],
+  translationVote: [
+    '[data-testid="thumbsUpVoteButton"], [data-testid="thumbsDownVoteButton"]',
+    // 新しい個別ページでは本文直後の評価欄に出る。通常の「いいね」や Grok の操作と区別する。
+    postBody + ' + div > [role="status"] ~ button[aria-pressed] '
+      + 'svg:is([data-icon="icon-thumbs-up"], [data-icon="icon-thumbs-down"])',
+  ],
   nameText: ['span'],
   bodyLink: ['a[href]'],
   avatar: ['[data-testid="Tweet-User-Avatar"] img', 'a[role="link"][href^="/"]:not([href*="/status/"]) img'],
@@ -112,7 +120,10 @@ export const CANDIDATES = {
   // 動画のサムネイル (poster 属性)。実機未確認の推測
   videoPoster: ['[data-testid="videoPlayer"] video[poster]', 'video[poster]'],
   // 長いポストのたたみ (「さらに表示」)。本文の後ろのボタンで、たたまれたポストにだけある (2026-10 の実機観測)。
-  showMore: ['[data-testid="tweet-text-show-more-link"]', postTextSpan + ' + button.text-brand[lang][type="button"]'],
+  showMore: [
+    '[data-testid="tweet-text-show-more-link"]',
+    postTextSpans.map((span) => span + ' + button.text-brand[lang][type="button"]').join(', '),
+  ],
   // 候補が 1 つだけ: リンクカードは data-testid 以外に目印が無い
   linkCard: ['[data-testid="card.wrapper"]'],
   // 現在ログイン中のアカウント (v9)。いずれも実機未確認 (2026-10 時点):
@@ -224,6 +235,14 @@ function ownCandidate(article: Element, el: Element, key: SelKey): boolean {
   if (!avatarCandidate(el, key)) return false;
   const quote = closestFirst(el, 'quoteContainer')?.el;
   return !quote || !article.contains(quote);
+}
+
+/** 新しい X の翻訳元と原文切り替えの帯。評価欄がまだない場合も表示言語に依存せず判定する。 */
+export function hasTranslationBand(text: Element): boolean {
+  const band = text.closest(postBody)?.previousElementSibling;
+  return !!band?.querySelector(':scope > div > span > svg[data-icon="icon-logo-grok"]')
+    && !!band.querySelector(':scope > div > button[type="button"]')
+    && !!band.querySelector(':scope > button[aria-haspopup="dialog"] svg[data-icon="icon-settings"]');
 }
 
 /** 引用の帯には data-testid もボタンも無いので構造で見分ける。壊れやすい (実機の観測のみ)。 */

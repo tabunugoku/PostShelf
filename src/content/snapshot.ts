@@ -5,6 +5,7 @@ import {
   embeddedPost,
   handleFromAvatarTestId,
   isTranslatedQuoteText,
+  hasTranslationBand,
   findQuote,
   ownPostLink,
   queryAllFirst,
@@ -165,7 +166,7 @@ export function extractTweet(article: Element): Extracted | null {
   const videoPoster = hasVideo ? httpsPoster(queryOwn(article, 'videoPoster')?.el.getAttribute('poster')) : undefined;
 
   // 自動翻訳後に出る「この翻訳を評価」のボタンを、翻訳済みの目印にする。実機で確認した範囲の推測。
-  const translated = !!queryOwn(article, 'translationVote');
+  const translated = !!queryOwn(article, 'translationVote') || !!(textEl && hasTranslationBand(textEl));
   // 写真が未読み込み: 写真リンクがあるのに画像が 0 枚、または、1 枚以上あるのにリンクの数より少ない (複数枚の一部だけ読み込み済み)。
   // リンクと画像の数が X の DOM で常に合うかは実機未確認の推測 (自分の部分だけを数える。合わなければ待ちが 1 ポストあたり最大 8 秒になるだけで、保存は止まらない)
   const photoLinks = queryAllOwn(article, 'photoLink').els.length;
