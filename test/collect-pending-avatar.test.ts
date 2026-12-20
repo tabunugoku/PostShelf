@@ -45,6 +45,20 @@ it('新しい X で投稿者と一致しない画像はアイコンに使わな�
   expect(extractTweet(document.querySelector('article')!)!.snapshot.avatar).toBeUndefined();
 });
 
+it('新しい X で別ユーザーの通常画像があっても投稿者の既定アイコンを拾う', () => {
+  loadFixture('tweet-engagement.html');
+  const article = document.querySelector('article')!;
+  article.querySelector('img')!.alt = '@sample_other';
+  const defaultImg = document.createElement('img');
+  defaultImg.alt = '@sample_author';
+  defaultImg.src = 'https://abs.twimg.com/sticky/default_profile_images/default_profile_normal.png';
+  markLoaded(defaultImg);
+  article.append(defaultImg);
+  const extracted = extractTweet(article)!;
+  expect(extracted.snapshot.avatar).toBe(defaultImg.src);
+  expect(extracted.avatarPending).toBeUndefined();
+});
+
 it('新しい X で動画のサムネイルを待ち続けず、次の画面で補う', async () => {
   loadFixture('tweet-engagement.html');
   const video = document.createElement('video');

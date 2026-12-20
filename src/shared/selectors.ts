@@ -106,8 +106,8 @@ export const CANDIDATES = {
   avatar: ['[data-testid="Tweet-User-Avatar"] img', 'a[role="link"][href^="/"]:not([href*="/status/"]) img'],
   // 新しい X の投稿者画像。リンクや専用の入れ物がない場合は alt を投稿者と照合する。
   profileAvatar: [
-    'img[alt^="@"][src^="https://pbs.twimg.com/profile_images/"]',
-    'img[alt^="@"][src^="https://abs.twimg.com/sticky/default_profile_images/"]',
+    'img[alt^="@"][src^="https://pbs.twimg.com/profile_images/"], '
+      + 'img[alt^="@"][src^="https://abs.twimg.com/sticky/default_profile_images/"]',
   ],
   accountAvatar: ['img'],
   // アカウント判定 (account.ts) 用。リンク全般 (href の有無は問わない) と、表示名を探すための span / div
@@ -278,19 +278,23 @@ function ownCandidate(article: Element, el: Element, key: SelKey): boolean {
   return !quote || !article.contains(quote);
 }
 
-/** 新しい X の翻訳元と原文切り替えの帯。評価欄がまだない場合も表示言語に依存せず判定する。 */
-export function hasTranslationBand(text: Element): boolean {
-  const band = text.closest(postBody)?.previousElementSibling;
+function isTranslationBand(band: Element | null | undefined): boolean {
   return !!band?.querySelector(':scope > div > span > svg[data-icon="icon-logo-grok"]')
     && !!band.querySelector(':scope > div > button[type="button"]')
     && !!band.querySelector(':scope > button[aria-haspopup="dialog"] svg[data-icon="icon-settings"]');
 }
 
+/** 新しい X の翻訳元と原文切り替えの帯。評価欄がまだない場合も表示言語に依存せず判定する。 */
+export function hasTranslationBand(text: Element): boolean {
+  return isTranslationBand(text.closest(postBody)?.previousElementSibling);
+}
+
 /** 引用本文直前の翻訳表示と、旧版が翻訳表示と誤認した投稿者の認証バッジを区別する。 */
 export function quoteTranslationState(text: Element): 'translated' | 'authorBadge' | undefined {
-  const band = (text.closest(postBody) ?? text).previousElementSibling;
+  const body = text.closest(postBody);
+  const band = (body ?? text).previousElementSibling;
   if (!band) return;
-  if (hasTranslationBand(text)) return 'translated';
+  if (body && isTranslationBand(band)) return 'translated';
   if (band.querySelector('button')) return;
   if (band.querySelector('svg use[href^="#icon-verified-"], svg[data-icon^="icon-verified-"]')) return 'authorBadge';
   if (band.matches('.x-middot-group') || band.querySelector('.x-middot-group')) return;
@@ -309,12 +313,18 @@ export function embeddedPost(el: Element): { handle: string; url: string } | und
   return { handle: match[1], url: 'https://x.com/' + match[1] + '/status/' + match[2] };
 }
 
+/** 新 X の汎用リンク候補は所属バッジ等の非引用にも一致するため、引用枠の判定では使わない。 */
+function hasQuoteUserName(el: Element): boolean {
+  const found = queryFirstInQuote(el, 'userName');
+  return !!found && CANDIDATES.userName[found.index] !== engagementAuthor;
+}
+
 /** 外側の引用カードだけを選び、所属バッジの role=link を除く。 */
 export function findQuote(article: Element): Element | null {
   const containers = queryAllFirst(article, 'quoteContainer').els.filter(el => !closestFirst(el, 'nestedQuote'));
   return containers.find((el) =>
-    (embeddedPost(el) || queryFirstInQuote(el, 'userName') || queryFirstInQuote(el, 'quoteVideo'))
-    && !containers.some((parent) => parent !== el && parent.contains(el))
+    !containers.some((parent) => parent !== el && parent.contains(el))
+    && (embeddedPost(el) || hasQuoteUserName(el) || queryFirstInQuote(el, 'quoteVideo'))
   ) ?? null;
 }
 

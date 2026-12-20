@@ -1,8 +1,9 @@
 import { beforeEach, expect, it } from 'vitest';
 import { handleStorageOp } from '../src/background/storageOps';
+import { collectVisible } from '../src/content/collect';
 import type { Bookmark } from '../src/shared/models';
 import { queryBookmarks } from '../src/shared/query';
-import { listBookmarks, setAccountScope } from '../src/shared/storage';
+import { addCollected, listBookmarks, setAccountScope } from '../src/shared/storage';
 import { installChromeMock } from './chrome-mock';
 import { collectorWorld, loadFixture } from './collector-helpers';
 import { seedBookmarks } from './stored-bookmarks';
@@ -75,4 +76,19 @@ it('裏方で並びを補正しても仕分け済みの保存日時は変えな�
   expect(result).toEqual({ ok: true, value: 0 });
   expect((await savedOrder()).find((b) => b.tweetId === sorted.tweetId)).toEqual(sorted);
   expect((await savedOrder())[0].tweetId).toBe('102');
+});
+
+it('手動取り込みでも仮想リストの一覧位置で整列し、先頭順を保って保存する', async () => {
+  seedBookmarks(installChromeMock(), [previous[5]]);
+  const items = collectVisible(document, true);
+  expect(items.map((item) => item.tweetId)).toEqual(ids);
+  expect(await addCollected(items, 1000, 'me')).toBe(5);
+  expect((await savedOrder()).map((b) => b.tweetId)).toEqual(ids);
+});
+
+it('手動取り込みでは既存の未分類の保存日時を補正しない', async () => {
+  seedBookmarks(installChromeMock(), previous);
+  const before = await savedOrder();
+  await addCollected(collectVisible(document, true), 1000, 'me');
+  expect(await savedOrder()).toEqual(before);
 });

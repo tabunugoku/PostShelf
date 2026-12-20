@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resetAccount, setCurrentAccount } from '../src/content/account';
 import { installChromeMock, installPanelMock } from './chrome-mock';
 import { collectVisible, dropSavedCache, ensureCollectButton } from '../src/content/collect';
+import * as storage from '../src/shared/storage';
 import { createFolder, getBookmark, refreshFullText, setBookmarkFolders } from '../src/shared/storage';
 import { collectorWorld } from './collector-helpers';
 
@@ -103,6 +104,17 @@ it('保存済みだったポストは依頼しない', async () => {
   await press();
   expect(calls.messages).toContainEqual({ type: 'fetchFullText', accountId: 'me', ids: ['2'], kind: 'auto' });
   expect(calls.messages).not.toContainEqual({ type: 'cacheImages', tweetId: '1', accountId: 'me' });
+});
+
+it('既存分の補完が失敗しても新規保存したポストの全文取得とキャッシュ依頼は行う', async () => {
+  document.body.innerHTML = article(1, true) + article(2, true);
+  const f = await createFolder({ name: 'a' });
+  await setBookmarkFolders('1', [f.id], snap);
+  vi.spyOn(storage, 'repairCollected').mockRejectedValueOnce(new Error('repair failed'));
+  await press();
+  expect(calls.messages).toContainEqual({ type: 'fetchFullText', accountId: 'me', ids: ['2'], kind: 'auto' });
+  expect(calls.messages).toContainEqual({ type: 'cacheImages', tweetId: '2', accountId: 'me' });
+  expect(btn().textContent).not.toBe(chrome.i18n.getMessage('errorStorage'));
 });
 
 it('保存に失敗すると errorStorage を 3 秒だけ出して、依頼もしない', async () => {

@@ -1,9 +1,12 @@
 import { readFileSync } from 'node:fs';
-import { beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { collectVisible } from '../src/content/collect';
+import * as selectors from '../src/shared/selectors';
 import { getBookmark, setAccountScope, setBookmarkFolders } from '../src/shared/storage';
 import { installChromeMock } from './chrome-mock';
 import { collectorWorld, loadFixture, markLoaded } from './collector-helpers';
+
+afterEach(() => vi.restoreAllMocks());
 
 beforeEach(() => {
   installChromeMock();
@@ -48,4 +51,26 @@ it('再取り込みでは保存済みの本文を保ったまま引用を補う'
 it('外部へのリンクは引用の投稿先にしない', () => {
   document.querySelector('[data-href]')!.setAttribute('data-href', 'https://example.com/sample_quote/status/456');
   expect(collectVisible()[0].snapshot.quote).toBeUndefined();
+});
+
+it('所属バッジなど非引用の role=link にある相対リンクを引用と誤認せず本物の引用も落とさない', () => {
+  const article = document.querySelector('article')!;
+  const badge = '<div role="link"><a href="/sample_org"><span>見本組織</span></a></div>';
+  article.querySelector('[data-slot="embedded-tweet-frame"]')!.insertAdjacentHTML('beforebegin', badge);
+  const [post] = collectVisible();
+  expect(post.snapshot.quote?.url).toBe('https://x.com/sample_quote/status/456');
+  expect(post.snapshot.quote?.author).toBe('引用元の見本');
+
+  // 本物の引用がない場合、非引用の role=link だけでは引用を作らない。
+  article.querySelector('[data-slot="embedded-tweet-frame"]')!.remove();
+  expect(selectors.findQuote(article)).toBeNull();
+  expect(collectVisible()[0].snapshot.quote).toBeUndefined();
+});
+
+it('動画のない引用カードでは動画サムネイルの探索を省く', () => {
+  document.querySelector('img[src*="amplify_video_thumb"]')!.remove();
+  const spy = vi.spyOn(selectors, 'queryFirstInQuote');
+  const [post] = collectVisible();
+  expect(post.snapshot.quote?.hasVideo).toBeUndefined();
+  expect(spy.mock.calls.filter(([, key]) => key === 'quoteVideoPoster')).toHaveLength(0);
 });

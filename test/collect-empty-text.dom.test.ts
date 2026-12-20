@@ -1,11 +1,14 @@
-import { beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { handleStorageOp } from '../src/background/storageOps';
 import { collectVisible } from '../src/content/collect';
 import type { Bookmark } from '../src/shared/models';
+import * as storage from '../src/shared/storage';
 import { getBookmark, getBookmarkOf, setAccountScope } from '../src/shared/storage';
 import { installChromeMock } from './chrome-mock';
 import { collectorWorld, loadFixture } from './collector-helpers';
 import { seedBookmarks } from './stored-bookmarks';
+
+afterEach(() => vi.restoreAllMocks());
 
 function blank(tweetId: string): Bookmark {
   return {
@@ -70,4 +73,30 @@ it('裏方での保存時にアーカイブ済みなら補完しない', async (
   const result = await handleStorageOp('repairCollected', { accountId: 'me', items: collectVisible() });
   expect(result).toEqual({ ok: true, value: [] });
   expect(await getBookmark(archived.tweetId)).toEqual(archived);
+});
+
+it('本文が空のまま画面に残る保存済みポストは再補完を反復せず、本文が出た回だけ補う', async () => {
+  const repair = vi.spyOn(storage, 'repairCollected');
+  const world = collectorWorld();
+  const text = document.querySelector('span[id$="-text"]')!;
+  text.textContent = '';
+  await world.read();
+  await world.read();
+  expect(repair).toHaveBeenCalledTimes(1);
+  text.textContent = '遅れて表示された本文';
+  await world.read();
+  expect(repair).toHaveBeenCalledTimes(2);
+  expect((await getBookmark('1234567890'))?.snapshot.text).toBe('遅れて表示された本文');
+});
+
+it('再取り込みの補完が失敗しても自動取り込みを停止させず新規ポストを保存できる', async () => {
+  vi.spyOn(storage, 'repairCollected').mockRejectedValueOnce(new Error('temporary repair failure'));
+  const world = collectorWorld();
+  const extra = document.querySelector('article')!.cloneNode(true) as HTMLElement;
+  extra.querySelector('a[id$="-time"]')!.setAttribute('href', '/sample_author/status/999');
+  document.body.append(extra);
+  await world.read();
+  await world.flush();
+  expect(world.collector.state).toMatchObject({ status: 'running', imported: 1, skipped: 1 });
+  expect((await getBookmark('999'))?.snapshot.text).toBe('架空のポストです');
 });

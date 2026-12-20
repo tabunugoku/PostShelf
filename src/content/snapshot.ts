@@ -104,11 +104,13 @@ function publishedAt(article: Element, tweetId: string, time: Element | null): s
   const datetime = time?.getAttribute('datetime');
   if (datetime) return datetime;
   // 個別ページの公開日時を返信に流用しない。
-  const head = article.ownerDocument.head;
-  const url = queryFirst<HTMLMetaElement>(head, 'pageUrl')?.el.content;
-  if (url?.match(/^https:\/\/x\.com\/[^/]+\/status\/(\d+)\/?$/)?.[1] === tweetId) {
-    const published = queryFirst<HTMLMetaElement>(head, 'publishedTime')?.el.content;
-    if (published && Number.isFinite(Date.parse(published))) return published;
+  const head = article.ownerDocument?.head;
+  if (head) {
+    const url = queryFirst<HTMLMetaElement>(head, 'pageUrl')?.el.content;
+    if (url?.match(/^https:\/\/(?:x|twitter)\.com\/(?:[^/]+|i\/web)\/status\/(\d+)\/?$/i)?.[1] === tweetId) {
+      const published = queryFirst<HTMLMetaElement>(head, 'publishedTime')?.el.content;
+      if (published && Number.isFinite(Date.parse(published))) return published;
+    }
   }
   // 一覧では相対表示に頼らず、Snowflake の上位ビットから投稿時刻を復元する。
   // 古い連番 ID は対象外。個別ページの公開日時と同じ秒精度にそろえる。
@@ -140,7 +142,7 @@ function extractQuote(el: Element | null, avatarEl?: HTMLImageElement): { quote?
   const media = queryAllInQuote<HTMLImageElement>(el, 'quoteMedia').els.map((i) => i.src).filter(Boolean);
   const thumb = embedded && queryFirstInQuote<HTMLImageElement>(el, 'embeddedPoster')?.el;
   const hasVideo = !!thumb || !!queryFirstInQuote(el, 'quoteVideo');
-  const poster = thumb?.src ?? queryFirstInQuote(el, 'quoteVideoPoster')?.el.getAttribute('poster');
+  const poster = thumb?.src ?? (hasVideo ? queryFirstInQuote(el, 'quoteVideoPoster')?.el.getAttribute('poster') : undefined);
   const videoPoster = httpsPoster(poster);
   if (!author && !handle && !text && !media.length && !hasVideo) return {};
   const avatar = avatarEl?.src;
@@ -167,10 +169,11 @@ export function extractTweet(article: Element): Extracted | null {
   if (!m) return null;
   const [, handle, tweetId] = m;
 
-  const nameEl = queryOwn(article, 'userName')?.el;
+  const lowerHandle = handle.toLowerCase();
   const displayName = queryAllOwn(article, 'displayName').els.find((el) =>
-    el.parentElement?.getAttribute('href')?.toLowerCase() === '/' + handle.toLowerCase());
-  const author = displayName?.textContent?.trim()
+    el.parentElement?.getAttribute('href')?.toLowerCase() === '/' + lowerHandle)?.textContent?.trim();
+  const nameEl = displayName ? undefined : queryOwn(article, 'userName')?.el;
+  const author = displayName
     || (nameEl ? queryFirst(nameEl, 'nameText')?.el.textContent?.trim() : '') || handle;
   const textEl = queryOwn(article, 'tweetText')?.el;
   const text = textEl?.textContent?.trim() ?? '';
@@ -182,7 +185,7 @@ export function extractTweet(article: Element): Extracted | null {
     : undefined;
   const avatarEl = queryOwn<HTMLImageElement>(article, 'avatar')?.el
     ?? queryAllOwn<HTMLImageElement>(article, 'profileAvatar').els
-      .find((img) => img.alt.toLowerCase() === '@' + handle.toLowerCase());
+      .find((img) => img.alt.toLowerCase() === '@' + lowerHandle);
   const avatar = avatarEl?.src || undefined;
   const media = queryAllOwn<HTMLImageElement>(article, 'media').els.filter((i) => i.getAttribute('src')?.trim()).map((i) => i.src).filter(Boolean);
 

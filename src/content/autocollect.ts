@@ -526,14 +526,21 @@ export class AutoCollector {
     const s = this.state!;
     await this.rereadTimedOut(items, saved, s.accountId);
     if (token !== this.token) return 0;
-    const prior = items.filter((it) => saved.has(it.tweetId)
-      && (!this.seen.has(it.tweetId) || this.pendingText.has(it.tweetId)));
-    this.pendingText.clear();
-    for (const it of prior) {
-      if (!it.snapshot.text) this.pendingText.add(it.tweetId);
+    const repairTargets: Parameters<typeof repairCollected>[0] = [];
+    const nextPendingText = new Set<string>();
+    for (const it of items) {
+      if (!saved.has(it.tweetId)) continue;
+      const wasSeen = this.seen.has(it.tweetId);
+      if (wasSeen && !this.pendingText.has(it.tweetId)) continue;
+      const hasText = !!it.snapshot.text.trim();
+      if (!hasText) nextPendingText.add(it.tweetId);
+      // 既読で本文の遅れ待ち中の投稿は、実際に本文が現れたときだけ再補完する。
+      if (wasSeen && !hasText) continue;
+      repairTargets.push(it);
     }
-    if (prior.length) {
-      const repaired = await repairCollected(prior, s.accountId);
+    this.pendingText = nextPendingText;
+    if (repairTargets.length) {
+      const repaired = await repairCollected(repairTargets, s.accountId).catch(() => []);
       if (token !== this.token) return 0;
       this.truncatedIds.push(...repaired);
     }

@@ -1809,10 +1809,14 @@ function fillQuote(saved: QuoteSnapshot, incoming: QuoteSnapshot): QuoteSnapshot
 function missingMetadata(saved: FillView, incoming: FillView): Partial<Snapshot> {
   const patch: Partial<Snapshot> = {};
   const handle = saved.handle.replace(/^@/, '');
-  const sameHandle = incoming.handle.replace(/^@/, '').toLowerCase() === handle.toLowerCase();
-  const placeholder = !saved.author.trim() || saved.author === handle || saved.author === '@' + handle;
+  const lowerHandle = handle.toLowerCase();
+  const sameHandle = incoming.handle.replace(/^@/, '').toLowerCase() === lowerHandle;
+  const lowerSaved = saved.author.trim().toLowerCase();
+  const placeholder = !lowerSaved || lowerSaved === lowerHandle || lowerSaved === '@' + lowerHandle;
   const name = incoming.author.trim();
-  if (placeholder && sameHandle && name && name !== saved.author && name !== '@' + handle) {
+  const lowerName = name.toLowerCase();
+  const incomingPlaceholder = lowerName === lowerHandle || lowerName === '@' + lowerHandle;
+  if (placeholder && sameHandle && name && name !== saved.author && (!incomingPlaceholder || !lowerSaved)) {
     patch.author = name;
   }
   if (!saved.createdAt && incoming.createdAt) patch.createdAt = incoming.createdAt;
@@ -1887,7 +1891,13 @@ export function repairCollected(
 ): Promise<string[]> {
   // 画像だけのポストにも表示名・日時・リンクの補完が必要。
   if (!items.length) return Promise.resolve([]);
-  if (shouldRelayToBackground()) return relayStorageOp<string[]>('repairCollected', { accountId, items });
+  if (shouldRelayToBackground()) {
+    // 一覧の位置や画像の読み込み状態は補完には不要。
+    const targets = items.map(({ tweetId, snapshot, legacyText, quoteAuthorBadge }) => ({
+      tweetId, snapshot, legacyText, quoteAuthorBadge,
+    }));
+    return relayStorageOp<string[]>('repairCollected', { accountId, items: targets });
+  }
   return serial(async () => {
     const map = await readMany(items.map((it) => bookmarkKey(accountId, it.tweetId)));
     const before = { ...map };
@@ -1905,6 +1915,7 @@ export function repairCollected(
       // 通常の欠損補完と違い、一覧を再取り込みしたときだけ投稿先が分かる引用を追加する。
       const previous = saved.snapshot.quote;
       let quote = !previous && snapshot.quote?.url ? cleanQuote(snapshot.quote) : undefined;
+      if (quote && isEmojiImageUrl(quote.avatar)) delete quote.avatar;
       // 翻訳表示が見当たらないだけでは印を消さない。旧版の誤判定と同じ構造で、引用先と本文も一致した場合だけ直す。
       if (quoteAuthorBadge && previous?.translated && previous.url && previous.text
         && snapshot.quote?.url === previous.url && snapshot.quote.text === previous.text && !snapshot.quote.translated) {
@@ -1918,7 +1929,8 @@ export function repairCollected(
         next.text = snapshot.text;
         if (snapshot.translated) next.translated = true;
         else delete next.translated;
-        if (snapshot.segments) next.segments = snapshot.segments;
+        const segments = snapshot.segments ? sanitizeSegments(snapshot.segments) : undefined;
+        if (segments) next.segments = segments;
         else delete next.segments;
         // 一覧で見えた範囲だけを補い、空欄の補完から裏タブでの全文取得は依頼しない。
         if (snapshot.truncated) next.truncated = true;
