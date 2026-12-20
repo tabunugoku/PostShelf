@@ -45,7 +45,7 @@ import {
   withoutDescendantsResolver,
 } from './folderTree';
 import { isXImageUrl } from './media';
-import { assignOrder } from './ordering';
+import { assignOrder, COLLECT_BATCH_SIZE } from './ordering';
 import { sanitizeSegments, type Segment } from './segments';
 import { MCP_WRITE_MAX_POSTS, isValidMcpId } from './mcpprotocol';
 
@@ -164,6 +164,7 @@ export type StorageOpName =
   | 'patchBookmarkFolders'
   | 'removeBookmark'
   | 'addCollected'
+  | 'repairCollected'
   | 'fillMissing'
   | 'refreshFullText'
   | 'noteAccount';
@@ -1804,12 +1805,31 @@ function fillQuote(saved: QuoteSnapshot, incoming: QuoteSnapshot): QuoteSnapshot
   return Object.keys(patch).length ? { ...saved, ...patch } : undefined;
 }
 
+// 通常の欠損補完と再取り込みで、旧版が表示名の代わりに保存したハンドルも補完する。
+function missingMetadata(saved: FillView, incoming: FillView): Partial<Snapshot> {
+  const patch: Partial<Snapshot> = {};
+  const handle = saved.handle.replace(/^@/, '');
+  const lowerHandle = handle.toLowerCase();
+  const sameHandle = incoming.handle.replace(/^@/, '').toLowerCase() === lowerHandle;
+  const lowerSaved = saved.author.trim().toLowerCase();
+  const placeholder = !lowerSaved || lowerSaved === lowerHandle || lowerSaved === '@' + lowerHandle;
+  const name = incoming.author.trim();
+  const lowerName = name.toLowerCase();
+  const incomingPlaceholder = lowerName === lowerHandle || lowerName === '@' + lowerHandle;
+  if (placeholder && sameHandle && name && name !== saved.author && (!incomingPlaceholder || !lowerSaved)) {
+    patch.author = name;
+  }
+  if (!saved.createdAt && incoming.createdAt) patch.createdAt = incoming.createdAt;
+  if (!saved.hasLink && incoming.hasLink) patch.hasLink = true;
+  return patch;
+}
+
 /**
  * 保存側が空で、画面側に値がある項目だけを返す。既にある値は上書きしない。補えるものが無ければ null。
  * 保存データの更新 (fillMissing) と、画面側での「補える項目があるか」の判定の両方が、この 1 か所の規則を使う。
  */
 export function missingFields(saved: FillView, incoming: FillView): Partial<Snapshot> | null {
-  const patch: Partial<Snapshot> = {};
+  const patch = missingMetadata(saved, incoming);
   if ((!saved.avatar || isEmojiImageUrl(saved.avatar)) && httpsUrl(incoming.avatar) && !isEmojiImageUrl(incoming.avatar)) {
     patch.avatar = incoming.avatar;
   }
@@ -1821,12 +1841,6 @@ export function missingFields(saved: FillView, incoming: FillView): Partial<Snap
     patch.hasVideo = true;
     if (poster) patch.videoPoster = poster;
   }
-  // 名前が取れず、ハンドルで代用されていた保存分だけ
-  const handleName = saved.handle.replace(/^@/, '');
-  const name = incoming.author.trim();
-  if (saved.author === handleName && name && name !== handleName) patch.author = name;
-  if (!saved.createdAt && incoming.createdAt) patch.createdAt = incoming.createdAt;
-  if (!saved.hasLink && incoming.hasLink) patch.hasLink = true;
   // quote の有無は新規保存時に決める。後から見えた引用候補の誤検出を補完で固定しない。
   const quote = saved.quote ? cleanQuote(incoming.quote) : undefined;
   if (quote && isEmojiImageUrl(quote.avatar)) delete quote.avatar;
@@ -1837,13 +1851,17 @@ export function missingFields(saved: FillView, incoming: FillView): Partial<Snap
   return Object.keys(patch).length ? patch : null;
 }
 
+function fillViewOf(snapshot: Snapshot): FillView {
+  const { author, handle, avatar, media, hasVideo, hasLink, videoPoster, createdAt, quote } = snapshot;
+  return { author, handle, avatar, media, hasVideo, hasLink, videoPoster, createdAt, quote };
+}
+
 /** 画面側の判定用に、保存済みポストの補う対象の項目だけを返す (snapshot 全体は運ばない) */
 export async function getFillViews(accountId: string = scope): Promise<Map<string, FillView>> {
   const views = new Map<string, FillView>();
   for (const b of Object.values(await readMap(accountId))) {
     if (b.accountId !== accountId) continue;
-    const { author, handle, avatar, media, hasVideo, hasLink, videoPoster, createdAt, quote } = b.snapshot;
-    views.set(b.tweetId, { author, handle, avatar, media, hasVideo, hasLink, videoPoster, createdAt, quote });
+    views.set(b.tweetId, fillViewOf(b.snapshot));
   }
   return views;
 }
@@ -1870,16 +1888,132 @@ export function fillMissing(items: FillItem[], accountId: string = scope): Promi
   });
 }
 
+// 一覧と個別ページでメンションの大文字小文字が異なることがある。本文の他の部分は厳密に照合する。
+function normalizeMentions(text: string): string {
+  return text.replace(/@[A-Za-z0-9_]+/g, (mention) => mention.toLowerCase());
+}
+
+/** 再取り込みで保存済みポストの欠損を補い、全文取得の対象に戻した ID を返す。 */
+export function repairCollected(
+  items: {
+    tweetId: string;
+    snapshot: Snapshot;
+    legacyText?: string;
+    quoteAuthorBadge?: true;
+    originalPreview?: true;
+  }[],
+  accountId: string,
+): Promise<string[]> {
+  // 画像だけのポストにも表示名・日時・リンクの補完が必要。
+  if (!items.length) return Promise.resolve([]);
+  if (shouldRelayToBackground()) {
+    // 一覧の位置や画像の読み込み状態は補完には不要。
+    const targets = items.map(({ tweetId, snapshot, legacyText, quoteAuthorBadge, originalPreview }) => ({
+      tweetId, snapshot, legacyText, quoteAuthorBadge, originalPreview,
+    }));
+    return relayStorageOp<string[]>('repairCollected', { accountId, items: targets });
+  }
+  return serial(async () => {
+    const map = await readMany(items.map((it) => bookmarkKey(accountId, it.tweetId)));
+    const before = { ...map };
+    const ids: string[] = [];
+    let changed = false;
+    for (const { tweetId, snapshot, legacyText, quoteAuthorBadge, originalPreview } of items) {
+      const key = bookmarkKey(accountId, tweetId);
+      const saved = map[key];
+      if (!saved || saved.archived) continue;
+      // 一覧には翻訳済みの印が出ない場合もある。保存直前に空欄か確かめ、表示中の本文と印を組で扱う。
+      const fillText = !saved.snapshot.text.trim() && !!snapshot.text.trim();
+      // 全文や編集後の本文を上書きしない。旧版で「さらに表示」まで保存した場合も照合する。
+      const restore = !fillText && snapshot.truncated && snapshot.text && saved.snapshot.truncated === undefined
+        && (saved.snapshot.text === snapshot.text || saved.snapshot.text === legacyText);
+      // 通常の欠損補完と違い、一覧を再取り込みしたときだけ投稿先が分かる引用を追加する。
+      const previous = saved.snapshot.quote;
+      let quote = !previous && snapshot.quote?.url ? cleanQuote(snapshot.quote) : undefined;
+      if (quote && isEmojiImageUrl(quote.avatar)) delete quote.avatar;
+      // 翻訳表示が見当たらないだけでは印を消さない。旧版の誤判定と同じ構造で、引用先と本文も一致した場合だけ直す。
+      if (quoteAuthorBadge && previous?.translated && previous.url && previous.text
+        && snapshot.quote?.url === previous.url && snapshot.quote.text === previous.text && !snapshot.quote.translated) {
+        quote = { ...previous };
+        delete quote.translated;
+      }
+      const metadata = missingMetadata(saved.snapshot, snapshot);
+      // 旧版が全文取得時に翻訳ボタンを誤認した場合。短い共通の書き出しだけで翻訳の印を消さない。
+      const clearTranslation = originalPreview && snapshot.truncated && !snapshot.translated
+        && saved.snapshot.translated && saved.snapshot.truncated === false
+        && snapshot.url === saved.snapshot.url && snapshot.text.trim().length >= 120
+        && saved.snapshot.text.length > snapshot.text.length
+        && normalizeMentions(saved.snapshot.text.slice(0, snapshot.text.length)) === normalizeMentions(snapshot.text);
+      if (!restore && !quote && !fillText && !clearTranslation && !Object.keys(metadata).length) continue;
+      const next = { ...saved.snapshot, ...metadata };
+      if (clearTranslation) delete next.translated;
+      if (fillText) {
+        next.text = snapshot.text;
+        if (snapshot.translated) next.translated = true;
+        else delete next.translated;
+        const segments = snapshot.segments ? sanitizeSegments(snapshot.segments) : undefined;
+        if (segments) next.segments = segments;
+        else delete next.segments;
+        // 一覧で見えた範囲だけを補い、空欄の補完から裏タブでの全文取得は依頼しない。
+        if (snapshot.truncated) next.truncated = true;
+        else delete next.truncated;
+      }
+      if (restore) {
+        next.truncated = true;
+        ids.push(tweetId);
+      }
+      if (quote) next.quote = quote;
+      map[key] = { ...saved, snapshot: next };
+      changed = true;
+    }
+    if (changed) await writeBookmarkChanges(before, map);
+    return ids;
+  });
+}
+
+type CollectedItem = { tweetId: string; snapshot?: Bookmark['snapshot']; listIndex?: number };
+
+/** X の先頭から位置を照合できた最初の一括保存分で、逆転した未分類の保存順だけを直す。 */
+function repairInboxOrder(items: CollectedItem[], map: BookmarkMap, accountId: string): boolean {
+  const head: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (head.length >= COLLECT_BATCH_SIZE || item.listIndex !== seen.size) break;
+    const key = bookmarkKey(accountId, item.tweetId);
+    if (seen.has(key) || map[key]?.archived) break;
+    seen.add(key);
+    // 先頭の新規分は補正後に日時を割り当てる。欠番や保存済みの間の新規行はまたがない。
+    if (!map[key] && !head.length && item.snapshot) continue;
+    if (!map[key]) break;
+    head.push(key);
+  }
+  let changed = false;
+  for (let i = head.length - 2; i >= 0; i--) {
+    const upper = map[head[i]];
+    const lower = map[head[i + 1]];
+    if (upper.folderIds.length !== 1 || upper.folderIds[0] !== INBOX_ID) continue;
+    if (upper.savedAt > lower.savedAt) continue;
+    // 再取り込み日時にリセットせず、直下の投稿より 1 ミリ秒だけ新しくする。
+    map[head[i]] = { ...upper, savedAt: lower.savedAt + 1 };
+    changed = true;
+  }
+  return changed;
+}
+
 /**
- * フォルダ未所属で取り込む (ページ収集用)。既存ポストは触らない。
+ * フォルダ未所属で取り込む (ページ収集用)。既存分は X の先頭で確認した未分類の順序だけ補正する。
  * 取り込んだポストは専用の「未分類」フォルダへ入れる。
  *
  * items は x.com の一覧の並び (上から下 = 新しい追加順) のまま渡す。savedAt は取り込んだ時刻ではなく、
  * 一覧での位置から決めるので (src/shared/ordering.ts)、「保存が新しい順」が x.com のブックマークの並びと一致する。
- * 取り込み済みのポストは、並びの基準 (すぐ上・すぐ下) として使うだけで、変更しない。
+ * 取り込み済みのポストは位置を確認できた先頭側の未分類だけ補正し、並びの基準にする。
  * @param startedAt 取り込みの開始時刻 (いちばん上の区間の基準)
  */
-export function addCollected(items: { tweetId: string; snapshot?: Bookmark['snapshot'] }[], startedAt: number = Date.now(), accountId: string = scope): Promise<number> {
+export function addCollected(
+  items: CollectedItem[],
+  startedAt: number = Date.now(),
+  accountId: string = scope,
+): Promise<number> {
   if (items.length === 0) return Promise.resolve(0);
   if (shouldRelayToBackground()) return relayStorageOp<number>('addCollected', { accountId, items, startedAt });
   // 取り込み中にアカウントが切り替わっても、保存先は開始時のアカウントのまま (v26)。モジュールの scope には頼らない
@@ -1897,8 +2031,12 @@ export function addCollected(items: { tweetId: string; snapshot?: Bookmark['snap
     const folders = await readAllFolders();
     const map = await readMany(items.map((item) => keyOf(item.tweetId)));
     const before = { ...map };
+    const reordered = repairInboxOrder(items, map, accountId);
     const { order, fresh } = plan(map);
-    if (fresh.length === 0) return 0;
+    if (fresh.length === 0) {
+      if (reordered) await writeBookmarkChanges(before, map);
+      return 0;
+    }
     let added = 0;
     for (const it of fresh) {
       if (map[keyOf(it.tweetId)]) continue;
@@ -1957,11 +2095,29 @@ export interface DataChange {
 }
 
 type DataChangeListener = (change: DataChange) => void;
+type SnapshotListener = 'ignore' | ((updates: readonly { accountId: string; tweetId: string; view: FillView }[]) => void);
+
+// 作成・削除・仕分けが一件でも混ざれば通常の変更通知に戻す。補完と他タブの操作を時間で区別しない。
+function snapshotUpdates(change: DataChange, changes: Record<string, chrome.storage.StorageChange>) {
+  if (change.folders || change.accounts || change.bookmarkKeys.length > 100) return null;
+  const updates = [];
+  for (const key of change.bookmarkKeys) {
+    const { oldValue: before, newValue: after } = changes['bm:' + key];
+    if (!validBookmark(before) || !validBookmark(after)
+      || before.accountId !== after.accountId || before.tweetId !== after.tweetId
+      || bookmarkKey(after.accountId, after.tweetId) !== key
+      || before.savedAt !== after.savedAt || before.archived !== after.archived
+      || before.folderIds.length !== after.folderIds.length
+      || before.folderIds.some((id, i) => id !== after.folderIds[i])) return null;
+    updates.push({ accountId: after.accountId, tweetId: after.tweetId, view: fillViewOf(after.snapshot) });
+  }
+  return updates;
+}
 
 /** データの変更の購読者と、それらが共有する 1 本の storage.onChanged のリスナー */
 interface DataChannel {
   events: typeof chrome.storage.onChanged;
-  subscribers: Set<{ cb: DataChangeListener }>;
+  subscribers: Set<{ cb: DataChangeListener; snapshots?: SnapshotListener }>;
   listener: (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
 }
 /** storage.onChanged ごとの窓口。chrome が A → B → A と入れ替わっても、A のリスナーを二重に付けない */
@@ -1989,8 +2145,16 @@ function dataChannelOf(events: typeof chrome.storage.onChanged): DataChannel {
     if (!change) return;
     // 通知の中で読み出す購読者がいるので、これまでどおり同期で呼ぶ。1 人の失敗で、ほかの購読者を止めない
     let failure: { error: unknown } | undefined;
+    let updates: ReturnType<typeof snapshotUpdates> | undefined;
     for (const subscriber of [...subscribers]) {
       try {
+        if (subscriber.snapshots) {
+          if (updates === undefined) updates = snapshotUpdates(change, changes);
+          if (updates) {
+            if (subscriber.snapshots !== 'ignore') subscriber.snapshots(updates);
+            continue;
+          }
+        }
         subscriber.cb(change);
       } catch (error) {
         failure ??= { error };
@@ -2005,13 +2169,13 @@ function dataChannelOf(events: typeof chrome.storage.onChanged): DataChannel {
 
 /**
  * フォルダ/ブックマーク/アカウントが変わったら、変更の概要とともに呼ばれる (別タブ・manager からの変更も拾う)。解除関数を返す。
- * 概要の配列は購読者の間で共有するので、書き換えない
+ * 概要と補完の差分は購読者間で共有するので、配列も中身も書き換えない。
  */
-export function onDataChangedDetail(cb: DataChangeListener): () => void {
+export function onDataChangedDetail(cb: DataChangeListener, snapshots?: SnapshotListener): () => void {
   const events = chrome.storage.onChanged;
   if (!events) return () => {};
   const channel = dataChannelOf(events);
-  const entry = { cb };
+  const entry = { cb, snapshots };
   // 最初の購読者でリスナーを付け、最後の購読者が抜けたら外す
   if (channel.subscribers.size === 0) events.addListener(channel.listener as never);
   channel.subscribers.add(entry);
@@ -2021,9 +2185,9 @@ export function onDataChangedDetail(cb: DataChangeListener): () => void {
   };
 }
 
-/** フォルダ/ブックマーク/アカウントが変わったら呼ばれる (別タブ・manager からの変更も拾う)。解除関数を返す */
-export function onDataChanged(cb: () => void): () => void {
-  return onDataChangedDetail(() => cb());
+/** 保存データの変更を購読する。補完のみの通知は省略または共有の差分（変更不可）で受け取れる。 */
+export function onDataChanged(cb: () => void, snapshots?: SnapshotListener): () => void {
+  return onDataChangedDetail(() => cb(), snapshots);
 }
 
 // ---- Bulk operations (manager) ----

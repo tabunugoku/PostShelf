@@ -4,9 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetAccount, setCurrentAccount } from '../src/content/account';
 import { installChromeMock } from './chrome-mock';
 import { EMPTY_GRACE_MS, THROTTLE_MS, getLocalHealth, inspect, isBroken, resetHealth, runHealthCheck, scheduleHealthCheck } from '../src/content/health';
-import { applyButtonMode, injectButtons } from '../src/content/buttons';
+import { applyButtonMode, initButtons, injectButtons } from '../src/content/buttons';
 import { installGlobalHandlers } from '../src/content/popover';
 import { setNativeBookmark } from '../src/content/native';
+import { collectVisible } from '../src/content/collect';
 import { getHealth } from '../src/shared/settings';
 import { buildReport, safePath } from '../src/shared/diagnostics';
 import { queryFirst } from '../src/shared/selectors';
@@ -14,6 +15,7 @@ import { queryFirst } from '../src/shared/selectors';
 const fx = (n: string) => readFileSync(resolve(process.cwd(), `test/fixtures/${n}.html`), 'utf8');
 const NORMAL = fx('tweet');
 const DEGRADED = fx('tweet-degraded');
+const ENGAGEMENT = fx('tweet-engagement');
 const BROKEN = fx('tweet-broken');
 const tick = () => new Promise((r) => setTimeout(r, 20));
 
@@ -32,23 +34,120 @@ afterEach(() => {
 });
 
 describe('queryFirst reports which candidate matched', () => {
-  it('first candidate = index 0, structural fallback = index 1', () => {
+  it('従来の目印を優先し、新しい X の目印の後で汎用候補を使う', () => {
     document.body.innerHTML = NORMAL;
     expect(queryFirst(document, 'tweet')!.index).toBe(0);
     document.body.innerHTML = DEGRADED;
-    expect(queryFirst(document, 'tweet')!.index).toBe(1);
+    expect(queryFirst(document, 'tweet')!.index).toBe(2);
     expect(queryFirst(document, 'userName')!.index).toBe(1);
-    expect(queryFirst(document, 'tweetText')!.index).toBe(1);
+    expect(queryFirst(document, 'tweetText')!.index).toBe(3);
     expect(queryFirst(document, 'bookmarkButton')!.index).toBe(0);
     expect(queryFirst(document, 'removeBookmark')).toBeNull();
   });
 });
 
 describe('inspect: ok / degraded / broken', () => {
+  it('新しい操作列のポストから投稿者と本文を取り込む', () => {
+    document.body.innerHTML = ENGAGEMENT;
+    expect(collectVisible()).toMatchObject([{
+      tweetId: '1234567890',
+      snapshot: { handle: '@sample_author', author: '見本', text: '架空のポストです' },
+    }]);
+  });
+
+  it('通常のポストリンクだけでは時刻とみなさず停止する', () => {
+    document.body.innerHTML = ENGAGEMENT.replace('id="_sample_-time"', '');
+    expect(inspect()).toMatchObject({ state: 'broken', missing: ['time'] });
+  });
+
+  it('別の投稿へのリンクが先にあっても時刻リンクの ID を使い、相対時刻から日時を推測しない', () => {
+    document.body.innerHTML = ENGAGEMENT;
+    document.querySelector('article')!.insertAdjacentHTML('afterbegin', '<a href="/sample_other/status/99">参照</a>');
+    const [post] = collectVisible();
+    expect(post.tweetId).toBe('1234567890');
+    expect(post.snapshot.createdAt).toBeUndefined();
+  });
+
+  it('新しい操作列でもブックマークがなければ停止する', () => {
+    document.body.innerHTML = ENGAGEMENT.replace('#icon-bookmark', '#icon-share');
+    expect(inspect()).toMatchObject({ state: 'broken', missing: ['bookmarkButton'] });
+  });
+
+  it('新しい操作列でブックマークを特定し、フォルダボタンを追加する', () => {
+    document.body.innerHTML = ENGAGEMENT;
+    expect(runHealthCheck()).toMatchObject({ state: 'ok', fallback: [] });
+    injectButtons();
+    expect(document.querySelectorAll('[data-postshelf-btn]')).toHaveLength(1);
+  });
+
+  it('履歴の保存済みボタンの横にフォルダを出し、連動では解除だけを行う', () => {
+    document.body.innerHTML = ENGAGEMENT;
+    const article = document.querySelector('article')!;
+    article.querySelector('button:last-child')!.outerHTML = fx('history-bookmark');
+    const saved = article.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')!;
+    const click = vi.spyOn(saved, 'click');
+    expect(inspect(document, '/i/history')).toMatchObject({ state: 'ok', missing: [], fallback: [] });
+    runHealthCheck();
+    injectButtons();
+    expect(saved.nextElementSibling?.hasAttribute('data-postshelf-btn')).toBe(true);
+    expect(setNativeBookmark(article, true)).toBe(false);
+    expect(setNativeBookmark(article, false)).toBe(true);
+    expect(click).toHaveBeenCalledTimes(1);
+  });
+
+  it('新しい操作列でいいねを押さず、保存状態に応じて連動する', () => {
+    document.body.innerHTML = ENGAGEMENT;
+    const buttons = document.querySelectorAll('button');
+    const like = vi.spyOn(buttons[0], 'click');
+    const bookmark = vi.spyOn(buttons[1], 'click');
+    const article = document.querySelector('article')!;
+    expect(setNativeBookmark(article, true)).toBe(true);
+    expect(setNativeBookmark(article, false)).toBe(false);
+    buttons[1].setAttribute('aria-pressed', 'true');
+    expect(setNativeBookmark(article, true)).toBe(false);
+    expect(setNativeBookmark(article, false)).toBe(true);
+    expect(bookmark).toHaveBeenCalledTimes(2);
+    expect(like).not.toHaveBeenCalled();
+  });
+
+  it('保存状態が読めなければ X 側のボタンを押さない', () => {
+    document.body.innerHTML = ENGAGEMENT.replaceAll('aria-pressed="false"', '');
+    const article = document.querySelector('article')!;
+    expect(setNativeBookmark(article, true)).toBe(false);
+    expect(setNativeBookmark(article, false)).toBe(false);
+  });
+
+  it('ラベルだけではブックマークボタンと判定しない', () => {
+    document.body.innerHTML = `
+      <button aria-label="ブックマーク"></button>
+      <div role="group"><button aria-label="ブックマークをすべて削除"></button></div>
+    `;
+    expect(queryFirst(document, 'bookmarkButton')).toBeNull();
+  });
+
   it('ok when everything is found by the first candidate', () => {
     document.body.innerHTML = NORMAL;
     expect(inspect()).toMatchObject({ state: 'ok', missing: [], fallback: [], articles: 1 });
   });
+  it('新しい画面の再診断で保存済みの警告を解除する', async () => {
+    document.body.innerHTML = DEGRADED;
+    runHealthCheck();
+    expect((await getHealth())?.state).toBe('degraded');
+    document.body.innerHTML = ENGAGEMENT;
+    runHealthCheck();
+    expect(await getHealth()).toMatchObject({ state: 'ok', fallback: [] });
+  });
+
+  it('翻訳文のある個別ページも正常と判定する', () => {
+    document.body.innerHTML = fx('translated-engagement');
+    expect(inspect()).toMatchObject({ state: 'ok', fallback: [] });
+  });
+
+  it('新しい操作列でも本文を汎用の言語属性だけで見つけた場合は警告する', () => {
+    document.body.innerHTML = ENGAGEMENT.replace('id="_sample_-text"', '');
+    expect(inspect()).toMatchObject({ state: 'degraded', fallback: ['tweetText'] });
+  });
+
   it('degraded when some elements are only found by fallbacks', () => {
     document.body.innerHTML = DEGRADED;
     const r = inspect()!;
@@ -111,6 +210,36 @@ describe('runHealthCheck stores the result locally', () => {
 });
 
 describe('throttle (10 s)', () => {
+  it('新しい X で time がなくても、10 秒後の診断でフォルダボタンが消えない', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(100_000);
+    const stop = initButtons();
+    try {
+      // 初回の診断のあとにタイムラインが描画される。
+      runHealthCheck();
+      document.body.innerHTML = ENGAGEMENT;
+      injectButtons();
+      const first = document.querySelector('[data-postshelf-btn]');
+      expect(first).not.toBeNull();
+      for (const id of ['1234567891', '1234567892']) {
+        const post = ENGAGEMENT.replace('1234567890', id).replaceAll('_sample_', id);
+        document.body.insertAdjacentHTML('beforeend', post);
+      }
+      injectButtons();
+      scheduleHealthCheck();
+      vi.advanceTimersByTime(THROTTLE_MS);
+      expect(document.querySelectorAll('[data-postshelf-btn]')).toHaveLength(3);
+      expect(document.querySelector('[data-postshelf-btn]')).toBe(first);
+      expect(getLocalHealth()).toMatchObject({
+        state: 'ok',
+        missing: [],
+        fallback: [],
+      });
+    } finally {
+      stop();
+    }
+  });
+
   it('runs immediately the first time, then at most once per 10 s no matter how many DOM changes', () => {
     vi.useFakeTimers();
     vi.setSystemTime(100_000);

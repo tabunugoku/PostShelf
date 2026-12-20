@@ -5,7 +5,8 @@
  * 読むのは、いま見ている画面の DOM だけ。保存されていないポストは保存しない。
  */
 import { bookmarkKey } from '../shared/models';
-import { fillMissing, refreshFullText } from '../shared/storage';
+import { queryOwn } from '../shared/selectors';
+import { fillMissing, refreshFullText, repairCollected } from '../shared/storage';
 import { getCurrentAccount } from './account';
 import { findArticle } from './messages';
 import { extractTweet, fillSource, hasPending, type Extracted } from './snapshot';
@@ -29,6 +30,8 @@ function remember(set: Set<string>, key: string): void {
 
 /** 保存済みと確かめたポスト。確かめ直しで storage を読み続けないための記録 (保存の削除には追従しない) */
 const stored = new Set<string>();
+// 旧版で空欄になったポストでは、最初の描画より遅れて翻訳が届く場合も補完する。
+const emptyText = new Set<string>();
 
 /** ローカルの保存データにそのポストがあるか。読めなかったときは、従来どおり service worker に任せるため true */
 async function isStored(accountId: string, tweetId: string): Promise<boolean> {
@@ -38,6 +41,8 @@ async function isStored(accountId: string, tweetId: string): Promise<boolean> {
     const storageKey = 'bm:' + key;
     const data = await chrome.storage.local.get(storageKey);
     if (!data?.[storageKey]) return false;
+    const saved = data[storageKey] as { snapshot?: { text?: string } };
+    if (typeof saved.snapshot?.text === 'string' && !saved.snapshot.text.trim()) remember(emptyText, key);
     remember(stored, key);
     return true;
   } catch {
@@ -66,11 +71,15 @@ export async function updateFromStatusPage(): Promise<boolean> {
     return false;
   }
   const key = `${account.id}:${id}`;
-  if (checked.has(key) && filled.has(key)) {
+  if (checked.has(key) && filled.has(key) && !emptyText.has(key)) {
     pendingKey = null;
     return false;
   }
   const article = findArticle(id);
+  // 画像だけの保存分では遅れて表示される本文だけを待ち、描画のたびの画像・引用の再解析を省く。
+  if (article && filled.has(key) && emptyText.has(key) && !queryOwn(article, 'tweetText')?.el.textContent?.trim()) {
+    return false;
+  }
   const ex = article ? extractTweet(article) : null;
   const nextPendingKey = ex && hasPending(ex)
     ? `${key}:${!!ex.avatarPending}:${!!ex.mediaPending}:${!!ex.quoteAvatarPending}`
@@ -78,6 +87,16 @@ export async function updateFromStatusPage(): Promise<boolean> {
   const unchangedPending = nextPendingKey !== null && nextPendingKey === pendingKey;
   pendingKey = nextPendingKey;
   if (ex && !unchangedPending) await fillFromPage(account.id, ex);
+  if (emptyText.has(key) && ex?.snapshot.translated && ex.snapshot.text && !ex.snapshot.truncated) {
+    // 個別ページでは翻訳文だけを補う。引用の追加は一覧の再取り込みに限る。
+    const { quote: _quote, ...snapshot } = ex.snapshot;
+    try {
+      await repairCollected([{ tweetId: id, snapshot }], account.id);
+      emptyText.delete(key);
+    } catch {
+      // 次の描画で再試行する。
+    }
+  }
   if (checked.has(key)) return false;
   if (!ex || ex.snapshot.truncated || !ex.snapshot.text) return false; // まだ読み込み中、または、このページでもたたまれている
   if (!(await isStored(account.id, id))) return false; // 保存していないポストは、service worker へ頼まない

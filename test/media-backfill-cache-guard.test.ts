@@ -51,6 +51,45 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('他のアカウントの補完を除き、一覧を再読込せずに反映する', async () => {
+  const cache = views();
+  const read = vi.mocked(storage.getFillViews).mockResolvedValue(cache);
+  const watcher = new media.VisibleMediaBackfill();
+  await watcher.update();
+  const view = cache.get('102')!;
+  watcher.updateViews([
+    { accountId: 'me', tweetId: '102', view: { ...view, hasVideo: true } },
+    { accountId: 'other', tweetId: '102', view },
+  ]);
+  await watcher.update();
+  expect(cache.get('102')?.hasVideo).toBe(true);
+  expect(read).toHaveBeenCalledOnce();
+});
+
+it('補完の書き込み中に届いた変更を再確認する', async () => {
+  const pending = deferred<number>();
+  const write = vi.mocked(storage.fillMissing).mockReturnValueOnce(pending.promise);
+  const watcher = new media.VisibleMediaBackfill();
+  const running = watcher.update();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(write).toHaveBeenCalledOnce();
+  watcher.updateViews([{ accountId: 'me', tweetId: '102', view: views().get('102')! }]);
+  pending.resolve(1);
+  await running;
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(storage.getFillViews).toHaveBeenCalledOnce();
+});
+
+it('切替先の読み込み中に届いた変更で古い結果を破棄する', async () => {
+  const watcher = new media.VisibleMediaBackfill();
+  await watcher.update();
+  account.setCurrentAccount({ id: 'other', handle: 'other', lastSeenAt: 0 });
+  const running = watcher.update();
+  watcher.updateViews([{ accountId: 'other', tweetId: '102', view: views().get('102')! }]);
+  await running;
+  expect(storage.getFillViews).toHaveBeenCalledTimes(3);
+});
+
 it('未保存のポストは確認済みとして数え、期限が過ぎても保存データを読み直さない', async () => {
   const read = vi.mocked(storage.getFillViews).mockResolvedValue(views());
   const watcher = new media.VisibleMediaBackfill();

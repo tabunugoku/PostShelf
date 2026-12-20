@@ -2,12 +2,14 @@
  * X の画面構造の自己診断 (自動更新はしない。外部サーバーからセレクタを取得することもしない)。
  *
  * - ポストが 1 件以上表示されているとき、必要な要素が見つかるかを検査する
- * - 3 状態: ok (すべて 1 番目の候補で見つかった) / degraded (フォールバックで見つかった要素がある) / broken (見つからない要素がある)
+ * - 3 状態: ok (対応済みの構造) / degraded (汎用の候補に頼った要素がある) / broken (見つからない要素がある)
  * - 結果は chrome.storage.local の `health` に保存する (外部には送らない)
  * - broken のとき: PostShelf のボタンを挿入せず、置き換えモードの横取りも、連動モードのクリックもしない (X 標準の動作に一切触れない)
  * - DOM の変化のたびに検査するが、実行は 10 秒以上の間隔にスロットルする
  */
-import { isBookmarksPath, queryAllFirst, queryFirst, type SelKey } from '../shared/selectors';
+import {
+  isBookmarksPath, isEngagementMatch, queryAllFirst, queryFirst, type SelKey, usesEngagementLayout,
+} from '../shared/selectors';
 import { safePath } from '../shared/diagnostics';
 import { saveHealth, type Health, type HealthState } from '../shared/settings';
 import { watchBody } from './domwatch';
@@ -52,18 +54,19 @@ export function inspect(root: ParentNode = document, path: string = location.pat
   }
   const missing: string[] = [];
   const fallback: string[] = [];
-  if (tweets.index > 0) fallback.push('tweet');
+  const engagement = usesEngagementLayout(tweets.index);
+  if (tweets.index > 0 && !engagement) fallback.push('tweet');
   const articles = tweets.els.slice(0, MAX_ARTICLES);
 
   const judge = (key: SelKey) => {
-    let best = Infinity;
+    let found = false;
     for (const a of articles) {
       const f = queryFirst(a, key);
-      if (f && f.index < best) best = f.index;
-      if (best === 0) break; // 1 番目の候補で見つかれば、これ以上は結果が変わらない
+      if (!f) continue;
+      if (f.index === 0 || (engagement && isEngagementMatch(key, f))) return 'ok';
+      found = true;
     }
-    if (best === Infinity) return 'missing' as const;
-    return best > 0 ? ('fallback' as const) : ('ok' as const);
+    return found ? 'fallback' : 'missing';
   };
   for (const key of REQUIRED) {
     const r = judge(key);

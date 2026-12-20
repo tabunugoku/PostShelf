@@ -1,4 +1,11 @@
-import { bookmarkButtonGeometry, closestFirst, queryAllFirst, queryFirst } from '../shared/selectors';
+import {
+  bookmarkButtonGeometry,
+  closestFirst,
+  isEngagementButton,
+  queryAllFirst,
+  queryFirst,
+  X_SECONDARY_CLASS,
+} from '../shared/selectors';
 import { isBroken, subscribeHealth } from './health';
 import { t } from '../shared/strings';
 import { listBookmarks, onDataChanged, listFolders } from '../shared/storage';
@@ -172,7 +179,8 @@ function setSaved(host: HTMLElement, folders: Folder[]): void {
   const n = folders.length;
   host.toggleAttribute('data-saved', n > 0);
   if (host.hasAttribute(BTN_ATTR)) {
-    setStyleOnce(host, 'color', n > 0 ? savedColor(folders) : '#71767b');
+    const neutral = host.classList.contains(X_SECONDARY_CLASS) ? '' : '#71767b';
+    setStyleOnce(host, 'color', n > 0 ? savedColor(folders) : neutral);
     const label = n > 0 ? t('savedBadgeTitle', n) : t('openFolders');
     if (host.title !== label) host.title = label;
     if (host.getAttribute('aria-label') !== label) host.setAttribute('aria-label', label);
@@ -213,7 +221,7 @@ function watchShared(): void {
   unwatchShared = onDataChanged(() => {
     dropShared();
     for (const subscriber of sharedSubscribers) subscriber();
-  });
+  }, 'ignore');
 }
 async function loadShared(): Promise<Shared> {
   const account = getCurrentAccount()!.id;
@@ -312,6 +320,11 @@ export function injectButtons(root: ParentNode = document): void {
   }));
   for (const { article, bookmark, geometry } of measurements) {
     const button = createSeparateButton(article);
+    // X 側で保存済みの青やホバー色を拾わず、テーマ変更にも追従する。
+    if (isEngagementButton(bookmark)) {
+      button.classList.add(X_SECONDARY_CLASS);
+      button.style.color = '';
+    }
     applySeparateButtonSize(button, geometry);
     placeSeparateButton(bookmark, button);
     watchSize(bookmark, button);

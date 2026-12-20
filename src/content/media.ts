@@ -58,6 +58,20 @@ export class VisibleMediaBackfill {
     this.unsavedChecked.clear(); // 保存データが変わると、未保存だったポストが保存済みになっていることがある
   }
 
+  /** 一覧を読み込み中なら従来の再読込に任せ、確定したキャッシュには変更分だけを反映する。 */
+  updateViews(updates: readonly { accountId: string; tweetId: string; view: FillView }[]): void {
+    if (!this.cache || this.cache.account !== this.d.accountId()
+      || this.d.now() - this.cache.at >= MEDIA_VIEWS_MAX_AGE_MS) return this.invalidate();
+    // 書き込み待ちの間に通知用タイマーが発火しても、処理の終了時に変更分を再確認する。
+    if (this.running && updates.some((update) => update.accountId === this.cache?.account)) this.generation++;
+    for (const { accountId, tweetId, view } of updates) {
+      if (accountId !== this.cache.account) continue;
+      this.cache.views.set(tweetId, view);
+      this.checked.delete(tweetId);
+      this.unsavedChecked.delete(tweetId);
+    }
+  }
+
   /** 画面から消えた ID は確認済みの記録から外す (仮想化で戻ってきたときに読み直せるように) */
   private dropAbsent(present: ReadonlySet<string>): void {
     for (const id of this.checked) if (!present.has(id)) this.checked.delete(id);
@@ -152,7 +166,13 @@ export function installMediaBackfill(): () => void {
     deferredWhileHidden = false;
     scheduleMediaBackfill();
   };
-  const offs = [onDataChanged(changed), subscribeAccount(changed)];
+  const offs = [
+    onDataChanged(changed, (updates) => {
+      media.updateViews(updates);
+      scheduleMediaBackfill();
+    }),
+    subscribeAccount(changed),
+  ];
   pathListeners.add(pathChanged);
   document.addEventListener('visibilitychange', onVisibility);
   scheduleMediaBackfill();

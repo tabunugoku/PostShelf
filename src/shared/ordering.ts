@@ -7,6 +7,9 @@
  * seq: 画面に出てきた順 (上から下) のポスト。savedAt があるものは取り込み済み (基準)、無いものは新しいポスト。
  * 新しいポストが連続する区間ごとに、すぐ上の取り込み済み (U) とすぐ下の取り込み済み (L) の savedAt から値を決める。
  */
+/** 自動取り込みの一括保存件数。既存の並びを照合する先頭の範囲にも使う。 */
+export const COLLECT_BATCH_SIZE = 20;
+
 export interface SeqItem {
   id: string;
   /** 取り込み済みのときの savedAt。undefined = 新しいポスト */

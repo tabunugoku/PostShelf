@@ -4,13 +4,13 @@
  * 各要素は「優先順の候補リスト」。1 番目は今の `data-testid`、2 番目以降は言語に依存しない構造的な候補。
  * `aria-label` の文言には依存しない (X の表示言語で変わるため)。
  * 取得は queryFirst / queryAllFirst / closestFirst を使い、「何番目の候補で見つかったか」を返す
- * (health.ts が 1 番目以外 = degraded を検出するのに使う)。
+ * (health.ts では新しい操作列に対応する候補も正常とみなす)。
  *
  * 前提 (test/fixtures/*.html に固定。実機未確認の推測を含む):
  *  - ポストは article[data-testid="tweet"]
  *  - ブックマークボタンは未保存で [data-testid="bookmark"]、保存済みで [data-testid="removeBookmark"]
  *  - 投稿者表示は [data-testid="User-Name"]、本文は [data-testid="tweetText"]
- *  - 投稿日時は <time datetime> で、親の <a href="/{handle}/status/{id}"> に包まれる
+ *  - 投稿日時はリンク内の <time datetime>、または新しい X の時刻リンク
  */
 import { isEmojiImageUrl } from './avatar';
 
@@ -24,27 +24,65 @@ export function hasTweetStatusLink(root: ParentNode, tweetId: string): boolean {
   return false;
 }
 
+const engagementButton = 'button.x-engagement-button';
+const engagementArticle = 'article:has(' + engagementButton + ')';
+const engagementAuthor = 'a[href^="/"]:not([href*="/status/"]):has(span)';
+/** 新しい操作列で未選択のアイコンに使われるテーマ色。 */
+export const X_SECONDARY_CLASS = 'text-secondary';
+
+/** 新しい操作列かどうかを、保存状態や表示言語によらず判定する。 */
+export function isEngagementButton(button: Element): boolean {
+  return button.matches(engagementButton);
+}
+
+// ホームの未保存は use、履歴の保存済みは svg 自身にアイコン名がある。逆の組み合わせは実機未確認。
+// 「いいね」も aria-pressed を持つので、アイコン名まで照合する。
+const bookmarkToggle = engagementButton + ':has('
+  + 'svg use[href="#icon-bookmark"], svg use[href="#icon-bookmark-fill"], '
+  + 'svg[data-icon="icon-bookmark"], svg[data-icon="icon-bookmark-fill"])';
+// 新しい X では時刻リンク自体に相対時刻が入る。動的な ID の末尾と投稿先を照合し、本文のリンクと区別する。
+const postTimeLink = 'a[id$="-time"][href^="/"][href*="/status/"]';
+// 新しい個別ページの時刻には time も ID 末尾の -time もない。本文や動画のリンクより優先する。
+const detailTimeLink = 'a[aria-current="page"][data-base-ui-tooltip-trigger][href^="/"][href*="/status/"]';
+// 新しい X では本文と「さらに表示」が同じ div に入る。ボタンの文字を本文やリンクの並びに含めない。
+// 翻訳文とリンクだけの返信には lang がない場合がある。返信入力欄の重ね表示は除く。
+const postBody = 'div[dir="auto"].whitespace-pre-wrap.letterforms-chirp.wrap-anywhere'
+  + ':not(form *, [data-composer] *, [aria-hidden="true"], [hidden])';
+const postTextSpans = ['div[lang]', postBody].map((body) => body + ' > span[id$="-text"]');
+const engagementText = postTextSpans.join(', ');
+const accountTrigger = 'button[data-slot="xds-menu-trigger"][aria-haspopup="menu"]'
+  + ':not(article *, main *, [data-slot="xds-dock"] *, [role="dialog"] *):has(.x-avatar img[alt^="@"])';
+const videoThumbs = [
+  'img[src^="https://pbs.twimg.com/amplify_video_thumb/"]',
+  'img[src^="https://pbs.twimg.com/ext_tw_video_thumb/"]',
+] as const;
+
 export const CANDIDATES = {
-  // 2 番目: X の article は role="article" を持つ (推測)
-  tweet: ['article[data-testid="tweet"]', 'article[role="article"]'],
-  // 2 番目: 本文の div は lang 属性を持つ (推測)
-  tweetText: ['[data-testid="tweetText"]', 'div[lang]'],
+  // 広告の article や本文の前にある別の言語表示より、新しい X の目印を優先する。
+  tweet: ['article[data-testid="tweet"]', engagementArticle, 'article[role="article"]'],
+  tweetText: ['[data-testid="tweetText"]', engagementText, postBody, 'div[lang]'],
   // 2 番目: 投稿者名のリンクは「/status/ を含まない、先頭が / のリンク」(推測)
-  userName: ['[data-testid="User-Name"]', 'a[role="link"][href^="/"]:not([href*="/status/"])'],
-  // 候補が 1 つだけ: 標準ブックマークボタンは data-testid 以外に言語非依存の目印が無い (aria-label は表示言語で変わる)
-  bookmark: ['[data-testid="bookmark"]'],
-  removeBookmark: ['[data-testid="removeBookmark"]'],
-  // 位置の特定と存在確認用 (未保存 / 保存済みのどちらか)。候補が 1 つだけの理由は上と同じ
-  bookmarkButton: ['[data-testid="bookmark"], [data-testid="removeBookmark"]'],
-  // 候補が 1 つだけ: 操作列は role="group" 以外に目印が無い
-  actionGroup: ['[role="group"]'],
-  // 候補が 1 つだけ: time 要素自体が意味を持つ構造
-  time: ['time'],
+  userName: [
+    '[data-testid="User-Name"]',
+    'a[role="link"][href^="/"]:not([href*="/status/"])',
+    engagementAuthor,
+  ],
+  // アイコンの描画方法にかかわらず、連動操作の前に保存状態を確認する。
+  bookmark: ['[data-testid="bookmark"]', bookmarkToggle + '[aria-pressed="false"]'],
+  removeBookmark: ['[data-testid="removeBookmark"]', bookmarkToggle + '[aria-pressed="true"]'],
+  bookmarkButton: ['[data-testid="bookmark"], [data-testid="removeBookmark"]', bookmarkToggle],
+  actionGroup: ['[role="group"]', engagementButton],
+  time: ['time', postTimeLink, detailTimeLink],
   // 候補が 1 つだけ: ポストへのリンクは href の形で判定する
   statusLink: ['a[href*="/status/"]'],
   // 詳細ページの実機観測: 引用の time はこの入れ物の中。本体の time より先に現れる。
   quoteContainer: ['div[role="link"]'],
-  nestedQuote: ['[data-testid="nestedQuotePreview"]'],
+  nestedQuote: [
+    '[data-testid="nestedQuotePreview"], [data-slot="embedded-tweet-frame"] [data-slot="embedded-tweet-frame"]',
+  ],
+  embeddedAuthor: ['.x-middot-group div[dir="auto"]'],
+  embeddedAvatar: ['.x-avatar img[alt^="@"]'],
+  embeddedPoster: videoThumbs,
   // 引用内の写真リンクからだけ、引用元の ID を読む (time は a に包まれない)。
   quotePhotoLink: ['a[href*="/status/"][href*="/photo/"]'],
   // 引用内のアバターの入れ物 (data-testid にハンドルが入る)。ハンドルは handleFromAvatarTestId で読む
@@ -53,31 +91,68 @@ export const CANDIDATES = {
   accountAvatarHandle: ['[data-testid^="UserAvatar-Container-"]'],
   // data-testid=tweet が見つからないときの代わり (診断情報の骨格を取るため)
   articleFallback: ['article'],
-  quoteMedia: ['[data-testid="tweetPhoto"] img'],
+  quoteMedia: ['[data-testid="tweetPhoto"] img', '[data-slot="embedded-tweet-frame"] img[src^="https://pbs.twimg.com/media/"]'],
   quoteVideo: ['[data-testid="videoPlayer"], [data-testid="videoComponent"]', 'video'],
   quoteVideoPoster: ['video[poster]'],
-  translationVote: ['[data-testid="thumbsUpVoteButton"], [data-testid="thumbsDownVoteButton"]'],
+  translationVote: [
+    '[data-testid="thumbsUpVoteButton"], [data-testid="thumbsDownVoteButton"]',
+    // 新しい個別ページでは本文直後の評価欄に出る。通常の「いいね」や Grok の操作と区別する。
+    postBody + ' + div > [role="status"] ~ button[aria-pressed] '
+      + 'svg:is([data-icon="icon-thumbs-up"], [data-icon="icon-thumbs-down"])',
+  ],
   nameText: ['span'],
+  // 新しい X では表示名と @ハンドルが別のリンク。返信欄は除く。
+  displayName: ['a[href^="/"]:not(form *, [data-composer] *) > div.font-semibold[dir="auto"]'],
+  plainDisplayName: ['a[href^="/"]:not(form *, [data-composer] *, .letterforms-chirp *) > div[dir="auto"]'],
+  editedTime: ['a[href$="/history"] > time:not([datetime])'],
+  pageUrl: ['meta[property="og:url"]'],
+  publishedTime: ['meta[property="article:published_time"]'],
   bodyLink: ['a[href]'],
   avatar: ['[data-testid="Tweet-User-Avatar"] img', 'a[role="link"][href^="/"]:not([href*="/status/"]) img'],
+  // 新しい X の投稿者画像。リンクや専用の入れ物がない場合は alt を投稿者と照合する。
+  profileAvatar: [
+    'img[alt^="@"][src^="https://pbs.twimg.com/profile_images/"], '
+      + 'img[alt^="@"][src^="https://abs.twimg.com/sticky/default_profile_images/"]',
+  ],
   accountAvatar: ['img'],
   // アカウント判定 (account.ts) 用。リンク全般 (href の有無は問わない) と、表示名を探すための span / div
   anyLink: ['a'],
   accountLabel: ['span,div'],
+  // 新しいアカウントメニュー。ポスト内の投稿者メニューを除き、アバターとハンドルを照合する。
+  accountMenu: [
+    '[data-app-frame-nav] ' + accountTrigger,
+    'header[role="banner"] ' + accountTrigger,
+    accountTrigger,
+  ],
+  accountNav: ['[data-app-frame-nav]'],
+  profileLink: ['nav a[href^="/"]:has([data-icon="icon-person"], [data-icon="icon-person-fill"])'],
+  menuAvatar: ['.x-avatar img[alt^="@"]'],
+  menuHandle: ['span[dir="ltr"]'],
   // 診断 (health.ts) 用: ポストへのリンクに包まれた time。tweet の容器が読めないときに、ポストらしい DOM かを見る
-  statusLinkTime: ['a[href*="/status/"] time'],
+  statusLinkTime: ['a[href*="/status/"] time', postTimeLink, detailTimeLink],
   media: ['[data-testid="tweetPhoto"] img', 'a[href*="/photo/"] img'],
   // 写真のリンクが先に出て img/src が後から入る場合の印 (実機未確認の推測)。
   photoLink: ['a[href*="/photo/"]'],
   // 以下は実機未確認の推測。動画は videoPlayer か video 要素
   video: ['[data-testid="videoPlayer"], [data-testid="videoComponent"]', 'video'],
+  // 本体がサムネイルだけの場合は実機未確認。外部カードのプレビューと区別できる動画リンクに限る。
+  videoThumbnail: [
+    'a[data-engagement-action="media"][href^="/"][href*="/status/"][href*="/video/"] > :is('
+      + videoThumbs.join(', ') + ')',
+  ],
   // 動画のサムネイル (poster 属性)。実機未確認の推測
   videoPoster: ['[data-testid="videoPlayer"] video[poster]', 'video[poster]'],
   // 長いポストのたたみ (「さらに表示」)。本文の後ろのボタンで、たたまれたポストにだけある (2026-10 の実機観測)。
-  // 候補が 1 つだけ: data-testid 以外に目印が無い (文言は表示言語で変わる)
-  showMore: ['[data-testid="tweet-text-show-more-link"]'],
-  // 候補が 1 つだけ: リンクカードは data-testid 以外に目印が無い
-  linkCard: ['[data-testid="card.wrapper"]'],
+  showMore: [
+    '[data-testid="tweet-text-show-more-link"]',
+    postTextSpans.map((span) => span + ' + button.text-brand[lang][type="button"]').join(', '),
+  ],
+  // 通常カードとスライド式カード。アカウント種別の説明リンクは除く。
+  linkCard: [
+    '[data-testid="card.wrapper"]',
+    'a[href^="https://t.co/"][target="_blank"] img[src^="https://pbs.twimg.com/card_img/"]',
+    '[data-card-slide] a[href^="https://"][target="_blank"] img[src^="https://pbs.twimg.com/media/"]',
+  ],
   // 現在ログイン中のアカウント (v9)。いずれも実機未確認 (2026-10 時点):
   // 1 番目: 左メニュー下部のアカウント切替ボタン。実機では表示名と @ハンドルが出ている
   // 2 番目: 左メニューの「プロフィール」リンク (href が /ハンドル)
@@ -97,6 +172,24 @@ export const CANDIDATES = {
 } as const;
 
 export type SelKey = keyof typeof CANDIDATES;
+
+/** 新しい操作列のポストを検出したときだけ、確認済みの候補を診断で正常扱いする。 */
+export function usesEngagementLayout(tweetIndex: number): boolean {
+  return CANDIDATES.tweet[tweetIndex] === engagementArticle;
+}
+
+/** 新しい X で確認した候補と汎用の代替候補を区別する。 */
+export function isEngagementMatch(key: SelKey, found: Found): boolean {
+  const selector = CANDIDATES[key][found.index];
+  switch (key) {
+    case 'userName': return selector === engagementAuthor;
+    case 'bookmarkButton': return selector === bookmarkToggle;
+    case 'actionGroup': return selector === engagementButton;
+    case 'time': return selector === postTimeLink || selector === detailTimeLink;
+    case 'tweetText': return selector === engagementText || selector === postBody;
+    default: return false;
+  }
+}
 
 export interface Found<T extends Element = Element> {
   el: T;
@@ -146,6 +239,16 @@ export function handleFromAvatarTestId(el: Element): string | undefined {
   return el.getAttribute('data-testid')?.match(/^UserAvatar-Container-([A-Za-z0-9_]+)$/)?.[1];
 }
 
+/** 新しい X のブックマーク一覧の位置。行の使い回し中は投稿 ID が一致するまで採用しない。 */
+export function bookmarkListIndex(article: Element, tweetId: string): number | undefined {
+  const row = article.closest('li[data-index][data-key]');
+  if (row?.getAttribute('data-key') !== 'tweet-' + tweetId) return;
+  const value = row.getAttribute('data-index') ?? '';
+  if (!/^\d+$/.test(value)) return;
+  const index = Number(value);
+  return Number.isSafeInteger(index) ? index : undefined;
+}
+
 /** 1 件以上見つかった最初の候補の全要素 */
 export function queryAllFirst<T extends Element = Element>(root: ParentNode, key: SelKey): FoundAll<T> {
   const list = CANDIDATES[key];
@@ -189,16 +292,62 @@ function ownCandidate(article: Element, el: Element, key: SelKey): boolean {
   return !quote || !article.contains(quote);
 }
 
-/** 引用の帯には data-testid もボタンも無いので構造で見分ける。壊れやすい (実機の観測のみ)。 */
-export function isTranslatedQuoteText(text: Element): boolean {
-  const band = text.previousElementSibling;
-  return !!band?.querySelector('svg') && !band.querySelector('button');
+function isTranslationBand(band: Element | null | undefined): boolean {
+  // 原文では Grok アイコンの直後が翻訳ボタン。翻訳後だけ、その間に翻訳元の言語が入る。
+  const source = band?.querySelector(
+    ':scope > div > span:has(> svg[data-icon="icon-logo-grok"]) + span:has(+ button[type="button"])',
+  );
+  return !!source?.textContent?.trim()
+    && !!band?.querySelector(':scope > button[aria-haspopup="dialog"] svg[data-icon="icon-settings"]');
 }
 
-/** User-Name または動画を含む最も外側の入れ物。所属バッジの role=link は引用にしない (2026-10 の実機観測)。 */
+/** 新しい X の一覧で本文自体に言語が付く原文候補。翻訳文ではこの属性が省略される。 */
+export function hasBodyLanguage(text: Element): boolean {
+  return !!text.closest(postBody)?.getAttribute('lang')?.trim();
+}
+
+/** 新しい X の翻訳元と原文切り替えの帯。評価欄がまだない場合も表示言語に依存せず判定する。 */
+export function hasTranslationBand(text: Element): boolean {
+  return isTranslationBand(text.closest(postBody)?.previousElementSibling);
+}
+
+/** 引用本文直前の翻訳表示と、旧版が翻訳表示と誤認した投稿者の認証バッジを区別する。 */
+export function quoteTranslationState(text: Element): 'translated' | 'authorBadge' | undefined {
+  const body = text.closest(postBody);
+  const band = (body ?? text).previousElementSibling;
+  if (!band) return;
+  if (body && isTranslationBand(band)) return 'translated';
+  if (band.querySelector('button')) return;
+  if (band.querySelector('svg use[href^="#icon-verified-"], svg[data-icon^="icon-verified-"]')) return 'authorBadge';
+  if (band.matches('.x-middot-group') || band.querySelector('.x-middot-group')) return;
+  // 従来の引用では翻訳アイコンの直後に翻訳元の表示がある。任意の SVG だけでは判定しない。
+  if (band.querySelector(':scope > svg[viewBox="0 0 33 32"] + span')
+    || band.querySelector(':scope > span:has(> svg[data-icon="icon-logo-grok"]) + span')) {
+    return 'translated';
+  }
+}
+
+/** 新しい引用カードの投稿先。外部リンクや通常のリンクカードは対象にしない。 */
+export function embeddedPost(el: Element): { handle: string; url: string } | undefined {
+  if (el.getAttribute('data-slot') !== 'embedded-tweet-frame') return undefined;
+  const match = el.getAttribute('data-href')?.match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)(?:[?#].*)?$/);
+  if (!match) return undefined;
+  return { handle: match[1], url: 'https://x.com/' + match[1] + '/status/' + match[2] };
+}
+
+/** 新 X の汎用リンク候補は所属バッジ等の非引用にも一致するため、引用枠の判定では使わない。 */
+function hasQuoteUserName(el: Element): boolean {
+  const found = queryFirstInQuote(el, 'userName');
+  return !!found && CANDIDATES.userName[found.index] !== engagementAuthor;
+}
+
+/** 外側の引用カードだけを選び、所属バッジの role=link を除く。 */
 export function findQuote(article: Element): Element | null {
   const containers = queryAllFirst(article, 'quoteContainer').els.filter(el => !closestFirst(el, 'nestedQuote'));
-  return containers.find((el) => (queryFirstInQuote(el, 'userName') || queryFirstInQuote(el, 'quoteVideo')) && !containers.some((parent) => parent !== el && parent.contains(el))) ?? null;
+  return containers.find((el) =>
+    !containers.some((parent) => parent !== el && parent.contains(el))
+    && (embeddedPost(el) || hasQuoteUserName(el) || queryFirstInQuote(el, 'quoteVideo'))
+  ) ?? null;
 }
 
 /** 引用の引用を除いてから候補の優先順を判定する。入れ子自身も対象にしない。 */

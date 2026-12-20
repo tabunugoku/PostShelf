@@ -1,6 +1,6 @@
-import { isBookmarksPath, queryAllFirst } from '../shared/selectors';
+import { bookmarkListIndex, isBookmarksPath, queryAllFirst, usesEngagementLayout } from '../shared/selectors';
 import { t } from '../shared/strings';
-import { addCollected, getSavedIds, onDataChanged } from '../shared/storage';
+import { addCollected, getSavedIds, onDataChanged, repairCollected } from '../shared/storage';
 import { requestCache, requestFullTextBatch } from '../shared/cacheRequest';
 import { getSettings, onSettingsChanged, recordPending, type Settings } from '../shared/settings';
 import { closeAutoCollectDialog, openAutoCollectDialog } from './autocollectDialog';
@@ -12,13 +12,25 @@ import { extractTweet, tweetIdOf, type Extracted } from './snapshot';
 export const isBookmarksPage = (path = location.pathname) => isBookmarksPath(path);
 
 /** 今画面に表示されているポストだけを読む (自動スクロール・API 呼び出しはしない) */
-export function collectVisible(root: ParentNode = document): Extracted[] {
+export function collectVisible(root: ParentNode = document, manualImport = false): Extracted[] {
   const seen = new Map<string, Extracted>();
-  for (const a of queryAllFirst(root, 'tweet').els) {
+  const tweets = queryAllFirst(root, 'tweet');
+  // メディア補完では順序が不要。手動取り込みでは新規分だけを並べ、保存日時補正用の位置は渡さない。
+  const positions = manualImport && usesEngagementLayout(tweets.index) ? new Map<string, number>() : null;
+  for (const a of tweets.els) {
     const ex = extractTweet(a);
-    if (ex) seen.set(ex.tweetId, ex);
+    if (!ex) continue;
+    if (positions) {
+      const index = bookmarkListIndex(a, ex.tweetId);
+      if (index !== undefined) positions.set(ex.tweetId, index);
+    }
+    seen.set(ex.tweetId, ex);
   }
-  return [...seen.values()];
+  const entries = [...seen.values()];
+  if (positions && positions.size === entries.length) {
+    entries.sort((x, y) => positions.get(x.tweetId)! - positions.get(y.tweetId)!);
+  }
+  return entries;
 }
 
 /** 画面に出ているポストのうち、PostShelf に未保存のもの (どのフォルダにも入っていない = 保存済みに含まれない) */
@@ -106,13 +118,15 @@ export function ensureCollectButton(): void {
     flashing = true;
     let message: string;
     try {
-      const items = collectVisible();
+      const items = collectVisible(document, true);
       // 今回新しく保存されるものを求めるため、保存の前に保存済みの ID を読む
       const savedBefore = await getSavedIds(account.id);
-      const n = await addCollected(items); // 取り込み済みは重複させない
+      const n = await addCollected(items, Date.now(), account.id);
+      const prior = items.filter((x) => savedBefore.has(x.tweetId));
+      const repaired = await repairCollected(prior, account.id).catch(() => []);
       const fresh = items.filter((x) => !savedBefore.has(x.tweetId));
       // 押した時点の保存なので、たたまれたポストの全文 (上限 30 件は requestFullTextBatch) と画像のキャッシュも頼む
-      requestFullTextBatch(account.id, fresh.filter((x) => x.snapshot.truncated).map((x) => x.tweetId));
+      requestFullTextBatch(account.id, fresh.filter((x) => x.snapshot.truncated).map((x) => x.tweetId).concat(repaired));
       fresh.forEach((x) => requestCache(x.tweetId, account.id));
       message = t('collectDone', n);
     } catch {
@@ -190,7 +204,7 @@ export const watchCollectData = (): (() => void) => {
     onDataChanged(() => {
       dropSavedCache();
       void refreshCollectButton().catch(() => {});
-    }),
+    }, 'ignore'),
     subscribeAccount(() => {
       dropSavedCache();
       void refreshCollectButton().catch(() => {});

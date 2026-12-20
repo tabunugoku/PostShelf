@@ -21,6 +21,59 @@ beforeEach(() => {
   loadFixture('v50-no-avatar.html');
 });
 
+it('新しい X の読み込み済みアイコンを 8 件とも待ち時間なしで取り込む', async () => {
+  loadFixture('tweet-engagement.html');
+  const first = document.querySelector('article')!;
+  for (let i = 1; i < 8; i++) {
+    const post = first.cloneNode(true) as HTMLElement;
+    post.querySelector('a[id$="-time"]')!.setAttribute('href', '/sample_author/status/' + i);
+    markLoaded(post.querySelector('img')!);
+    document.body.append(post);
+  }
+  const world = collectorWorld();
+  await world.read();
+  await world.flush();
+  expect(world.clock.now).toBe(0);
+  const saved = await listBookmarks();
+  expect(saved).toHaveLength(8);
+  expect(saved.every((b) => b.snapshot.avatar === first.querySelector('img')!.src)).toBe(true);
+});
+
+it('新しい X で投稿者と一致しない画像はアイコンに使わない', () => {
+  loadFixture('tweet-engagement.html');
+  document.querySelector('img')!.alt = '@sample_other';
+  expect(extractTweet(document.querySelector('article')!)!.snapshot.avatar).toBeUndefined();
+});
+
+it('新しい X で別ユーザーの通常画像があっても投稿者の既定アイコンを拾う', () => {
+  loadFixture('tweet-engagement.html');
+  const article = document.querySelector('article')!;
+  article.querySelector('img')!.alt = '@sample_other';
+  const defaultImg = document.createElement('img');
+  defaultImg.alt = '@sample_author';
+  defaultImg.src = 'https://abs.twimg.com/sticky/default_profile_images/default_profile_normal.png';
+  markLoaded(defaultImg);
+  article.append(defaultImg);
+  const extracted = extractTweet(article)!;
+  expect(extracted.snapshot.avatar).toBe(defaultImg.src);
+  expect(extracted.avatarPending).toBeUndefined();
+});
+
+it('新しい X で動画のサムネイルを待ち続けず、次の画面で補う', async () => {
+  loadFixture('tweet-engagement.html');
+  const video = document.createElement('video');
+  document.querySelector('article')!.append(video);
+  const world = collectorWorld();
+  await world.read();
+  expect(world.clock.now).toBe(1200);
+  video.poster = 'https://pbs.twimg.com/amplify_video_thumb/1/img/sample.jpg';
+  await world.read();
+  await world.flush();
+  const saved = await listBookmarks();
+  expect(saved).toHaveLength(1);
+  expect(saved[0].snapshot.videoPoster).toBe(video.poster);
+});
+
 it('アイコンの img がまだ無いポストを pending にする', () => {
   expect(readPost().avatarPending).toBe(true);
   expect(hasPending(readPost())).toBe(true);
