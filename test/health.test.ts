@@ -75,7 +75,7 @@ describe('inspect: ok / degraded / broken', () => {
 
   it('新しい操作列でブックマークを特定し、フォルダボタンを追加する', () => {
     document.body.innerHTML = ENGAGEMENT;
-    expect(runHealthCheck()?.fallback).toContain('bookmarkButton');
+    expect(runHealthCheck()).toMatchObject({ state: 'ok', fallback: [] });
     injectButtons();
     expect(document.querySelectorAll('[data-postshelf-btn]')).toHaveLength(1);
   });
@@ -86,7 +86,7 @@ describe('inspect: ok / degraded / broken', () => {
     article.querySelector('button:last-child')!.outerHTML = fx('history-bookmark');
     const saved = article.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')!;
     const click = vi.spyOn(saved, 'click');
-    expect(inspect(document, '/i/history')?.missing).toEqual([]);
+    expect(inspect(document, '/i/history')).toMatchObject({ state: 'ok', missing: [], fallback: [] });
     runHealthCheck();
     injectButtons();
     expect(saved.nextElementSibling?.hasAttribute('data-postshelf-btn')).toBe(true);
@@ -129,6 +129,25 @@ describe('inspect: ok / degraded / broken', () => {
     document.body.innerHTML = NORMAL;
     expect(inspect()).toMatchObject({ state: 'ok', missing: [], fallback: [], articles: 1 });
   });
+  it('新しい画面の再診断で保存済みの警告を解除する', async () => {
+    document.body.innerHTML = DEGRADED;
+    runHealthCheck();
+    expect((await getHealth())?.state).toBe('degraded');
+    document.body.innerHTML = ENGAGEMENT;
+    runHealthCheck();
+    expect(await getHealth()).toMatchObject({ state: 'ok', fallback: [] });
+  });
+
+  it('翻訳文のある個別ページも正常と判定する', () => {
+    document.body.innerHTML = fx('translated-engagement');
+    expect(inspect()).toMatchObject({ state: 'ok', fallback: [] });
+  });
+
+  it('新しい操作列でも本文を汎用の言語属性だけで見つけた場合は警告する', () => {
+    document.body.innerHTML = ENGAGEMENT.replace('id="_sample_-text"', '');
+    expect(inspect()).toMatchObject({ state: 'degraded', fallback: ['tweetText'] });
+  });
+
   it('degraded when some elements are only found by fallbacks', () => {
     document.body.innerHTML = DEGRADED;
     const r = inspect()!;
@@ -212,9 +231,9 @@ describe('throttle (10 s)', () => {
       expect(document.querySelectorAll('[data-postshelf-btn]')).toHaveLength(3);
       expect(document.querySelector('[data-postshelf-btn]')).toBe(first);
       expect(getLocalHealth()).toMatchObject({
-        state: 'degraded',
+        state: 'ok',
         missing: [],
-        fallback: expect.arrayContaining(['time']),
+        fallback: [],
       });
     } finally {
       stop();

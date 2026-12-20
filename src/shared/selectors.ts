@@ -4,7 +4,7 @@
  * 各要素は「優先順の候補リスト」。1 番目は今の `data-testid`、2 番目以降は言語に依存しない構造的な候補。
  * `aria-label` の文言には依存しない (X の表示言語で変わるため)。
  * 取得は queryFirst / queryAllFirst / closestFirst を使い、「何番目の候補で見つかったか」を返す
- * (health.ts が 1 番目以外 = degraded を検出するのに使う)。
+ * (health.ts では新しい操作列に対応する候補も正常とみなす)。
  *
  * 前提 (test/fixtures/*.html に固定。実機未確認の推測を含む):
  *  - ポストは article[data-testid="tweet"]
@@ -25,6 +25,8 @@ export function hasTweetStatusLink(root: ParentNode, tweetId: string): boolean {
 }
 
 const engagementButton = 'button.x-engagement-button';
+const engagementArticle = 'article:has(' + engagementButton + ')';
+const engagementAuthor = 'a[href^="/"]:not([href*="/status/"]):has(span)';
 /** 新しい操作列で未選択のアイコンに使われるテーマ色。 */
 export const X_SECONDARY_CLASS = 'text-secondary';
 
@@ -47,16 +49,17 @@ const detailTimeLink = 'a[aria-current="page"][data-base-ui-tooltip-trigger][hre
 const postBody = 'div[dir="auto"].whitespace-pre-wrap.letterforms-chirp.wrap-anywhere'
   + ':not(form *, [data-composer] *, [aria-hidden="true"], [hidden])';
 const postTextSpans = ['div[lang]', postBody].map((body) => body + ' > span[id$="-text"]');
+const engagementText = postTextSpans.join(', ');
 
 export const CANDIDATES = {
   // 2 番目: X の article は role="article" を持つ (推測)
-  tweet: ['article[data-testid="tweet"]', 'article[role="article"]', 'article:has(button.x-engagement-button)'],
-  tweetText: ['[data-testid="tweetText"]', postTextSpans.join(', '), 'div[lang], ' + postBody],
+  tweet: ['article[data-testid="tweet"]', 'article[role="article"]', engagementArticle],
+  tweetText: ['[data-testid="tweetText"]', engagementText, 'div[lang], ' + postBody],
   // 2 番目: 投稿者名のリンクは「/status/ を含まない、先頭が / のリンク」(推測)
   userName: [
     '[data-testid="User-Name"]',
     'a[role="link"][href^="/"]:not([href*="/status/"])',
-    'a[href^="/"]:not([href*="/status/"]):has(span)',
+    engagementAuthor,
   ],
   // アイコンの描画方法にかかわらず、連動操作の前に保存状態を確認する。
   bookmark: ['[data-testid="bookmark"]', bookmarkToggle + '[aria-pressed="false"]'],
@@ -147,6 +150,24 @@ export const CANDIDATES = {
 } as const;
 
 export type SelKey = keyof typeof CANDIDATES;
+
+/** 新しい操作列のポストを検出したときだけ、確認済みの候補を診断で正常扱いする。 */
+export function usesEngagementLayout(tweetIndex: number): boolean {
+  return CANDIDATES.tweet[tweetIndex] === engagementArticle;
+}
+
+/** 汎用の div[lang] は新しい X の本文とも同じ候補に入るため、実際の要素まで確かめる。 */
+export function isEngagementMatch(key: SelKey, found: Found): boolean {
+  const selector = CANDIDATES[key][found.index];
+  switch (key) {
+    case 'userName': return selector === engagementAuthor;
+    case 'bookmarkButton': return selector === bookmarkToggle;
+    case 'actionGroup': return selector === engagementButton;
+    case 'time': return selector === postTimeLink || selector === detailTimeLink;
+    case 'tweetText': return selector === engagementText || found.el.matches(postBody);
+    default: return false;
+  }
+}
 
 export interface Found<T extends Element = Element> {
   el: T;
