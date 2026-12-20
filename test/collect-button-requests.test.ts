@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resetAccount, setCurrentAccount } from '../src/content/account';
 import { installChromeMock, installPanelMock } from './chrome-mock';
 import { collectVisible, dropSavedCache, ensureCollectButton } from '../src/content/collect';
-import { createFolder, setBookmarkFolders } from '../src/shared/storage';
+import { createFolder, getBookmark, refreshFullText, setBookmarkFolders } from '../src/shared/storage';
+import { collectorWorld } from './collector-helpers';
 
 const article = (id: number, folded = false) =>
   `<article data-testid="tweet"><div data-testid="User-Name"><span>U${id}</span><a href="/sample_${id}/status/${id}">` +
@@ -45,6 +46,31 @@ it('たたまれたポストの ID で全文の取得を依頼する', async () 
 });
 
 const longPost = readFileSync(resolve('test/fixtures/tweet-engagement-long.html'), 'utf8');
+
+it('旧版でボタンまで保存した投稿を再取り込みし、保存順と所属先を保ったまま全文に更新する', async () => {
+  document.body.innerHTML = longPost;
+  const folder = await createFolder({ name: '見本' });
+  const text = document.querySelector('div[lang]')!.textContent!.trim();
+  await setBookmarkFolders('321', [folder.id], { ...snap, text });
+  const before = await getBookmark('321');
+  await press();
+  expect(calls.messages).toContainEqual({ type: 'fetchFullText', accountId: 'me', ids: ['321'], kind: 'auto' });
+  expect(await refreshFullText('me', '321', { text: '続きのある投稿です。' })).toBe(true);
+  expect(await getBookmark('321')).toMatchObject({
+    savedAt: before!.savedAt,
+    folderIds: [folder.id],
+    snapshot: { text: '続きのある投稿です。', truncated: false },
+  });
+});
+
+it('自動取り込みで既存分だけの画面でも全文取得の対象に戻す', async () => {
+  document.body.innerHTML = longPost;
+  await setBookmarkFolders('321', [], { ...snap, text: '続きのある投稿' });
+  const world = collectorWorld();
+  await world.read();
+  expect(world.collector.takeTruncated().ids).toEqual(['321']);
+  expect(world.collector.state?.imported).toBe(0);
+});
 
 it('新しい X の「さらに表示」を押さず、本文とリンクからボタンの文言を除いて全文を依頼する', async () => {
   document.body.innerHTML = longPost;

@@ -48,6 +48,8 @@ export function extractSegments(el: Element): Segment[] | undefined {
 export interface Extracted {
   tweetId: string;
   snapshot: Snapshot;
+  /** 旧版がボタンごと読んだ文字列。再取り込みでの照合専用。 */
+  legacyText?: string;
   /** DOM のメディアがまだ読めない印。snapshot には含めず、保存しない。 */
   mediaPending?: true;
   /** プロフィールアイコンの img が無い、またはまだ読み込まれていない印。snapshot には含めず、保存しない。 */
@@ -136,7 +138,11 @@ export function extractTweet(article: Element): Extracted | null {
   const textEl = queryOwn(article, 'tweetText')?.el;
   const text = textEl?.textContent?.trim() ?? '';
   const segments = textEl ? extractSegments(textEl) : undefined;
-  const truncated = !!queryOwn(article, 'showMore'); // たたまれた状態か (実機未確認の推測。全文は、保存のあと別に取る)
+  const more = queryOwn(article, 'showMore')?.el;
+  const truncated = !!more;
+  const legacyText = more && textEl && more.parentElement === textEl.parentElement
+    ? more.parentElement?.textContent?.trim()
+    : undefined;
   const avatarEl = queryOwn<HTMLImageElement>(article, 'avatar')?.el
     ?? queryAllOwn<HTMLImageElement>(article, 'profileAvatar').els
       .find((img) => img.alt.toLowerCase() === '@' + handle.toLowerCase());
@@ -165,6 +171,7 @@ export function extractTweet(article: Element): Extracted | null {
   // 広告や削除・非表示など、元からアイコンが無い表示も、1 ポストあたり最大 8 秒で打ち切り保存は止まらない。
   return {
     tweetId,
+    ...(legacyText ? { legacyText } : {}),
     ...(!imageReady(avatarEl) ? { avatarPending: true as const } : {}),
     ...(quoteEl && !imageReady(quoteAvatarEl) ? { quoteAvatarPending: true as const } : {}),
     ...((emptyPending || (hasVideo ? !videoPoster : photoPending)) ? { mediaPending: true as const } : {}),

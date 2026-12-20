@@ -1,6 +1,6 @@
 import { isBookmarksPath, queryAllFirst } from '../shared/selectors';
 import { t } from '../shared/strings';
-import { addCollected, getSavedIds, onDataChanged } from '../shared/storage';
+import { addCollected, getSavedIds, onDataChanged, repairCollected } from '../shared/storage';
 import { requestCache, requestFullTextBatch } from '../shared/cacheRequest';
 import { getSettings, onSettingsChanged, recordPending, type Settings } from '../shared/settings';
 import { closeAutoCollectDialog, openAutoCollectDialog } from './autocollectDialog';
@@ -109,10 +109,11 @@ export function ensureCollectButton(): void {
       const items = collectVisible();
       // 今回新しく保存されるものを求めるため、保存の前に保存済みの ID を読む
       const savedBefore = await getSavedIds(account.id);
-      const n = await addCollected(items); // 取り込み済みは重複させない
+      const n = await addCollected(items, Date.now(), account.id);
+      const repaired = await repairCollected(items.filter((x) => savedBefore.has(x.tweetId)), account.id);
       const fresh = items.filter((x) => !savedBefore.has(x.tweetId));
       // 押した時点の保存なので、たたまれたポストの全文 (上限 30 件は requestFullTextBatch) と画像のキャッシュも頼む
-      requestFullTextBatch(account.id, fresh.filter((x) => x.snapshot.truncated).map((x) => x.tweetId));
+      requestFullTextBatch(account.id, fresh.filter((x) => x.snapshot.truncated).map((x) => x.tweetId).concat(repaired));
       fresh.forEach((x) => requestCache(x.tweetId, account.id));
       message = t('collectDone', n);
     } catch {

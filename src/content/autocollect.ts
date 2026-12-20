@@ -19,7 +19,7 @@ import {
   clearCollectCommand, clearCollectRun, getCollectRun, getSettings, onCollectCommand, onCollectRunChanged, peekCollectCommand, saveCollectRun, setCollectOffer,
   type CollectCap, type CollectCommand, type CollectReason, type CollectRun, type CollectSpeed,
 } from '../shared/settings';
-import { addCollected, fillMissing, getSavedIds, missingFields, onDataChanged } from '../shared/storage';
+import { addCollected, fillMissing, getSavedIds, missingFields, onDataChanged, repairCollected } from '../shared/storage';
 import { requestFullTextBatch } from '../shared/cacheRequest';
 import { getCurrentAccount, subscribeAccount } from './account';
 import { pathListeners } from './collect';
@@ -514,6 +514,12 @@ export class AutoCollector {
     const s = this.state!;
     await this.rereadTimedOut(items, saved, s.accountId);
     if (token !== this.token) return 0;
+    const prior = items.filter((it) => !this.seen.has(it.tweetId) && saved.has(it.tweetId) && it.snapshot.truncated);
+    if (prior.length) {
+      const repaired = await repairCollected(prior, s.accountId);
+      if (token !== this.token) return 0;
+      this.truncatedIds.push(...repaired);
+    }
     let fresh = 0;
     for (const it of items) {
       if (this.seen.has(it.tweetId)) continue; // 同じ取り込みの中で、同じポストを二重に数えない

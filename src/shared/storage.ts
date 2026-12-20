@@ -164,6 +164,7 @@ export type StorageOpName =
   | 'patchBookmarkFolders'
   | 'removeBookmark'
   | 'addCollected'
+  | 'repairCollected'
   | 'fillMissing'
   | 'refreshFullText'
   | 'noteAccount';
@@ -1867,6 +1868,32 @@ export function fillMissing(items: FillItem[], accountId: string = scope): Promi
     }
     if (changed) await writeBookmarkChanges(before, map); // 読み込みから書き込みまで別の await を挟まない
     return changed;
+  });
+}
+
+/** 再取り込みで折りたたみを確認した保存分だけを全文取得に戻し、その ID を返す。 */
+export function repairCollected(
+  items: { tweetId: string; snapshot: Snapshot; legacyText?: string }[],
+  accountId: string,
+): Promise<string[]> {
+  const candidates = items.filter((it) => it.snapshot.truncated && it.snapshot.text);
+  if (!candidates.length) return Promise.resolve([]);
+  if (shouldRelayToBackground()) return relayStorageOp<string[]>('repairCollected', { accountId, items: candidates });
+  return serial(async () => {
+    const map = await readMany(candidates.map((it) => bookmarkKey(accountId, it.tweetId)));
+    const before = { ...map };
+    const ids: string[] = [];
+    for (const { tweetId, snapshot, legacyText } of candidates) {
+      const key = bookmarkKey(accountId, tweetId);
+      const saved = map[key];
+      if (!saved || saved.archived || saved.snapshot.truncated !== undefined) continue;
+      // 全文や編集後の本文を上書きしない。旧版で「さらに表示」まで保存した場合も照合する。
+      if (saved.snapshot.text !== snapshot.text && saved.snapshot.text !== legacyText) continue;
+      map[key] = { ...saved, snapshot: { ...saved.snapshot, truncated: true } };
+      ids.push(tweetId);
+    }
+    if (ids.length) await writeBookmarkChanges(before, map);
+    return ids;
   });
 }
 

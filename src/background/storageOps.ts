@@ -7,6 +7,7 @@ import type { Bookmark } from '../shared/models';
 import { isValidMcpId } from '../shared/mcpprotocol';
 import {
   addCollected,
+  repairCollected,
   cleanQuote,
   cleanSnapshot,
   createFolderOf,
@@ -226,6 +227,18 @@ async function dispatchStorageOp(op: StorageOpName, p: Record<string, unknown>):
         throw new Error('invalid removeBookmark');
       }
       return removeBookmarkOf(p.accountId, p.tweetId, p.expectedGen as string | undefined);
+    }
+    case 'repairCollected': {
+      if (!isValidMcpId(p.accountId) || !Array.isArray(p.items)) throw new Error('invalid repairCollected');
+      const items = p.items.map((item) => {
+        if (!isRecord(item) || !isValidMcpId(item.tweetId) || !isOptStr(item.legacyText)) {
+          throw new Error('invalid repairCollected item');
+        }
+        const snapshot = parseValidSnapshot(item.snapshot);
+        if (!snapshot) throw new Error('invalid repairCollected snapshot');
+        return { tweetId: item.tweetId, snapshot, legacyText: item.legacyText as string | undefined };
+      });
+      return repairCollected(items, p.accountId);
     }
     case 'addCollected': {
       if (!isValidMcpId(p.accountId) || !Array.isArray(p.items)) throw new Error('invalid addCollected');
