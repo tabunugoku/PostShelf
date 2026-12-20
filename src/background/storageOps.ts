@@ -236,7 +236,12 @@ async function dispatchStorageOp(op: StorageOpName, p: Record<string, unknown>):
         }
         const snapshot = parseValidSnapshot(item.snapshot);
         if (!snapshot) throw new Error('invalid repairCollected snapshot');
-        return { tweetId: item.tweetId, snapshot, legacyText: item.legacyText as string | undefined };
+        return {
+          tweetId: item.tweetId,
+          snapshot,
+          legacyText: item.legacyText as string | undefined,
+          ...(item.quoteAuthorBadge === true ? { quoteAuthorBadge: true as const } : {}),
+        };
       });
       return repairCollected(items, p.accountId);
     }

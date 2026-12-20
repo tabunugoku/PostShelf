@@ -4,7 +4,7 @@ import { mergeSegments, safeHref, type Segment } from '../shared/segments';
 import {
   embeddedPost,
   handleFromAvatarTestId,
-  isTranslatedQuoteText,
+  quoteTranslationState,
   hasTranslationBand,
   findQuote,
   ownPostLink,
@@ -52,6 +52,8 @@ export interface Extracted {
   snapshot: Snapshot;
   /** 旧版がボタンごと読んだ文字列。再取り込みでの照合専用。 */
   legacyText?: string;
+  /** 旧版の誤判定を再取り込みで直すための印。保存しない。 */
+  quoteAuthorBadge?: true;
   /** 時刻リンク自体が時刻表示になっている新しい操作列。待ち時間の判定だけに使う。 */
   inlineTimeLink?: true;
   /** DOM のメディアがまだ読めない印。snapshot には含めず、保存しない。 */
@@ -101,8 +103,8 @@ const httpsPoster = (poster: string | null | undefined): string | undefined =>
   poster && /^https:\/\//i.test(poster) ? poster : undefined;
 
 /** 引用は表示されていた本文・画像と動画のサムネイルだけ。再生や原文の取得はしない。 */
-function extractQuote(el: Element | null, avatarEl?: HTMLImageElement): QuoteSnapshot | undefined {
-  if (!el) return undefined;
+function extractQuote(el: Element | null, avatarEl?: HTMLImageElement): { quote?: QuoteSnapshot; quoteAuthorBadge?: true } {
+  if (!el) return {};
   const embedded = embeddedPost(el);
   const name = queryFirstInQuote(el, 'userName')?.el;
   const authorEl = embedded ? queryFirstInQuote(el, 'embeddedAuthor')?.el : undefined;
@@ -120,19 +122,21 @@ function extractQuote(el: Element | null, avatarEl?: HTMLImageElement): QuoteSna
   const hasVideo = !!thumb || !!queryFirstInQuote(el, 'quoteVideo');
   const poster = thumb?.src ?? queryFirstInQuote(el, 'quoteVideoPoster')?.el.getAttribute('poster');
   const videoPoster = httpsPoster(poster);
-  if (!author && !handle && !text && !media.length && !hasVideo) return undefined;
+  if (!author && !handle && !text && !media.length && !hasVideo) return {};
   const avatar = avatarEl?.src;
   const createdAt = queryFirstInQuote(el, 'time')?.el.getAttribute('datetime');
   const segments = textEl ? extractSegments(textEl) : undefined;
   const photo = queryAllInQuote(el, 'quotePhotoLink').els.map((a) => a.getAttribute('href')?.match(/^\/([A-Za-z0-9_]+)\/status\/(\d+)\/photo\/\d+(?:[?#].*)?$/)).find(Boolean);
   const url = embedded?.url ?? (photo ? 'https://x.com/' + photo[1] + '/status/' + photo[2] : undefined);
-  return {
+  const translation = textEl && quoteTranslationState(textEl);
+  const quote: QuoteSnapshot = {
     ...(hasVideo ? { hasVideo: true as const } : {}), ...(videoPoster ? { videoPoster } : {}),
     author, handle: handle ? '@' + handle : '', text, media,
     ...(avatar ? { avatar } : {}), ...(createdAt ? { createdAt } : {}), ...(segments ? { segments } : {}),
     ...(url ? { url } : {}),
-    ...(textEl && isTranslatedQuoteText(textEl) ? { translated: true } : {}),
+    ...(translation === 'translated' ? { translated: true } : {}),
   };
+  return translation === 'authorBadge' ? { quote, quoteAuthorBadge: true } : { quote };
 }
 
 /** article 要素からポストのスナップショットを作る。ID が取れなければ null。 */
@@ -176,7 +180,7 @@ export function extractTweet(article: Element): Extracted | null {
     ? queryFirstInQuote<HTMLImageElement>(quoteEl, 'embeddedAvatar')?.el
       ?? queryFirstInQuote<HTMLImageElement>(quoteEl, 'avatar')?.el
     : undefined;
-  const quote = extractQuote(quoteEl, quoteAvatarEl);
+  const { quote, quoteAuthorBadge } = extractQuote(quoteEl, quoteAvatarEl);
   // 写真リンク自体が後から DOM に入る画像だけのポストを想定 (原因・DOM 構造は実機未確認の推測)。
   // 投票だけや削除済みなど、本当に本文も添付内容も無い表示でも、最大 8 秒で打ち切り保存は止まらない。
   const emptyPending = !text && !media.length && !hasVideo && !hasLink && !quote;
@@ -185,6 +189,7 @@ export function extractTweet(article: Element): Extracted | null {
   return {
     tweetId,
     ...(legacyText ? { legacyText } : {}),
+    ...(quoteAuthorBadge ? { quoteAuthorBadge } : {}),
     ...(time === link ? { inlineTimeLink: true as const } : {}),
     ...(!imageReady(avatarEl) ? { avatarPending: true as const } : {}),
     ...(quoteEl && !imageReady(quoteAvatarEl) ? { quoteAvatarPending: true as const } : {}),

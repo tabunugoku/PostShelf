@@ -1871,9 +1871,9 @@ export function fillMissing(items: FillItem[], accountId: string = scope): Promi
   });
 }
 
-/** 再取り込みで欠けた引用や空の本文を補い、従来の長文を全文取得の対象に戻した ID を返す。 */
+/** 再取り込みで引用・翻訳の印・空の本文を修復し、全文取得の対象に戻した ID を返す。 */
 export function repairCollected(
-  items: { tweetId: string; snapshot: Snapshot; legacyText?: string }[],
+  items: { tweetId: string; snapshot: Snapshot; legacyText?: string; quoteAuthorBadge?: true }[],
   accountId: string,
 ): Promise<string[]> {
   const candidates = items.filter(({ snapshot }) => snapshot.quote?.url || snapshot.text.trim());
@@ -1884,7 +1884,7 @@ export function repairCollected(
     const before = { ...map };
     const ids: string[] = [];
     let changed = false;
-    for (const { tweetId, snapshot, legacyText } of candidates) {
+    for (const { tweetId, snapshot, legacyText, quoteAuthorBadge } of candidates) {
       const key = bookmarkKey(accountId, tweetId);
       const saved = map[key];
       if (!saved || saved.archived) continue;
@@ -1894,7 +1894,14 @@ export function repairCollected(
       const restore = !fillText && snapshot.truncated && snapshot.text && saved.snapshot.truncated === undefined
         && (saved.snapshot.text === snapshot.text || saved.snapshot.text === legacyText);
       // 通常の欠損補完と違い、一覧を再取り込みしたときだけ投稿先が分かる引用を追加する。
-      const quote = !saved.snapshot.quote && snapshot.quote?.url ? cleanQuote(snapshot.quote) : undefined;
+      const previous = saved.snapshot.quote;
+      let quote = !previous && snapshot.quote?.url ? cleanQuote(snapshot.quote) : undefined;
+      // 翻訳表示が見当たらないだけでは印を消さない。旧版の誤判定と同じ構造で、引用先と本文も一致した場合だけ直す。
+      if (quoteAuthorBadge && previous?.translated && previous.url && previous.text
+        && snapshot.quote?.url === previous.url && snapshot.quote.text === previous.text && !snapshot.quote.translated) {
+        quote = { ...previous };
+        delete quote.translated;
+      }
       if (!restore && !quote && !fillText) continue;
       const next = { ...saved.snapshot };
       if (fillText) {

@@ -247,10 +247,19 @@ export function hasTranslationBand(text: Element): boolean {
     && !!band.querySelector(':scope > button[aria-haspopup="dialog"] svg[data-icon="icon-settings"]');
 }
 
-/** 引用の帯には data-testid もボタンも無いので構造で見分ける。壊れやすい (実機の観測のみ)。 */
-export function isTranslatedQuoteText(text: Element): boolean {
-  const band = text.previousElementSibling;
-  return !!band?.querySelector('svg') && !band.querySelector('button');
+/** 引用本文直前の翻訳表示と、旧版が翻訳表示と誤認した投稿者の認証バッジを区別する。 */
+export function quoteTranslationState(text: Element): 'translated' | 'authorBadge' | undefined {
+  const band = (text.closest(postBody) ?? text).previousElementSibling;
+  if (!band) return;
+  if (hasTranslationBand(text)) return 'translated';
+  if (band.querySelector('button')) return;
+  if (band.querySelector('svg use[href^="#icon-verified-"], svg[data-icon^="icon-verified-"]')) return 'authorBadge';
+  if (band.matches('.x-middot-group') || band.querySelector('.x-middot-group')) return;
+  // 従来の引用では翻訳アイコンの直後に翻訳元の表示がある。任意の SVG だけでは判定しない。
+  if (band.querySelector(':scope > svg[viewBox="0 0 33 32"] + span')
+    || band.querySelector(':scope > span:has(> svg[data-icon="icon-logo-grok"]) + span')) {
+    return 'translated';
+  }
 }
 
 /** 新しい引用カードの投稿先。外部リンクや通常のリンクカードは対象にしない。 */
