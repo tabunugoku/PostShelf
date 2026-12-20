@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetAccount, setCurrentAccount } from '../src/content/account';
 import { installChromeMock } from './chrome-mock';
 import { EMPTY_GRACE_MS, THROTTLE_MS, getLocalHealth, inspect, isBroken, resetHealth, runHealthCheck, scheduleHealthCheck } from '../src/content/health';
-import { applyButtonMode, injectButtons } from '../src/content/buttons';
+import { applyButtonMode, initButtons, injectButtons } from '../src/content/buttons';
 import { installGlobalHandlers } from '../src/content/popover';
 import { setNativeBookmark } from '../src/content/native';
 import { collectVisible } from '../src/content/collect';
@@ -53,6 +53,24 @@ describe('inspect: ok / degraded / broken', () => {
       tweetId: '1234567890',
       snapshot: { handle: '@sample_author', author: '見本', text: '架空のポストです' },
     }]);
+  });
+
+  it('通常のポストリンクだけでは時刻とみなさず停止する', () => {
+    document.body.innerHTML = ENGAGEMENT.replace('id="_sample_-time"', '');
+    expect(inspect()).toMatchObject({ state: 'broken', missing: ['time'] });
+  });
+
+  it('別の投稿へのリンクが先にあっても時刻リンクの ID を使い、相対時刻から日時を推測しない', () => {
+    document.body.innerHTML = ENGAGEMENT;
+    document.querySelector('article')!.insertAdjacentHTML('afterbegin', '<a href="/sample_other/status/99">参照</a>');
+    const [post] = collectVisible();
+    expect(post.tweetId).toBe('1234567890');
+    expect(post.snapshot.createdAt).toBeUndefined();
+  });
+
+  it('新しい操作列でもブックマークがなければ停止する', () => {
+    document.body.innerHTML = ENGAGEMENT.replace('#icon-bookmark', '#icon-share');
+    expect(inspect()).toMatchObject({ state: 'broken', missing: ['bookmarkButton'] });
   });
 
   it('新しい操作列でブックマークを特定し、フォルダボタンを追加する', () => {
@@ -158,6 +176,36 @@ describe('runHealthCheck stores the result locally', () => {
 });
 
 describe('throttle (10 s)', () => {
+  it('新しい X で time がなくても、10 秒後の診断でフォルダボタンが消えない', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(100_000);
+    const stop = initButtons();
+    try {
+      // 初回の診断のあとにタイムラインが描画される。
+      runHealthCheck();
+      document.body.innerHTML = ENGAGEMENT;
+      injectButtons();
+      const first = document.querySelector('[data-postshelf-btn]');
+      expect(first).not.toBeNull();
+      for (const id of ['1234567891', '1234567892']) {
+        const post = ENGAGEMENT.replace('1234567890', id).replaceAll('_sample_', id);
+        document.body.insertAdjacentHTML('beforeend', post);
+      }
+      injectButtons();
+      scheduleHealthCheck();
+      vi.advanceTimersByTime(THROTTLE_MS);
+      expect(document.querySelectorAll('[data-postshelf-btn]')).toHaveLength(3);
+      expect(document.querySelector('[data-postshelf-btn]')).toBe(first);
+      expect(getLocalHealth()).toMatchObject({
+        state: 'degraded',
+        missing: [],
+        fallback: expect.arrayContaining(['time']),
+      });
+    } finally {
+      stop();
+    }
+  });
+
   it('runs immediately the first time, then at most once per 10 s no matter how many DOM changes', () => {
     vi.useFakeTimers();
     vi.setSystemTime(100_000);

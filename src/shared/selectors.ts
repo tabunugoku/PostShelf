@@ -10,7 +10,7 @@
  *  - ポストは article[data-testid="tweet"]
  *  - ブックマークボタンは未保存で [data-testid="bookmark"]、保存済みで [data-testid="removeBookmark"]
  *  - 投稿者表示は [data-testid="User-Name"]、本文は [data-testid="tweetText"]
- *  - 投稿日時は <time datetime> で、親の <a href="/{handle}/status/{id}"> に包まれる
+ *  - 投稿日時はリンク内の <time datetime>、または新しい X の時刻リンク
  */
 import { isEmojiImageUrl } from './avatar';
 
@@ -28,6 +28,8 @@ export function hasTweetStatusLink(root: ParentNode, tweetId: string): boolean {
 const bookmarkIcon = ':has(svg use[href="#icon-bookmark"], svg use[href="#icon-bookmark-filled"])';
 const engagementButton = 'button.x-engagement-button';
 const bookmarkToggle = engagementButton + bookmarkIcon;
+// 新しい X では時刻リンク自体に相対時刻が入る。動的な ID の末尾と投稿先を照合し、本文のリンクと区別する。
+const postTimeLink = 'a[id$="-time"][href^="/"][href*="/status/"]';
 
 export const CANDIDATES = {
   // 2 番目: X の article は role="article" を持つ (推測)
@@ -45,8 +47,7 @@ export const CANDIDATES = {
   removeBookmark: ['[data-testid="removeBookmark"]', bookmarkToggle + '[aria-pressed="true"]'],
   bookmarkButton: ['[data-testid="bookmark"], [data-testid="removeBookmark"]', bookmarkToggle],
   actionGroup: ['[role="group"]', engagementButton],
-  // 候補が 1 つだけ: time 要素自体が意味を持つ構造
-  time: ['time'],
+  time: ['time', postTimeLink],
   // 候補が 1 つだけ: ポストへのリンクは href の形で判定する
   statusLink: ['a[href*="/status/"]'],
   // 詳細ページの実機観測: 引用の time はこの入れ物の中。本体の time より先に現れる。
@@ -78,7 +79,7 @@ export const CANDIDATES = {
   menuAvatar: ['.x-avatar img[alt^="@"]'],
   menuHandle: ['span[dir="ltr"]'],
   // 診断 (health.ts) 用: ポストへのリンクに包まれた time。tweet の容器が読めないときに、ポストらしい DOM かを見る
-  statusLinkTime: ['a[href*="/status/"] time'],
+  statusLinkTime: ['a[href*="/status/"] time', postTimeLink],
   media: ['[data-testid="tweetPhoto"] img', 'a[href*="/photo/"] img'],
   // 写真のリンクが先に出て img/src が後から入る場合の印 (実機未確認の推測)。
   photoLink: ['a[href*="/photo/"]'],
