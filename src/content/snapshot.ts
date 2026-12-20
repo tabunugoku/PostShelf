@@ -6,6 +6,7 @@ import {
   handleFromAvatarTestId,
   quoteTranslationState,
   hasTranslationBand,
+  hasBodyLanguage,
   findQuote,
   isEngagementMatch,
   ownPostLink,
@@ -58,6 +59,8 @@ export interface Extracted {
   legacyText?: string;
   /** 旧版の誤判定を再取り込みで直すための印。保存しない。 */
   quoteAuthorBadge?: true;
+  /** 一覧の原文候補と旧版で取得した全文の照合にだけ使う。 */
+  originalPreview?: true;
   /** 新しい操作列の時刻リンクまたは編集時刻。待ち時間の判定だけに使う。 */
   inlineTimeLink?: true;
   /** DOM のメディアがまだ読めない印。snapshot には含めず、保存しない。 */
@@ -232,6 +235,7 @@ export function extractTweet(article: Element): Extracted | null {
   return {
     tweetId,
     ...(legacyText ? { legacyText } : {}),
+    ...(truncated && !translated && textEl && hasBodyLanguage(textEl) ? { originalPreview: true as const } : {}),
     ...(quoteAuthorBadge ? { quoteAuthorBadge } : {}),
     ...(inlineTimeLink ? { inlineTimeLink: true as const } : {}),
     ...(!imageReady(avatarEl) ? { avatarPending: true as const } : {}),

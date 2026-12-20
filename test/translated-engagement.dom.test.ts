@@ -1,4 +1,5 @@
 import { beforeEach, expect, it } from 'vitest';
+import { handleStorageOp } from '../src/background/storageOps';
 import { resetAccount, setCurrentAccount } from '../src/content/account';
 import { collectVisible } from '../src/content/collect';
 import { updateFromStatusPage } from '../src/content/fulltext';
@@ -6,6 +7,7 @@ import { inspect } from '../src/content/health';
 import { getBookmark, setAccountScope, setBookmarkFolders } from '../src/shared/storage';
 import { installChromeMock } from './chrome-mock';
 import { collectorWorld, loadFixture } from './collector-helpers';
+import { seedBookmarks } from './stored-bookmarks';
 
 beforeEach(() => {
   installChromeMock();
@@ -24,6 +26,48 @@ it('編集時刻と太字指定のない表示名を読み取る', () => {
   document.querySelector('article')!.insertAdjacentHTML('afterbegin',
     '<a href="/sample_author"><div dir="auto"></div><div dir="auto">@sample_author</div></a>');
   expect(collectVisible()[0]).toMatchObject({ inlineTimeLink: true, snapshot: { author: '見本' } });
+});
+
+it('翻訳元の言語がなく、翻訳を表示するボタンだけなら原文として扱う', () => {
+  document.querySelector('.rating')!.remove();
+  document.querySelector('.band > div > span + span')!.remove();
+  document.querySelector('.band button span')!.textContent = '翻訳を表示';
+  document.querySelector('.text-lead')!.setAttribute('lang', 'en');
+  expect(collectVisible()[0].snapshot.translated).toBeUndefined();
+});
+
+function originalPreview() {
+  document.querySelectorAll('.rating, .band').forEach((el) => el.remove());
+  const body = document.querySelector('.text-lead')!;
+  body.setAttribute('lang', 'en');
+  body.innerHTML = '<span id="sample-text">Hello @Sample ' + 'A fictional example. '.repeat(10) + '</span>'
+    + '<button class="text-brand" lang="ja" type="button">さらに表示</button>';
+  return collectVisible()[0];
+}
+
+it('再取り込みでメンションの大小文字だけが異なる原文の印を外し、全文と仕分けを維持する', async () => {
+  const item = originalPreview();
+  const text = item.snapshot.text.replace('@Sample', '@sample') + ' More.';
+  const snapshot = { ...item.snapshot, text, truncated: false };
+  const saved = { accountId: 'me', tweetId: '301', folderIds: ['sample'], savedAt: 10, snapshot };
+  seedBookmarks(installChromeMock(), [{ ...saved, snapshot: { ...snapshot, translated: true } }]);
+  await collectorWorld().read();
+  expect(await getBookmark('301')).toEqual(saved);
+});
+
+it.each(['different', 'short', 'unknown', 'translated', 'same'])('根拠が不足する場合は翻訳の印を残す (%s)', async (mode) => {
+  const item = originalPreview();
+  if (mode === 'short') item.snapshot.text = 'Hello';
+  if (mode === 'unknown') delete item.originalPreview;
+  if (mode === 'translated') item.snapshot.translated = true;
+  let text = item.snapshot.text;
+  if (mode !== 'same') text += ' 続き';
+  if (mode === 'different') text = '翻訳された本文';
+  const snapshot = { ...item.snapshot, text, translated: true as const, truncated: false };
+  seedBookmarks(installChromeMock(), [{ accountId: 'me', tweetId: '301', folderIds: ['inbox'], savedAt: 10, snapshot }]);
+  const result = await handleStorageOp('repairCollected', { accountId: 'me', items: [item] });
+  expect(result).toEqual({ ok: true, value: [] });
+  expect((await getBookmark('301'))?.snapshot.translated).toBe(true);
 });
 
 it('翻訳文とハッシュタグを保存し、評価欄の文字を含めない', async () => {

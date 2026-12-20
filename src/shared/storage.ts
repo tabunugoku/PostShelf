@@ -1888,17 +1888,28 @@ export function fillMissing(items: FillItem[], accountId: string = scope): Promi
   });
 }
 
+// 一覧と個別ページでメンションの大文字小文字が異なることがある。本文の他の部分は厳密に照合する。
+function normalizeMentions(text: string): string {
+  return text.replace(/@[A-Za-z0-9_]+/g, (mention) => mention.toLowerCase());
+}
+
 /** 再取り込みで保存済みポストの欠損を補い、全文取得の対象に戻した ID を返す。 */
 export function repairCollected(
-  items: { tweetId: string; snapshot: Snapshot; legacyText?: string; quoteAuthorBadge?: true }[],
+  items: {
+    tweetId: string;
+    snapshot: Snapshot;
+    legacyText?: string;
+    quoteAuthorBadge?: true;
+    originalPreview?: true;
+  }[],
   accountId: string,
 ): Promise<string[]> {
   // 画像だけのポストにも表示名・日時・リンクの補完が必要。
   if (!items.length) return Promise.resolve([]);
   if (shouldRelayToBackground()) {
     // 一覧の位置や画像の読み込み状態は補完には不要。
-    const targets = items.map(({ tweetId, snapshot, legacyText, quoteAuthorBadge }) => ({
-      tweetId, snapshot, legacyText, quoteAuthorBadge,
+    const targets = items.map(({ tweetId, snapshot, legacyText, quoteAuthorBadge, originalPreview }) => ({
+      tweetId, snapshot, legacyText, quoteAuthorBadge, originalPreview,
     }));
     return relayStorageOp<string[]>('repairCollected', { accountId, items: targets });
   }
@@ -1907,7 +1918,7 @@ export function repairCollected(
     const before = { ...map };
     const ids: string[] = [];
     let changed = false;
-    for (const { tweetId, snapshot, legacyText, quoteAuthorBadge } of items) {
+    for (const { tweetId, snapshot, legacyText, quoteAuthorBadge, originalPreview } of items) {
       const key = bookmarkKey(accountId, tweetId);
       const saved = map[key];
       if (!saved || saved.archived) continue;
@@ -1927,8 +1938,15 @@ export function repairCollected(
         delete quote.translated;
       }
       const metadata = missingMetadata(saved.snapshot, snapshot);
-      if (!restore && !quote && !fillText && !Object.keys(metadata).length) continue;
+      // 旧版が全文取得時に翻訳ボタンを誤認した場合。短い共通の書き出しだけで翻訳の印を消さない。
+      const clearTranslation = originalPreview && snapshot.truncated && !snapshot.translated
+        && saved.snapshot.translated && saved.snapshot.truncated === false
+        && snapshot.url === saved.snapshot.url && snapshot.text.trim().length >= 120
+        && saved.snapshot.text.length > snapshot.text.length
+        && normalizeMentions(saved.snapshot.text.slice(0, snapshot.text.length)) === normalizeMentions(snapshot.text);
+      if (!restore && !quote && !fillText && !clearTranslation && !Object.keys(metadata).length) continue;
       const next = { ...saved.snapshot, ...metadata };
+      if (clearTranslation) delete next.translated;
       if (fillText) {
         next.text = snapshot.text;
         if (snapshot.translated) next.translated = true;

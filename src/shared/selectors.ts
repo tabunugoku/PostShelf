@@ -293,9 +293,17 @@ function ownCandidate(article: Element, el: Element, key: SelKey): boolean {
 }
 
 function isTranslationBand(band: Element | null | undefined): boolean {
-  return !!band?.querySelector(':scope > div > span > svg[data-icon="icon-logo-grok"]')
-    && !!band.querySelector(':scope > div > button[type="button"]')
-    && !!band.querySelector(':scope > button[aria-haspopup="dialog"] svg[data-icon="icon-settings"]');
+  // 原文では Grok アイコンの直後が翻訳ボタン。翻訳後だけ、その間に翻訳元の言語が入る。
+  const source = band?.querySelector(
+    ':scope > div > span:has(> svg[data-icon="icon-logo-grok"]) + span:has(+ button[type="button"])',
+  );
+  return !!source?.textContent?.trim()
+    && !!band?.querySelector(':scope > button[aria-haspopup="dialog"] svg[data-icon="icon-settings"]');
+}
+
+/** 新しい X の一覧で本文自体に言語が付く原文候補。翻訳文ではこの属性が省略される。 */
+export function hasBodyLanguage(text: Element): boolean {
+  return !!text.closest(postBody)?.getAttribute('lang')?.trim();
 }
 
 /** 新しい X の翻訳元と原文切り替えの帯。評価欄がまだない場合も表示言語に依存せず判定する。 */

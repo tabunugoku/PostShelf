@@ -241,6 +241,7 @@ async function dispatchStorageOp(op: StorageOpName, p: Record<string, unknown>):
           snapshot,
           legacyText: item.legacyText as string | undefined,
           ...(item.quoteAuthorBadge === true ? { quoteAuthorBadge: true as const } : {}),
+          ...(item.originalPreview === true ? { originalPreview: true as const } : {}),
         };
       });
       return repairCollected(items, p.accountId);
