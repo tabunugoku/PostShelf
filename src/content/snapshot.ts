@@ -100,6 +100,24 @@ export function tweetIdOf(article: Element): string | null {
   return link?.getAttribute('href')?.match(/^\/[^/]+\/status\/(\d+)/)?.[1] ?? null;
 }
 
+function publishedAt(article: Element, tweetId: string, time: Element | null): string | undefined {
+  const datetime = time?.getAttribute('datetime');
+  if (datetime) return datetime;
+  // 個別ページの公開日時を返信に流用しない。
+  const head = article.ownerDocument.head;
+  const url = queryFirst<HTMLMetaElement>(head, 'pageUrl')?.el.content;
+  if (url?.match(/^https:\/\/x\.com\/[^/]+\/status\/(\d+)\/?$/)?.[1] === tweetId) {
+    const published = queryFirst<HTMLMetaElement>(head, 'publishedTime')?.el.content;
+    if (published && Number.isFinite(Date.parse(published))) return published;
+  }
+  // 一覧では相対表示に頼らず、Snowflake の上位ビットから投稿時刻を復元する。
+  // 古い連番 ID は対象外。個別ページの公開日時と同じ秒精度にそろえる。
+  if (!/^[1-9]\d{17,18}$/.test(tweetId)) return;
+  const ms = Number(BigInt(tweetId) >> 22n) + 1288834974657;
+  if (ms > Date.now()) return;
+  return new Date(Math.floor(ms / 1000) * 1000).toISOString();
+}
+
 /** 動画のサムネイル (poster) は https の URL だけ使う (blob: などは保存しても開けない) */
 const httpsPoster = (poster: string | null | undefined): string | undefined =>
   poster && /^https:\/\//i.test(poster) ? poster : undefined;
@@ -150,7 +168,10 @@ export function extractTweet(article: Element): Extracted | null {
   const [, handle, tweetId] = m;
 
   const nameEl = queryOwn(article, 'userName')?.el;
-  const author = (nameEl ? queryFirst(nameEl, 'nameText')?.el.textContent?.trim() : '') || handle;
+  const displayName = queryAllOwn(article, 'displayName').els.find((el) =>
+    el.parentElement?.getAttribute('href')?.toLowerCase() === '/' + handle.toLowerCase());
+  const author = displayName?.textContent?.trim()
+    || (nameEl ? queryFirst(nameEl, 'nameText')?.el.textContent?.trim() : '') || handle;
   const textEl = queryOwn(article, 'tweetText')?.el;
   const text = textEl?.textContent?.trim() ?? '';
   const segments = textEl ? extractSegments(textEl) : undefined;
@@ -204,7 +225,7 @@ export function extractTweet(article: Element): Extracted | null {
       handle: `@${handle}`,
       avatar,
       media,
-      createdAt: time?.getAttribute('datetime') ?? undefined,
+      createdAt: publishedAt(article, tweetId, time),
       url: `https://x.com/${handle}/status/${tweetId}`,
       hasVideo,
       hasLink,

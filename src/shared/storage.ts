@@ -1805,12 +1805,27 @@ function fillQuote(saved: QuoteSnapshot, incoming: QuoteSnapshot): QuoteSnapshot
   return Object.keys(patch).length ? { ...saved, ...patch } : undefined;
 }
 
+// 通常の欠損補完と再取り込みで、旧版が表示名の代わりに保存したハンドルも補完する。
+function missingMetadata(saved: FillView, incoming: FillView): Partial<Snapshot> {
+  const patch: Partial<Snapshot> = {};
+  const handle = saved.handle.replace(/^@/, '');
+  const sameHandle = incoming.handle.replace(/^@/, '').toLowerCase() === handle.toLowerCase();
+  const placeholder = !saved.author.trim() || saved.author === handle || saved.author === '@' + handle;
+  const name = incoming.author.trim();
+  if (placeholder && sameHandle && name && name !== saved.author && name !== '@' + handle) {
+    patch.author = name;
+  }
+  if (!saved.createdAt && incoming.createdAt) patch.createdAt = incoming.createdAt;
+  if (!saved.hasLink && incoming.hasLink) patch.hasLink = true;
+  return patch;
+}
+
 /**
  * 保存側が空で、画面側に値がある項目だけを返す。既にある値は上書きしない。補えるものが無ければ null。
  * 保存データの更新 (fillMissing) と、画面側での「補える項目があるか」の判定の両方が、この 1 か所の規則を使う。
  */
 export function missingFields(saved: FillView, incoming: FillView): Partial<Snapshot> | null {
-  const patch: Partial<Snapshot> = {};
+  const patch = missingMetadata(saved, incoming);
   if ((!saved.avatar || isEmojiImageUrl(saved.avatar)) && httpsUrl(incoming.avatar) && !isEmojiImageUrl(incoming.avatar)) {
     patch.avatar = incoming.avatar;
   }
@@ -1822,12 +1837,6 @@ export function missingFields(saved: FillView, incoming: FillView): Partial<Snap
     patch.hasVideo = true;
     if (poster) patch.videoPoster = poster;
   }
-  // 名前が取れず、ハンドルで代用されていた保存分だけ
-  const handleName = saved.handle.replace(/^@/, '');
-  const name = incoming.author.trim();
-  if (saved.author === handleName && name && name !== handleName) patch.author = name;
-  if (!saved.createdAt && incoming.createdAt) patch.createdAt = incoming.createdAt;
-  if (!saved.hasLink && incoming.hasLink) patch.hasLink = true;
   // quote の有無は新規保存時に決める。後から見えた引用候補の誤検出を補完で固定しない。
   const quote = saved.quote ? cleanQuote(incoming.quote) : undefined;
   if (quote && isEmojiImageUrl(quote.avatar)) delete quote.avatar;
@@ -1871,20 +1880,20 @@ export function fillMissing(items: FillItem[], accountId: string = scope): Promi
   });
 }
 
-/** 再取り込みで引用・翻訳の印・空の本文を修復し、全文取得の対象に戻した ID を返す。 */
+/** 再取り込みで保存済みポストの欠損を補い、全文取得の対象に戻した ID を返す。 */
 export function repairCollected(
   items: { tweetId: string; snapshot: Snapshot; legacyText?: string; quoteAuthorBadge?: true }[],
   accountId: string,
 ): Promise<string[]> {
-  const candidates = items.filter(({ snapshot }) => snapshot.quote?.url || snapshot.text.trim());
-  if (!candidates.length) return Promise.resolve([]);
-  if (shouldRelayToBackground()) return relayStorageOp<string[]>('repairCollected', { accountId, items: candidates });
+  // 画像だけのポストにも表示名・日時・リンクの補完が必要。
+  if (!items.length) return Promise.resolve([]);
+  if (shouldRelayToBackground()) return relayStorageOp<string[]>('repairCollected', { accountId, items });
   return serial(async () => {
-    const map = await readMany(candidates.map((it) => bookmarkKey(accountId, it.tweetId)));
+    const map = await readMany(items.map((it) => bookmarkKey(accountId, it.tweetId)));
     const before = { ...map };
     const ids: string[] = [];
     let changed = false;
-    for (const { tweetId, snapshot, legacyText, quoteAuthorBadge } of candidates) {
+    for (const { tweetId, snapshot, legacyText, quoteAuthorBadge } of items) {
       const key = bookmarkKey(accountId, tweetId);
       const saved = map[key];
       if (!saved || saved.archived) continue;
@@ -1902,15 +1911,15 @@ export function repairCollected(
         quote = { ...previous };
         delete quote.translated;
       }
-      if (!restore && !quote && !fillText) continue;
-      const next = { ...saved.snapshot };
+      const metadata = missingMetadata(saved.snapshot, snapshot);
+      if (!restore && !quote && !fillText && !Object.keys(metadata).length) continue;
+      const next = { ...saved.snapshot, ...metadata };
       if (fillText) {
         next.text = snapshot.text;
         if (snapshot.translated) next.translated = true;
         else delete next.translated;
         if (snapshot.segments) next.segments = snapshot.segments;
         else delete next.segments;
-        if (snapshot.hasLink) next.hasLink = true;
         // 一覧で見えた範囲だけを補い、空欄の補完から裏タブでの全文取得は依頼しない。
         if (snapshot.truncated) next.truncated = true;
         else delete next.truncated;

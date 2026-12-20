@@ -98,6 +98,10 @@ export const CANDIDATES = {
       + 'svg:is([data-icon="icon-thumbs-up"], [data-icon="icon-thumbs-down"])',
   ],
   nameText: ['span'],
+  // 新しい X では表示名と @ハンドルが別のリンク。返信欄は除く。
+  displayName: ['a[href^="/"]:not(form *, [data-composer] *) > div.font-semibold[dir="auto"]'],
+  pageUrl: ['meta[property="og:url"]'],
+  publishedTime: ['meta[property="article:published_time"]'],
   bodyLink: ['a[href]'],
   avatar: ['[data-testid="Tweet-User-Avatar"] img', 'a[role="link"][href^="/"]:not([href*="/status/"]) img'],
   // 新しい X の投稿者画像。リンクや専用の入れ物がない場合は alt を投稿者と照合する。
@@ -129,8 +133,12 @@ export const CANDIDATES = {
     '[data-testid="tweet-text-show-more-link"]',
     postTextSpans.map((span) => span + ' + button.text-brand[lang][type="button"]').join(', '),
   ],
-  // 候補が 1 つだけ: リンクカードは data-testid 以外に目印が無い
-  linkCard: ['[data-testid="card.wrapper"]'],
+  // 通常カードとスライド式カード。アカウント種別の説明リンクは除く。
+  linkCard: [
+    '[data-testid="card.wrapper"]',
+    'a[href^="https://t.co/"][target="_blank"] img[src^="https://pbs.twimg.com/card_img/"]',
+    '[data-card-slide] a[href^="https://"][target="_blank"] img[src^="https://pbs.twimg.com/media/"]',
+  ],
   // 現在ログイン中のアカウント (v9)。いずれも実機未確認 (2026-10 時点):
   // 1 番目: 左メニュー下部のアカウント切替ボタン。実機では表示名と @ハンドルが出ている
   // 2 番目: 左メニューの「プロフィール」リンク (href が /ハンドル)
