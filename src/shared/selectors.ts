@@ -24,20 +24,27 @@ export function hasTweetStatusLink(root: ParentNode, tweetId: string): boolean {
   return false;
 }
 
+// 新しい操作列では「いいね」も aria-pressed を持つため、ブックマークのアイコンを必ず照合する。
+const bookmarkIcon = ':has(svg use[href="#icon-bookmark"], svg use[href="#icon-bookmark-filled"])';
+const engagementButton = 'button.x-engagement-button';
+const bookmarkToggle = engagementButton + bookmarkIcon;
+
 export const CANDIDATES = {
   // 2 番目: X の article は role="article" を持つ (推測)
-  tweet: ['article[data-testid="tweet"]', 'article[role="article"]'],
+  tweet: ['article[data-testid="tweet"]', 'article[role="article"]', 'article:has(button.x-engagement-button)'],
   // 2 番目: 本文の div は lang 属性を持つ (推測)
   tweetText: ['[data-testid="tweetText"]', 'div[lang]'],
   // 2 番目: 投稿者名のリンクは「/status/ を含まない、先頭が / のリンク」(推測)
-  userName: ['[data-testid="User-Name"]', 'a[role="link"][href^="/"]:not([href*="/status/"])'],
-  // 候補が 1 つだけ: 標準ブックマークボタンは data-testid 以外に言語非依存の目印が無い (aria-label は表示言語で変わる)
-  bookmark: ['[data-testid="bookmark"]'],
-  removeBookmark: ['[data-testid="removeBookmark"]'],
-  // 位置の特定と存在確認用 (未保存 / 保存済みのどちらか)。候補が 1 つだけの理由は上と同じ
-  bookmarkButton: ['[data-testid="bookmark"], [data-testid="removeBookmark"]'],
-  // 候補が 1 つだけ: 操作列は role="group" 以外に目印が無い
-  actionGroup: ['[role="group"]'],
+  userName: [
+    '[data-testid="User-Name"]',
+    'a[role="link"][href^="/"]:not([href*="/status/"])',
+    'a[href^="/"]:not([href*="/status/"]):has(span)',
+  ],
+  // 新しい操作列の未保存ボタンは実機の HTML で確認。保存済みのアイコンは実機未確認。
+  bookmark: ['[data-testid="bookmark"]', bookmarkToggle + '[aria-pressed="false"]'],
+  removeBookmark: ['[data-testid="removeBookmark"]', bookmarkToggle + '[aria-pressed="true"]'],
+  bookmarkButton: ['[data-testid="bookmark"], [data-testid="removeBookmark"]', bookmarkToggle],
+  actionGroup: ['[role="group"]', engagementButton],
   // 候補が 1 つだけ: time 要素自体が意味を持つ構造
   time: ['time'],
   // 候補が 1 つだけ: ポストへのリンクは href の形で判定する
@@ -64,6 +71,12 @@ export const CANDIDATES = {
   // アカウント判定 (account.ts) 用。リンク全般 (href の有無は問わない) と、表示名を探すための span / div
   anyLink: ['a'],
   accountLabel: ['span,div'],
+  // 新しいアカウントメニュー。ポスト内の投稿者メニューを除き、アバターとハンドルを照合する。
+  accountMenu: [
+    'button[data-slot="xds-menu-trigger"][aria-haspopup="menu"]:not(article *, main *):has(.x-avatar img[alt^="@"])',
+  ],
+  menuAvatar: ['.x-avatar img[alt^="@"]'],
+  menuHandle: ['span[dir="ltr"]'],
   // 診断 (health.ts) 用: ポストへのリンクに包まれた time。tweet の容器が読めないときに、ポストらしい DOM かを見る
   statusLinkTime: ['a[href*="/status/"] time'],
   media: ['[data-testid="tweetPhoto"] img', 'a[href*="/photo/"] img'],

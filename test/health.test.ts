@@ -7,6 +7,7 @@ import { EMPTY_GRACE_MS, THROTTLE_MS, getLocalHealth, inspect, isBroken, resetHe
 import { applyButtonMode, injectButtons } from '../src/content/buttons';
 import { installGlobalHandlers } from '../src/content/popover';
 import { setNativeBookmark } from '../src/content/native';
+import { collectVisible } from '../src/content/collect';
 import { getHealth } from '../src/shared/settings';
 import { buildReport, safePath } from '../src/shared/diagnostics';
 import { queryFirst } from '../src/shared/selectors';
@@ -14,6 +15,7 @@ import { queryFirst } from '../src/shared/selectors';
 const fx = (n: string) => readFileSync(resolve(process.cwd(), `test/fixtures/${n}.html`), 'utf8');
 const NORMAL = fx('tweet');
 const DEGRADED = fx('tweet-degraded');
+const ENGAGEMENT = fx('tweet-engagement');
 const BROKEN = fx('tweet-broken');
 const tick = () => new Promise((r) => setTimeout(r, 20));
 
@@ -45,6 +47,51 @@ describe('queryFirst reports which candidate matched', () => {
 });
 
 describe('inspect: ok / degraded / broken', () => {
+  it('新しい操作列のポストから投稿者と本文を取り込む', () => {
+    document.body.innerHTML = ENGAGEMENT;
+    expect(collectVisible()).toMatchObject([{
+      tweetId: '1234567890',
+      snapshot: { handle: '@sample_author', author: '見本', text: '架空のポストです' },
+    }]);
+  });
+
+  it('新しい操作列でブックマークを特定し、フォルダボタンを追加する', () => {
+    document.body.innerHTML = ENGAGEMENT;
+    expect(runHealthCheck()?.fallback).toContain('bookmarkButton');
+    injectButtons();
+    expect(document.querySelectorAll('[data-postshelf-btn]')).toHaveLength(1);
+  });
+
+  it('新しい操作列でいいねを押さず、保存状態に応じて連動する', () => {
+    document.body.innerHTML = ENGAGEMENT;
+    const buttons = document.querySelectorAll('button');
+    const like = vi.spyOn(buttons[0], 'click');
+    const bookmark = vi.spyOn(buttons[1], 'click');
+    const article = document.querySelector('article')!;
+    expect(setNativeBookmark(article, true)).toBe(true);
+    expect(setNativeBookmark(article, false)).toBe(false);
+    buttons[1].setAttribute('aria-pressed', 'true');
+    expect(setNativeBookmark(article, true)).toBe(false);
+    expect(setNativeBookmark(article, false)).toBe(true);
+    expect(bookmark).toHaveBeenCalledTimes(2);
+    expect(like).not.toHaveBeenCalled();
+  });
+
+  it('保存状態が読めなければ X 側のボタンを押さない', () => {
+    document.body.innerHTML = ENGAGEMENT.replaceAll('aria-pressed="false"', '');
+    const article = document.querySelector('article')!;
+    expect(setNativeBookmark(article, true)).toBe(false);
+    expect(setNativeBookmark(article, false)).toBe(false);
+  });
+
+  it('ラベルだけではブックマークボタンと判定しない', () => {
+    document.body.innerHTML = `
+      <button aria-label="ブックマーク"></button>
+      <div role="group"><button aria-label="ブックマークをすべて削除"></button></div>
+    `;
+    expect(queryFirst(document, 'bookmarkButton')).toBeNull();
+  });
+
   it('ok when everything is found by the first candidate', () => {
     document.body.innerHTML = NORMAL;
     expect(inspect()).toMatchObject({ state: 'ok', missing: [], fallback: [], articles: 1 });

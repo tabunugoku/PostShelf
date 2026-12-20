@@ -37,20 +37,31 @@ function handleFrom(el: Element): string | null {
   return validHandle(href) ? href : null;
 }
 
+function readAccount(el: Element, handle: string): DetectedAccount {
+  const displayName = queryAllFirst(el, 'accountLabel').els
+    .filter((n) => n.children.length === 0)
+    .map((n) => n.textContent?.trim() ?? '')
+    .find((x) => x !== '' && !x.startsWith('@'));
+  const avatar = queryFirst<HTMLImageElement>(el, 'accountAvatar')?.el.src || undefined;
+  return { handle, displayName, avatar };
+}
+
 /** 左メニューのアカウント表示から、ハンドル・表示名・アバターを読む。読めなければ null */
 export function detectAccount(root: ParentNode = document): DetectedAccount | null {
   for (const { el } of queryEveryCandidate(root, 'accountSwitcher')) {
     const handle = handleFrom(el);
-    if (!handle) continue;
-    // 表示名: ボタン内の、@ で始まらない最初のテキスト (表示名とハンドルが別の要素に入っている想定。実機未確認)
-    const displayName = queryAllFirst(el, 'accountLabel').els
-      .filter((n) => n.children.length === 0)
-      .map((n) => n.textContent?.trim() ?? '')
-      .find((x) => x !== '' && !x.startsWith('@'));
-    const avatar = queryFirst<HTMLImageElement>(el, 'accountAvatar')?.el.src || undefined;
-    return { handle, displayName: displayName || undefined, avatar };
+    if (handle) return readAccount(el, handle);
   }
-  return null;
+  const menus = queryAllFirst(root, 'accountMenu').els;
+  if (menus.length !== 1) return null;
+  const menu = menus[0];
+  const avatar = queryFirst<HTMLImageElement>(menu, 'menuAvatar')?.el;
+  const handle = avatar?.alt.match(/^@(.+)$/)?.[1];
+  if (!validHandle(handle)) return null;
+  // @ と名前の間にコメントが入るため、テキストノード単位で読まない。
+  const labels = queryAllFirst(menu, 'menuHandle').els;
+  if (labels.length !== 1 || labels[0].textContent?.trim().toLowerCase() !== '@' + accountIdOf(handle)) return null;
+  return readAccount(menu, handle);
 }
 
 // ---- 現在のアカウント (content script 内のメモリ) ----
@@ -82,11 +93,15 @@ let lastNoted: { id: string; handle: string; displayName?: string; avatar?: stri
 let lastEventRefresh = 0;
 const EVENT_DEBOUNCE_MS = 50;
 
-/** 画面から読み直し、見えていてフォーカスのあるタブだけ記録する。読めなければ直前の判定を使う */
+/** 画面から読み直し、見えていてフォーカスのあるタブだけ記録する。 */
 export function refreshAccount(root: ParentNode = document): void {
   if (!ensureContextValid()) return;
   const d = detectAccount(root);
-  if (!d) return;
+  if (!d) {
+    // メニュー自体が未描画なら直前の判定を保つ。切替中に表示が食い違う場合は前の保存先を使わない。
+    if (current && queryFirst(root, 'accountMenu')) setCurrentAccount(null);
+    return;
+  }
   const now = Date.now();
   const id = accountIdOf(d.handle);
   setCurrentAccount({ id, handle: d.handle, displayName: d.displayName, avatar: d.avatar, lastSeenAt: now });
