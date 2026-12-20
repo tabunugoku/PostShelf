@@ -196,6 +196,16 @@ export function handleFromAvatarTestId(el: Element): string | undefined {
   return el.getAttribute('data-testid')?.match(/^UserAvatar-Container-([A-Za-z0-9_]+)$/)?.[1];
 }
 
+/** 新しい X のブックマーク一覧の位置。行の使い回し中は投稿 ID が一致するまで採用しない。 */
+export function bookmarkListIndex(article: Element, tweetId: string): number | undefined {
+  const row = article.closest('li[data-index][data-key]');
+  if (row?.getAttribute('data-key') !== 'tweet-' + tweetId) return;
+  const value = row.getAttribute('data-index') ?? '';
+  if (!/^\d+$/.test(value)) return;
+  const index = Number(value);
+  return Number.isSafeInteger(index) ? index : undefined;
+}
+
 /** 1 件以上見つかった最初の候補の全要素 */
 export function queryAllFirst<T extends Element = Element>(root: ParentNode, key: SelKey): FoundAll<T> {
   const list = CANDIDATES[key];

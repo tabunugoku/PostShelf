@@ -49,6 +49,8 @@ export function extractSegments(el: Element): Segment[] | undefined {
 
 export interface Extracted {
   tweetId: string;
+  /** 自動取り込みで確認した X の一覧位置。保存データには含めない。 */
+  listIndex?: number;
   snapshot: Snapshot;
   /** 旧版がボタンごと読んだ文字列。再取り込みでの照合専用。 */
   legacyText?: string;

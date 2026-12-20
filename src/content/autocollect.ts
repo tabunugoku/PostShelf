@@ -13,7 +13,7 @@
  * 判定の条件は定数にして、調整しやすくしてある。
  */
 import {
-  hasTweetStatusLink, isBookmarksPath, queryAllFirst, queryFirst, timelineLoading,
+  bookmarkListIndex, hasTweetStatusLink, isBookmarksPath, queryAllFirst, queryFirst, timelineLoading,
 } from '../shared/selectors';
 import {
   clearCollectCommand, clearCollectRun, getCollectRun, getSettings, onCollectCommand, onCollectRunChanged, peekCollectCommand, saveCollectRun, setCollectOffer,
@@ -21,6 +21,7 @@ import {
 } from '../shared/settings';
 import { addCollected, fillMissing, getSavedIds, missingFields, onDataChanged, repairCollected } from '../shared/storage';
 import { requestFullTextBatch } from '../shared/cacheRequest';
+import { COLLECT_BATCH_SIZE } from '../shared/ordering';
 import { getCurrentAccount, subscribeAccount } from './account';
 import { pathListeners } from './collect';
 import { ensureContextValid, onContextInvalidated } from './context';
@@ -38,7 +39,7 @@ export const SCROLL_RATIO = 0.8;
 /** 新しいポスト (取り込み済みを含む) が、この回数続けて出なかったら、終わりとみなす (読み込み中の表示が無いとき)。実機未確認 */
 export const END_STREAK = 5;
 /** 新しいポストが、この件数たまるごとに保存する (一時停止・終了のときにも保存する) */
-export const FLUSH_EVERY = 20;
+export const FLUSH_EVERY = COLLECT_BATCH_SIZE;
 export const COUNTDOWN_SECONDS = 3;
 /** スクロールのあと、読み込み中の表示が消えるのを待つ上限と確認の間隔 */
 export const LOAD_WAIT_MS = 8000;
@@ -71,7 +72,7 @@ export interface CollectState extends CollectRun {
 }
 
 /** 保存へ渡す、画面に出た順の 1 件。snapshot が無いものは、保存済みの基準 (並び順を決めるためだけに使う) */
-export type SeqEntry = Pick<Extracted, 'tweetId'> & { snapshot?: Extracted['snapshot'] };
+export type SeqEntry = Pick<Extracted, 'tweetId' | 'listIndex'> & { snapshot?: Extracted['snapshot'] };
 
 export interface CollectDeps {
   now(): number;
@@ -134,6 +135,8 @@ export function defaultDeps(): CollectDeps {
         if (!item) continue;
         if (excluded?.has(item.tweetId) && !reread?.has(item.tweetId)) continue;
         if (only && !only.has(item.tweetId)) continue;
+        const index = bookmarkListIndex(article, item.tweetId);
+        if (index !== undefined) item.listIndex = index;
         items.set(item.tweetId, item);
       }
       return [...items.values()];
@@ -468,7 +471,9 @@ export class AutoCollector {
       if (!alive()) return;
       this.streak = fresh > 0 ? 0 : this.streak + 1;
       this.stalled = fresh === 0 && !this.moved ? this.stalled + 1 : 0;
-      if (this.pending.length >= FLUSH_EVERY) await this.flush();
+      if (this.pending.length >= FLUSH_EVERY || (this.seq[0]?.listIndex === 0 && this.seq.length >= FLUSH_EVERY)) {
+        await this.flush();
+      }
       if (!alive()) return;
       this.emit();
       if (this.d.hasLimit()) return void (await this.pause('limit'));
@@ -535,7 +540,12 @@ export class AutoCollector {
     let fresh = 0;
     for (const it of items) {
       if (this.seen.has(it.tweetId)) continue; // 同じ取り込みの中で、同じポストを二重に数えない
-      if (!this.positions.has(it.tweetId)) this.positions.set(it.tweetId, this.nextPosition++);
+      if (!this.positions.has(it.tweetId)) {
+        // 仮想リストは上の行が遅れて DOM に入ることがある。行番号がなければ従来の検出順。
+        const position = it.listIndex ?? this.nextPosition;
+        this.positions.set(it.tweetId, position);
+        this.nextPosition = Math.max(this.nextPosition, position + 1);
+      }
       this.vanishedRetry.delete(it.tweetId);
       this.seen.add(it.tweetId);
       fresh++;
@@ -696,8 +706,12 @@ export class AutoCollector {
       this.pending = this.pending.filter((it) => !ready.has(it.tweetId));
       this.writing = true;
       try {
-        // pending が空でも基準と位置は整理する。保存対象が無ければ保存層は呼ばない。
+        // 新規がなくても、先頭から確認できた保存済みの並びは最初の一括保存分だけ照合する。
         if (batch.length) await this.d.addCollected(sent, this.state.startedAt, this.state.accountId);
+        else if (sent[0]?.listIndex === 0 && sent[1]?.listIndex === 1) {
+          const head = sent.slice(0, FLUSH_EVERY).map(({ tweetId, listIndex }) => ({ tweetId, listIndex }));
+          await this.d.addCollected(head, this.state.startedAt, this.state.accountId);
+        }
         for (const it of batch) {
           this.saved?.add(it.tweetId);
           if (it.snapshot.truncated) this.truncatedIds.push(it.tweetId); // 全文の要求は、保存できたものだけ

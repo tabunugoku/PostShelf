@@ -45,7 +45,7 @@ import {
   withoutDescendantsResolver,
 } from './folderTree';
 import { isXImageUrl } from './media';
-import { assignOrder } from './ordering';
+import { assignOrder, COLLECT_BATCH_SIZE } from './ordering';
 import { sanitizeSegments, type Segment } from './segments';
 import { MCP_WRITE_MAX_POSTS, isValidMcpId } from './mcpprotocol';
 
@@ -1928,8 +1928,32 @@ export function repairCollected(
   });
 }
 
+type CollectedItem = { tweetId: string; snapshot?: Bookmark['snapshot']; listIndex?: number };
+
+/** X の先頭から位置を照合できた最初の一括保存分で、逆転した未分類の保存順だけを直す。 */
+function repairInboxOrder(items: CollectedItem[], map: BookmarkMap, accountId: string): boolean {
+  const head: string[] = [];
+  for (const item of items) {
+    if (head.length >= COLLECT_BATCH_SIZE || item.listIndex !== head.length) break;
+    const key = bookmarkKey(accountId, item.tweetId);
+    if (!map[key] || map[key].archived || head.includes(key)) break;
+    head.push(key);
+  }
+  let changed = false;
+  for (let i = head.length - 2; i >= 0; i--) {
+    const upper = map[head[i]];
+    const lower = map[head[i + 1]];
+    if (upper.folderIds.length !== 1 || upper.folderIds[0] !== INBOX_ID) continue;
+    if (upper.savedAt > lower.savedAt) continue;
+    // 再取り込み日時にリセットせず、直下の投稿より 1 ミリ秒だけ新しくする。
+    map[head[i]] = { ...upper, savedAt: lower.savedAt + 1 };
+    changed = true;
+  }
+  return changed;
+}
+
 /**
- * フォルダ未所属で取り込む (ページ収集用)。既存ポストは触らない。
+ * フォルダ未所属で取り込む (ページ収集用)。既存分は X の先頭で確認した未分類の順序だけ補正する。
  * 取り込んだポストは専用の「未分類」フォルダへ入れる。
  *
  * items は x.com の一覧の並び (上から下 = 新しい追加順) のまま渡す。savedAt は取り込んだ時刻ではなく、
@@ -1937,7 +1961,11 @@ export function repairCollected(
  * 取り込み済みのポストは、並びの基準 (すぐ上・すぐ下) として使うだけで、変更しない。
  * @param startedAt 取り込みの開始時刻 (いちばん上の区間の基準)
  */
-export function addCollected(items: { tweetId: string; snapshot?: Bookmark['snapshot'] }[], startedAt: number = Date.now(), accountId: string = scope): Promise<number> {
+export function addCollected(
+  items: CollectedItem[],
+  startedAt: number = Date.now(),
+  accountId: string = scope,
+): Promise<number> {
   if (items.length === 0) return Promise.resolve(0);
   if (shouldRelayToBackground()) return relayStorageOp<number>('addCollected', { accountId, items, startedAt });
   // 取り込み中にアカウントが切り替わっても、保存先は開始時のアカウントのまま (v26)。モジュールの scope には頼らない
@@ -1955,8 +1983,12 @@ export function addCollected(items: { tweetId: string; snapshot?: Bookmark['snap
     const folders = await readAllFolders();
     const map = await readMany(items.map((item) => keyOf(item.tweetId)));
     const before = { ...map };
+    const reordered = repairInboxOrder(items, map, accountId);
     const { order, fresh } = plan(map);
-    if (fresh.length === 0) return 0;
+    if (fresh.length === 0) {
+      if (reordered) await writeBookmarkChanges(before, map);
+      return 0;
+    }
     let added = 0;
     for (const it of fresh) {
       if (map[keyOf(it.tweetId)]) continue;
