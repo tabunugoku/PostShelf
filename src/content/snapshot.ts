@@ -137,7 +137,9 @@ export function extractTweet(article: Element): Extracted | null {
   const text = textEl?.textContent?.trim() ?? '';
   const segments = textEl ? extractSegments(textEl) : undefined;
   const truncated = !!queryOwn(article, 'showMore'); // たたまれた状態か (実機未確認の推測。全文は、保存のあと別に取る)
-  const avatarEl = queryOwn<HTMLImageElement>(article, 'avatar')?.el;
+  const avatarEl = queryOwn<HTMLImageElement>(article, 'avatar')?.el
+    ?? queryAllOwn<HTMLImageElement>(article, 'profileAvatar').els
+      .find((img) => img.alt.toLowerCase() === '@' + handle.toLowerCase());
   const avatar = avatarEl?.src || undefined;
   const media = queryAllOwn<HTMLImageElement>(article, 'media').els.filter((i) => i.getAttribute('src')?.trim()).map((i) => i.src).filter(Boolean);
 

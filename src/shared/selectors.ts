@@ -79,6 +79,11 @@ export const CANDIDATES = {
   nameText: ['span'],
   bodyLink: ['a[href]'],
   avatar: ['[data-testid="Tweet-User-Avatar"] img', 'a[role="link"][href^="/"]:not([href*="/status/"]) img'],
+  // 新しい X の投稿者画像。リンクや専用の入れ物がない場合は alt を投稿者と照合する。
+  profileAvatar: [
+    'img[alt^="@"][src^="https://pbs.twimg.com/profile_images/"]',
+    'img[alt^="@"][src^="https://abs.twimg.com/sticky/default_profile_images/"]',
+  ],
   accountAvatar: ['img'],
   // アカウント判定 (account.ts) 用。リンク全般 (href の有無は問わない) と、表示名を探すための span / div
   anyLink: ['a'],

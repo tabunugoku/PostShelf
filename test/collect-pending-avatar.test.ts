@@ -21,6 +21,30 @@ beforeEach(() => {
   loadFixture('v50-no-avatar.html');
 });
 
+it('新しい X の読み込み済みアイコンを 8 件とも待ち時間なしで取り込む', async () => {
+  loadFixture('tweet-engagement.html');
+  const first = document.querySelector('article')!;
+  for (let i = 1; i < 8; i++) {
+    const post = first.cloneNode(true) as HTMLElement;
+    post.querySelector('a[id$="-time"]')!.setAttribute('href', '/sample_author/status/' + i);
+    markLoaded(post.querySelector('img')!);
+    document.body.append(post);
+  }
+  const world = collectorWorld();
+  await world.read();
+  await world.flush();
+  expect(world.clock.now).toBe(0);
+  const saved = await listBookmarks();
+  expect(saved).toHaveLength(8);
+  expect(saved.every((b) => b.snapshot.avatar === first.querySelector('img')!.src)).toBe(true);
+});
+
+it('新しい X で投稿者と一致しない画像はアイコンに使わない', () => {
+  loadFixture('tweet-engagement.html');
+  document.querySelector('img')!.alt = '@sample_other';
+  expect(extractTweet(document.querySelector('article')!)!.snapshot.avatar).toBeUndefined();
+});
+
 it('アイコンの img がまだ無いポストを pending にする', () => {
   expect(readPost().avatarPending).toBe(true);
   expect(hasPending(readPost())).toBe(true);
