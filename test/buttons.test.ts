@@ -24,6 +24,25 @@ beforeEach(() => {
 afterEach(() => applyButtonMode('separate'));
 
 describe('separate mode button', () => {
+  it('新しい操作列では未分類の色が X のテーマに追従し、分類を解除すると元に戻る', async () => {
+    document.body.innerHTML = readFileSync(resolve('test/fixtures/tweet-engagement.html'), 'utf8');
+    const style = document.createElement('style');
+    style.textContent = '.text-secondary { color: rgb(153, 153, 153) }';
+    document.body.append(style);
+    injectButtons();
+    await refreshAll();
+    const btn = document.querySelector<HTMLElement>('[data-postshelf-btn]')!;
+    expect(getComputedStyle(btn).color).toBe('rgb(153, 153, 153)');
+    const folder = await createFolder({ name: '見本', color: '#E24B4A' });
+    await setBookmarkFolders('1234567890', [folder.id], snap);
+    await refreshAll();
+    expect(getComputedStyle(btn).color).toBe('rgb(226, 75, 74)');
+    style.textContent = '.text-secondary { color: rgb(90, 90, 90) }';
+    await removeBookmark('1234567890');
+    await refreshAll();
+    expect(getComputedStyle(btn).color).toBe('rgb(90, 90, 90)');
+  });
+
   it('is an icon button with a 34px+ hit area and 4px+ gap, outside the native button', () => {
     injectButtons();
     const btn = document.querySelector<HTMLElement>('[data-postshelf-btn]')!;

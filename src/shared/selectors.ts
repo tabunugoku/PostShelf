@@ -27,6 +27,14 @@ export function hasTweetStatusLink(root: ParentNode, tweetId: string): boolean {
 // 新しい操作列では「いいね」も aria-pressed を持つため、ブックマークのアイコンを必ず照合する。
 const bookmarkIcon = ':has(svg use[href="#icon-bookmark"], svg use[href="#icon-bookmark-filled"])';
 const engagementButton = 'button.x-engagement-button';
+/** 新しい操作列で未選択のアイコンに使われるテーマ色。 */
+export const X_SECONDARY_CLASS = 'text-secondary';
+
+/** 新しい操作列かどうかを、保存状態や表示言語によらず判定する。 */
+export function isEngagementButton(button: Element): boolean {
+  return button.matches(engagementButton);
+}
+
 const bookmarkToggle = engagementButton + bookmarkIcon;
 // 新しい X では時刻リンク自体に相対時刻が入る。動的な ID の末尾と投稿先を照合し、本文のリンクと区別する。
 const postTimeLink = 'a[id$="-time"][href^="/"][href*="/status/"]';
