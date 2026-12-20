@@ -40,6 +40,8 @@ const bookmarkToggle = engagementButton + ':has('
   + 'svg[data-icon="icon-bookmark"], svg[data-icon="icon-bookmark-fill"])';
 // 新しい X では時刻リンク自体に相対時刻が入る。動的な ID の末尾と投稿先を照合し、本文のリンクと区別する。
 const postTimeLink = 'a[id$="-time"][href^="/"][href*="/status/"]';
+// 新しい個別ページの時刻には time も ID 末尾の -time もない。本文や動画のリンクより優先する。
+const detailTimeLink = 'a[aria-current="page"][data-base-ui-tooltip-trigger][href^="/"][href*="/status/"]';
 // 新しい X では本文と「さらに表示」が同じ div に入る。ボタンの文字を本文やリンクの並びに含めない。
 // 翻訳文とリンクだけの返信には lang がない場合がある。返信入力欄の重ね表示は除く。
 const postBody = 'div[dir="auto"].whitespace-pre-wrap.letterforms-chirp.wrap-anywhere'
@@ -61,7 +63,7 @@ export const CANDIDATES = {
   removeBookmark: ['[data-testid="removeBookmark"]', bookmarkToggle + '[aria-pressed="true"]'],
   bookmarkButton: ['[data-testid="bookmark"], [data-testid="removeBookmark"]', bookmarkToggle],
   actionGroup: ['[role="group"]', engagementButton],
-  time: ['time', postTimeLink],
+  time: ['time', postTimeLink, detailTimeLink],
   // 候補が 1 つだけ: ポストへのリンクは href の形で判定する
   statusLink: ['a[href*="/status/"]'],
   // 詳細ページの実機観測: 引用の time はこの入れ物の中。本体の time より先に現れる。
@@ -111,7 +113,7 @@ export const CANDIDATES = {
   menuAvatar: ['.x-avatar img[alt^="@"]'],
   menuHandle: ['span[dir="ltr"]'],
   // 診断 (health.ts) 用: ポストへのリンクに包まれた time。tweet の容器が読めないときに、ポストらしい DOM かを見る
-  statusLinkTime: ['a[href*="/status/"] time', postTimeLink],
+  statusLinkTime: ['a[href*="/status/"] time', postTimeLink, detailTimeLink],
   media: ['[data-testid="tweetPhoto"] img', 'a[href*="/photo/"] img'],
   // 写真のリンクが先に出て img/src が後から入る場合の印 (実機未確認の推測)。
   photoLink: ['a[href*="/photo/"]'],
