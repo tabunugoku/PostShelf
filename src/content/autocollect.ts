@@ -182,6 +182,8 @@ export class AutoCollector {
   private nextPosition = 0;
   /** 8 秒待っても pending だった ID。次の画面で 1 回だけ確認し、保存はしない */
   private timedOut = new Set<string>();
+  // 保存済みで一覧の本文がまだ空のものだけ、画面に残っている間は再確認する。スクロールは待たせない。
+  private pendingText = new Set<string>();
   private diagnosis = new SettleDiagnosis(() => this.d.now());
   private streak = 0;
   /** 上限の数え始め (再開のたびに、その時点の imported から数え直す) */
@@ -401,6 +403,7 @@ export class AutoCollector {
 
   private resetPass(): void {
     this.seen = new Set();
+    this.pendingText.clear();
     this.seq = [];
     this.pending = [];
     this.mediaRetry.clear();
@@ -418,6 +421,7 @@ export class AutoCollector {
    */
   private releaseWork(): void {
     this.seen = new Set();
+    this.pendingText.clear();
     this.vanishAttempts.clear();
     this.saved = null;
     this.recent = [];
@@ -504,8 +508,8 @@ export class AutoCollector {
 
   /** 画面に出ているポストを読む。X は画面外のポストを DOM から外す (仮想化) ので、スクロールのたびに読む。新しく見つけた件数を返す */
   private async readVisible(token: number): Promise<number> {
-    // 時間切れ後の 1 回の補完だけは、既読でも再解析する。
-    const items = this.d.visible(this.seen, undefined, this.timedOut);
+    const reread = this.pendingText.size ? new Set([...this.timedOut, ...this.pendingText]) : this.timedOut;
+    const items = this.d.visible(this.seen, undefined, reread);
     // visible の内部位置は次の呼び出しで変わるため、await より前にこの画面の値を取る。
     const visiblePositions = new Map<string, number>();
     for (const [index, it] of items.entries()) {
@@ -517,10 +521,12 @@ export class AutoCollector {
     const s = this.state!;
     await this.rereadTimedOut(items, saved, s.accountId);
     if (token !== this.token) return 0;
-    const prior = items.filter((it) =>
-      !this.seen.has(it.tweetId) && saved.has(it.tweetId)
-        && (it.snapshot.truncated || it.snapshot.quote?.url || it.snapshot.translated)
-    );
+    const prior = items.filter((it) => saved.has(it.tweetId)
+      && (!this.seen.has(it.tweetId) || this.pendingText.has(it.tweetId)));
+    this.pendingText.clear();
+    for (const it of prior) {
+      if (!it.snapshot.text) this.pendingText.add(it.tweetId);
+    }
     if (prior.length) {
       const repaired = await repairCollected(prior, s.accountId);
       if (token !== this.token) return 0;

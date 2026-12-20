@@ -1871,14 +1871,12 @@ export function fillMissing(items: FillItem[], accountId: string = scope): Promi
   });
 }
 
-/** 再取り込みで欠けた引用や翻訳文を補い、全文取得の対象に戻した ID を返す。 */
+/** 再取り込みで欠けた引用や空の本文を補い、従来の長文を全文取得の対象に戻した ID を返す。 */
 export function repairCollected(
   items: { tweetId: string; snapshot: Snapshot; legacyText?: string }[],
   accountId: string,
 ): Promise<string[]> {
-  const candidates = items.filter(({ snapshot }) =>
-    snapshot.quote?.url || ((snapshot.truncated || snapshot.translated) && snapshot.text)
-  );
+  const candidates = items.filter(({ snapshot }) => snapshot.quote?.url || snapshot.text.trim());
   if (!candidates.length) return Promise.resolve([]);
   if (shouldRelayToBackground()) return relayStorageOp<string[]>('repairCollected', { accountId, items: candidates });
   return serial(async () => {
@@ -1890,20 +1888,25 @@ export function repairCollected(
       const key = bookmarkKey(accountId, tweetId);
       const saved = map[key];
       if (!saved || saved.archived) continue;
-      const fillTranslation = snapshot.translated && snapshot.text.trim() && !saved.snapshot.text.trim();
+      // 一覧には翻訳済みの印が出ない場合もある。保存直前に空欄か確かめ、表示中の本文と印を組で扱う。
+      const fillText = !saved.snapshot.text.trim() && !!snapshot.text.trim();
       // 全文や編集後の本文を上書きしない。旧版で「さらに表示」まで保存した場合も照合する。
-      const restore = snapshot.truncated && snapshot.text && saved.snapshot.truncated === undefined
-        && (fillTranslation || saved.snapshot.text === snapshot.text || saved.snapshot.text === legacyText);
+      const restore = !fillText && snapshot.truncated && snapshot.text && saved.snapshot.truncated === undefined
+        && (saved.snapshot.text === snapshot.text || saved.snapshot.text === legacyText);
       // 通常の欠損補完と違い、一覧を再取り込みしたときだけ投稿先が分かる引用を追加する。
       const quote = !saved.snapshot.quote && snapshot.quote?.url ? cleanQuote(snapshot.quote) : undefined;
-      if (!restore && !quote && !fillTranslation) continue;
+      if (!restore && !quote && !fillText) continue;
       const next = { ...saved.snapshot };
-      if (fillTranslation) {
+      if (fillText) {
         next.text = snapshot.text;
-        next.translated = true;
+        if (snapshot.translated) next.translated = true;
+        else delete next.translated;
         if (snapshot.segments) next.segments = snapshot.segments;
         else delete next.segments;
         if (snapshot.hasLink) next.hasLink = true;
+        // 一覧で見えた範囲だけを補い、空欄の補完から裏タブでの全文取得は依頼しない。
+        if (snapshot.truncated) next.truncated = true;
+        else delete next.truncated;
       }
       if (restore) {
         next.truncated = true;
