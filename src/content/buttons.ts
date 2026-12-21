@@ -29,6 +29,7 @@ const HIT = 34;
 const GAP = 4;
 const MAX_HIT = 64;
 const ICON_MIN = 19;
+const ARCHIVE_COLOR = '#9061dc';
 
 let mode: ButtonMode = 'separate';
 
@@ -38,6 +39,7 @@ function ensureStyle(): void {
   s.id = STYLE_ID;
   // hover / キーボードフォーカスは X の操作アイコンと同様、アクセント色の薄い透過の丸背景
   s.textContent = `
+[${BADGE_ATTR}].ti{height:18px!important;padding:2px!important;font-size:14px!important;border-radius:50%!important}
 [${BTN_ATTR}]:hover,[${BTN_ATTR}]:focus-visible{background:rgba(29,155,240,.1)!important;color:${ACCENT}!important}
 [${BTN_ATTR}]:focus-visible{outline:2px solid ${ACCENT};outline-offset:0}`;
   document.head.append(s);
@@ -174,32 +176,50 @@ function setStyleOnce(el: HTMLElement, prop: 'color' | 'display' | 'background',
   el.style[prop] = value;
 }
 
-function setSaved(host: HTMLElement, folders: Folder[]): void {
+type ButtonBookmark = { folderIds: string[]; archived?: boolean };
+
+function setSaved(host: HTMLElement, bookmark: ButtonBookmark | undefined, folders: Folder[]): void {
   const badge = host.querySelector<HTMLElement>(`[${BADGE_ATTR}]`);
+  const separate = host.hasAttribute(BTN_ATTR);
+  const archived = !!bookmark?.archived;
+  const saved = !!bookmark && !archived;
   const n = folders.length;
-  host.toggleAttribute('data-saved', n > 0);
-  if (host.hasAttribute(BTN_ATTR)) {
-    const neutral = host.classList.contains(X_SECONDARY_CLASS) ? '' : '#71767b';
-    setStyleOnce(host, 'color', n > 0 ? savedColor(folders) : neutral);
-    const label = n > 0 ? t('savedBadgeTitle', n) : t('openFolders');
+  host.toggleAttribute('data-saved', saved);
+  if (separate) {
+    let color = host.classList.contains(X_SECONDARY_CLASS) ? '' : '#71767b';
+    let label = t('openFolders');
+    let iconClass = 'ti ti-folder-plus';
+    if (archived) {
+      color = ARCHIVE_COLOR;
+      label = t('archivedHint');
+      iconClass = 'ti ti-archive';
+    } else if (saved) {
+      color = savedColor(folders);
+      label = n ? t('savedBadgeTitle', n) : t('savedInInbox');
+      iconClass = 'ti ti-folder-check';
+    }
+    setStyleOnce(host, 'color', color);
     if (host.title !== label) host.title = label;
     if (host.getAttribute('aria-label') !== label) host.setAttribute('aria-label', label);
     const icon = host.querySelector('i');
-    const iconClass = `ti ${n > 0 ? 'ti-folder-check' : 'ti-folder-plus'}`;
     if (icon && icon.className !== iconClass) icon.className = iconClass;
   }
   if (badge) {
     // 同じ値の textContent の代入でも childList の通知が出て、自分の変更で見張りが回り続けるため、変わるときだけ書く
-    const text = n > 0 ? String(n) : '';
+    const text = saved && n ? String(n) : '';
     if (badge.textContent !== text) badge.textContent = text;
-    setStyleOnce(badge, 'display', n > 0 ? 'block' : 'none');
-    if (n > 0) setStyleOnce(badge, 'background', ACCENT_FILL); // 白文字が載るので固定の濃い青 (フォルダ色だとコントラストが足りないことがある)
+    // 標準ボタンのアイコンや読み上げは変えず、件数の位置に状態を示す。
+    let badgeClass = '';
+    if (!separate && bookmark && !text) badgeClass = archived ? 'ti ti-archive' : 'ti ti-folder-check';
+    if (badge.className !== badgeClass) badge.className = badgeClass;
+    setStyleOnce(badge, 'display', text || badgeClass ? 'block' : 'none');
+    setStyleOnce(badge, 'background', archived ? '#7041ba' : ACCENT_FILL);
   }
 }
 
 /** ボタンの表示に使う保存データ。まとめて 1 回だけ読み、記事ごとには読まない (記事ごとに全ポストを読み直さないため) */
 interface Shared {
-  bookmarks: Map<string, { folderIds: string[] }>;
+  bookmarks: Map<string, ButtonBookmark>;
   folders: Folder[];
   /** 所属先から、いちばん下のフォルダだけを返す (leafMemberFolders と同じ結果。木の順番と祖先は読み込みのときに 1 回だけ求める) */
   leafOf: (ids: readonly string[]) => Folder[];
@@ -230,7 +250,7 @@ async function loadShared(): Promise<Shared> {
   const entry = {
     account,
     promise: Promise.all([listBookmarks(), listFolders()]).then(([list, folders]) => ({
-      bookmarks: new Map(list.map((b) => [b.tweetId, { folderIds: b.folderIds }])),
+      bookmarks: new Map(list.map((b) => [b.tweetId, { folderIds: b.folderIds, archived: b.archived }])),
       folders,
       leafOf: leafMemberResolver(folders),
     })),
@@ -246,10 +266,9 @@ function refreshArticle(article: Element, data: Shared): void {
   const id = tweetIdOf(article);
   if (!marker || !host || !id) return;
   marker.setAttribute(TWEET_ATTR, id);
-  if (!getCurrentAccount()) return void setSaved(host, []); // アカウント不明: どのアカウントの保存か分からないので「未保存」表示
-  const bm = data.bookmarks.get(id);
+  const bm = getCurrentAccount() ? data.bookmarks.get(id) : undefined;
   // 件数と色は、祖先を除いたいちばん下のフォルダだけで決める (機能要件 5)
-  setSaved(host, data.leafOf(bm?.folderIds ?? []));
+  setSaved(host, bm, bm && !bm.archived ? data.leafOf(bm.folderIds) : []);
 }
 
 /** 指定の記事の表示を更新する。保存データの読み込みは、全体で 1 回 */
@@ -363,10 +382,10 @@ function removeBadges(): void {
   document.querySelectorAll(`[${BADGE_ATTR}]`).forEach((b) => {
     const host = b.parentElement;
     b.remove();
+    host?.removeAttribute('data-saved');
     if (host?.hasAttribute('data-postshelf-pos')) {
       host.style.position = '';
       host.removeAttribute('data-postshelf-pos');
-      host.removeAttribute('data-saved');
     }
   });
 }

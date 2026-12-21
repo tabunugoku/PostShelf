@@ -101,8 +101,14 @@ export function fillSource(ex: Extracted): FillView {
 
 /** article 要素から、ポストの ID だけを軽く読む (extractTweet と同じ取り出し方。スナップショットは作らない)。取れなければ null */
 export function tweetIdOf(article: Element): string | null {
-  const { link } = ownPostLink(article);
-  return link?.getAttribute('href')?.match(/^\/[^/]+\/status\/(\d+)/)?.[1] ?? null;
+  return tweetIdentity(article)?.tweetId ?? null;
+}
+
+/** 同じ記事の対象判定と本文抽出で、投稿リンクと時刻の探索を共有する。 */
+export function tweetIdentity(article: Element) {
+  const { time, link } = ownPostLink(article);
+  const match = link?.getAttribute('href')?.match(/^\/([^/]+)\/status\/(\d+)/);
+  return match ? { time, link, handle: match[1], tweetId: match[2] } : null;
 }
 
 function publishedAt(article: Element, tweetId: string, time: Element | null): string | undefined {
@@ -167,12 +173,9 @@ function extractQuote(el: Element | null, avatarEl?: HTMLImageElement): { quote?
 }
 
 /** article 要素からポストのスナップショットを作る。ID が取れなければ null。 */
-export function extractTweet(article: Element): Extracted | null {
-  const { time, link } = ownPostLink(article);
-  const href = link?.getAttribute('href') ?? '';
-  const m = href.match(/^\/([^/]+)\/status\/(\d+)/);
-  if (!m) return null;
-  const [, handle, tweetId] = m;
+export function extractTweet(article: Element, identity = tweetIdentity(article)): Extracted | null {
+  if (!identity) return null;
+  const { time, link, handle, tweetId } = identity;
 
   const lowerHandle = handle.toLowerCase();
   const displayName = queryAllOwn(article, 'displayName').els.find((el) =>
