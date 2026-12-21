@@ -5,7 +5,8 @@ import { resetAccount, setCurrentAccount } from '../src/content/account';
 import { installChromeMock } from './chrome-mock';
 import { applyButtonMode, injectButtons, refreshAll } from '../src/content/buttons';
 import { installGlobalHandlers } from '../src/content/popover';
-import { createFolder, removeBookmark, setBookmarkFolders } from '../src/shared/storage';
+import { createFolder, removeBookmark, setArchived, setBookmarkFolders } from '../src/shared/storage';
+import { t } from '../src/shared/strings';
 import { getSettings, updateSettings } from '../src/shared/settings';
 
 const html = readFileSync(resolve(process.cwd(), 'test/fixtures/tweet.html'), 'utf8');
@@ -24,6 +25,45 @@ beforeEach(() => {
 afterEach(() => applyButtonMode('separate'));
 
 describe('separate mode button', () => {
+  it('アーカイブ済みを保管箱で示し、解除と削除に追従する', async () => {
+    const folder = await createFolder({ name: '見本' });
+    await setBookmarkFolders('1234567890', [folder.id], snap);
+    await setArchived(['1234567890'], true);
+    await refreshAll();
+    const btn = document.querySelector<HTMLElement>('[data-postshelf-btn]')!;
+    expect(btn.querySelector('i.ti-archive')).not.toBeNull();
+    expect(btn.getAttribute('aria-label')).toBe(t('archivedHint'));
+    expect(btn.querySelector<HTMLElement>('[data-postshelf-badge]')!.style.display).toBe('none');
+    await setArchived(['1234567890'], false);
+    await refreshAll();
+    expect(btn.querySelector('i.ti-folder-check')).not.toBeNull();
+    expect(btn.title).not.toBe(t('archivedHint'));
+    await removeBookmark('1234567890');
+    await refreshAll();
+    expect(btn.querySelector('i.ti-folder-plus')).not.toBeNull();
+  });
+
+  it('置き換え時は標準ボタンのラベルを保ち、件数と保管箱を切り替える', async () => {
+    applyButtonMode('replace');
+    const native = nativeBtn();
+    const label = native.getAttribute('aria-label');
+    const badge = native.querySelector<HTMLElement>('[data-postshelf-badge]')!;
+    const folder = await createFolder({ name: '見本' });
+    await setBookmarkFolders('1234567890', [folder.id], snap);
+    await refreshAll();
+    expect(badge.textContent).toBe('1');
+    await setArchived(['1234567890'], true);
+    await refreshAll();
+    expect(badge.classList.contains('ti-archive')).toBe(true);
+    expect(badge.style.display).toBe('block');
+    expect(badge.textContent).toBe('');
+    expect(native.getAttribute('aria-label')).toBe(label);
+    await setArchived(['1234567890'], false);
+    await refreshAll();
+    expect(badge.classList.contains('ti-archive')).toBe(false);
+    expect(badge.textContent).toBe('1');
+  });
+
   it('新しい操作列では未分類の色が X のテーマに追従し、分類を解除すると元に戻る', async () => {
     document.body.innerHTML = readFileSync(resolve('test/fixtures/tweet-engagement.html'), 'utf8');
     const style = document.createElement('style');
