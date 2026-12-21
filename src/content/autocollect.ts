@@ -13,7 +13,7 @@
  * 判定の条件は定数にして、調整しやすくしてある。
  */
 import {
-  bookmarkListIndex, hasTweetStatusLink, isBookmarksPath, queryAllFirst, queryFirst, timelineLoading,
+  bookmarkListIndex, hasTweetStatusLink, isBookmarksPath, queryAllFirst, queryFirst, timelineLoading, TWEET_ID_ATTRIBUTES,
 } from '../shared/selectors';
 import {
   clearCollectCommand, clearCollectRun, getCollectRun, getSettings, onCollectCommand, onCollectRunChanged, peekCollectCommand, saveCollectRun, setCollectOffer,
@@ -25,7 +25,7 @@ import { COLLECT_BATCH_SIZE } from '../shared/ordering';
 import { getCurrentAccount, subscribeAccount } from './account';
 import { pathListeners } from './collect';
 import { ensureContextValid, onContextInvalidated } from './context';
-import { extractTweet, fillSource, hasPending, tweetIdOf, type Extracted } from './snapshot';
+import { extractTweet, fillSource, hasPending, tweetIdentity, tweetIdOf, type Extracted } from './snapshot';
 import { SettleDiagnosis } from './settleDiagnosis';
 
 /** スクロールごとの待ち時間 (ミリ秒) の範囲 */
@@ -110,8 +110,58 @@ export interface CollectDeps {
   clearRun(): Promise<void>;
 }
 
+/** hasUnseen の走査を省く間、DOM の変化を見張る時間。この間 probe が無ければ見張りをやめる */
+const PROBE_WATCH_IDLE_MS = 1000;
+
+/**
+ * 画面に seen に無いポストがあるか。待ちの間 (100ms ごと) に同じ DOM を何度も走査しないよう、
+ * 「無かった」結果は、DOM に変化が無く seen も増えていなければ使い回す (変化の検知は MutationObserver。
+ * 通知前の変更も takeRecords で回収する)。見張りは使われなくなると外す。
+ */
+export function createUnseenProbe(
+  getRoot: () => Document,
+  scan: (seen: ReadonlySet<string>) => boolean,
+  idleMs = PROBE_WATCH_IDLE_MS,
+): (seen: ReadonlySet<string>) => boolean {
+  let observer: MutationObserver | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let cleanSeen: ReadonlySet<string> | null = null;
+  let cleanSize = -1;
+  const stopWatching = () => {
+    observer?.disconnect();
+    observer = null;
+    cleanSeen = null;
+  };
+  return (seen) => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(stopWatching, idleMs);
+    const changed = observer ? observer.takeRecords().length > 0 : true;
+    if (!changed && cleanSeen === seen && cleanSize === seen.size) return false;
+    const root = typeof MutationObserver === 'function' ? getRoot() : null;
+    if (!observer && root) {
+      observer = new MutationObserver(() => {
+        cleanSeen = null;
+      });
+      observer.observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: TWEET_ID_ATTRIBUTES,
+      });
+    }
+    const found = scan(seen);
+    cleanSeen = found || !observer ? null : seen;
+    cleanSize = seen.size;
+    return found;
+  };
+}
+
 export function defaultDeps(): CollectDeps {
   const positions = new Map<string, number>();
+  const probeUnseen = createUnseenProbe(() => document, (seen) => queryAllFirst(document, 'tweet').els.some((a) => {
+    const id = tweetIdOf(a);
+    return !!id && !seen.has(id);
+  }));
   return {
     now: () => Date.now(),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -124,17 +174,14 @@ export function defaultDeps(): CollectDeps {
       positions.clear();
       const items = new Map<string, Extracted>();
       for (const article of queryAllFirst(document, 'tweet').els) {
-        const id = tweetIdOf(article);
-        if (id && !positions.has(id)) positions.set(id, positions.size + 1);
-        if (id && excluded?.has(id) && !reread?.has(id)) continue;
-        if (only && (!id || !only.has(id))) continue;
-        const item = extractTweet(article);
-        // tweetIdOf と ID が食い違う記事の保険。解析に進んだ記事は解析結果で位置と対象を判定する。
-        const itemId = item?.tweetId ?? id;
-        if (itemId && !positions.has(itemId)) positions.set(itemId, positions.size + 1);
+        const identity = tweetIdentity(article);
+        if (!identity) continue;
+        const id = identity.tweetId;
+        if (!positions.has(id)) positions.set(id, positions.size + 1);
+        if (excluded?.has(id) && !reread?.has(id)) continue;
+        if (only && !only.has(id)) continue;
+        const item = extractTweet(article, identity);
         if (!item) continue;
-        if (excluded?.has(item.tweetId) && !reread?.has(item.tweetId)) continue;
-        if (only && !only.has(item.tweetId)) continue;
         const index = bookmarkListIndex(article, item.tweetId);
         if (index !== undefined) item.listIndex = index;
         items.set(item.tweetId, item);
@@ -142,10 +189,7 @@ export function defaultDeps(): CollectDeps {
       return [...items.values()];
     },
     visiblePosition: (id) => positions.get(id),
-    hasUnseen: (seen) => queryAllFirst(document, 'tweet').els.some((a) => {
-      const id = tweetIdOf(a);
-      return !!id && !seen.has(id);
-    }),
+    hasUnseen: probeUnseen,
     isLoading: () => timelineLoading(document),
     hasLimit: () => !!queryFirst(document, 'xError'),
     pageOk: () => isBookmarksPath(location.pathname),
@@ -453,11 +497,14 @@ export class AutoCollector {
     const ceiling = this.delay();
     const probe = this.d.hasUnseen;
     const floor = Math.min(Math.round(WAIT_FLOORS[this.state!.speed] * (1 + 0.5 * this.d.random())), ceiling);
+    const startedAt = this.d.now();
     let waited = 0;
     while (alive() && waited < ceiling) {
       const step = Math.min(WAIT_STEP_MS, waited < floor ? floor - waited : ceiling - waited);
       await this.d.sleep(step);
-      waited += step;
+      // 描画などでタイマーが遅れた分を二重に待たない。時計が戻っても刻みは進める。
+      waited = Math.max(waited + step, this.d.now() - startedAt);
+      if (!alive() || waited >= ceiling) return;
       if (waited >= floor && probe.call(this.d, this.seen)) return;
     }
   }

@@ -534,6 +534,21 @@ describe('v32: adaptive wait after a scroll', () => {
     return { w, deps, st };
   }
   const waitsOf = (sleeps: number[]) => sleeps.slice(3); // 先頭の 3 回は 3 秒のカウントダウン
+  it('描画の遅れで下限を過ぎて新着があれば、残りの刻みを待たない', async () => {
+    const { w, deps } = adaptive(0);
+    let now = 0;
+    deps.now = () => now;
+    const sleep = deps.sleep;
+    deps.sleep = async (ms) => {
+      now += Math.max(ms, 1300);
+      await sleep(ms);
+    };
+    const c = new AutoCollector(deps);
+    await c.start({ ...consent, speed: 'slow' });
+    await until(c, (s) => s.status === 'done');
+    expect(waitsOf(w.sleeps)).toHaveLength(w.scrolls);
+  });
+
   it('ends the wait just after the floor when a new post is already there (well short of the ceiling)', async () => {
     const { w, deps } = adaptive(0);
     const c = new AutoCollector(deps);

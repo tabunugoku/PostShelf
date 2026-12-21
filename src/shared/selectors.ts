@@ -26,6 +26,10 @@ export function hasTweetStatusLink(root: ParentNode, tweetId: string): boolean {
 
 const engagementButton = 'button.x-engagement-button';
 const engagementArticle = 'article:has(' + engagementButton + ')';
+/** 記事、時刻リンク、引用の境界の判定に影響する属性。自動取り込みの待機中だけ監視する。 */
+export const TWEET_ID_ATTRIBUTES = [
+  'href', 'id', 'class', 'role', 'data-testid', 'aria-current', 'data-base-ui-tooltip-trigger',
+];
 const engagementAuthor = 'a[href^="/"]:not([href*="/status/"]):has(span)';
 /** 新しい操作列で未選択のアイコンに使われるテーマ色。 */
 export const X_SECONDARY_CLASS = 'text-secondary';
