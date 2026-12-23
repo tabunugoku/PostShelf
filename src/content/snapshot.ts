@@ -209,12 +209,19 @@ export function extractTweet(article: Element, identity = tweetIdentity(article)
   const hasLink = !!queryOwn(article, 'linkCard') || bodyLinks;
   const video = queryOwn(article, 'video')?.el;
   const videoPath = '/' + handle + '/status/' + tweetId + '/video/';
-  const thumb = video ? undefined : queryOwn(article, 'videoThumbnail')?.el;
-  const ownThumb = thumb?.parentElement?.getAttribute('href')?.startsWith(videoPath) ? thumb : undefined;
+  const poster = video ? httpsPoster(queryOwn(article, 'videoPoster')?.el.getAttribute('poster')) : undefined;
+  const thumb = poster ? undefined : queryOwn(article, 'videoThumbnail')?.el;
+  const href = thumb?.parentElement?.getAttribute('href');
+  const ownThumb = href?.startsWith(videoPath) ? thumb : undefined;
   const hasVideo = !!video || !!ownThumb;
-  const videoPoster = video
-    ? httpsPoster(queryOwn(article, 'videoPoster')?.el.getAttribute('poster'))
-    : httpsPoster(ownThumb?.getAttribute('src'));
+  // 新しい X で動画とサムネイルが同時に残る場合を想定 (実機未確認)。
+  // poster がないときは、本体の動画と画像が一対一に対応する場合に限って補う。
+  const useThumb = !video || (ownThumb && href === videoPath + '1'
+    && video instanceof HTMLVideoElement
+    && queryAllOwn(article, 'video').els.length === 1
+    && queryAllOwn(article, 'videoLink').els.length === 1
+    && queryAllOwn(article, 'videoThumbnail').els.length === 1);
+  const videoPoster = poster ?? (useThumb ? httpsPoster(ownThumb?.getAttribute('src')) : undefined);
 
   // 自動翻訳後に出る「この翻訳を評価」のボタンを、翻訳済みの目印にする。実機で確認した範囲の推測。
   const translated = !!queryOwn(article, 'translationVote') || !!(textEl && hasTranslationBand(textEl));

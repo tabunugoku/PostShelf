@@ -68,6 +68,7 @@ const videoThumbs = [
   'img[src^="https://pbs.twimg.com/amplify_video_thumb/"]',
   'img[src^="https://pbs.twimg.com/ext_tw_video_thumb/"]',
 ] as const;
+const videoLink = 'a[data-engagement-action="media"][href^="/"][href*="/status/"][href*="/video/"]';
 
 export const CANDIDATES = {
   // 広告の article や本文の前にある別の言語表示より、新しい X の目印を優先する。
@@ -147,10 +148,8 @@ export const CANDIDATES = {
   // 以下は実機未確認の推測。動画は videoPlayer か video 要素
   video: ['[data-testid="videoPlayer"], [data-testid="videoComponent"]', 'video'],
   // 本体がサムネイルだけの場合は実機未確認。外部カードのプレビューと区別できる動画リンクに限る。
-  videoThumbnail: [
-    'a[data-engagement-action="media"][href^="/"][href*="/status/"][href*="/video/"] > :is('
-      + videoThumbs.join(', ') + ')',
-  ],
+  videoLink: [videoLink],
+  videoThumbnail: [videoLink + ' > :is(' + videoThumbs.join(', ') + ')'],
   // 動画のサムネイル (poster 属性)。実機未確認の推測
   videoPoster: ['[data-testid="videoPlayer"] video[poster]', 'video[poster]'],
   // 長いポストのたたみ (「さらに表示」)。本文の後ろのボタンで、たたまれたポストにだけある (2026-10 の実機観測)。
