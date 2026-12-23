@@ -22,7 +22,7 @@ PostShelf is not distributed on the Chrome Web Store. You use it by loading an u
 
 The extension zip does not include the MCP host. If you update both, register the host first.
 
-1. **Back up**: open the PostShelf manager → Settings → "Data" → "Export" and save the JSON file. (Just in case. Please always do this.)
+1. Back up your data in Settings → Data before updating. In 2.2.0 or later, use Backup and restore. In earlier versions, select Export to save a JSON file.
 2. Get the new zip (step 1 above).
    - **If you also update the MCP host**, leave integration on and [update the MCP host](#updating-the-mcp-host) now.
 3. Unzip it **over the same folder**, overwriting the files. Do not use a different folder.
@@ -54,7 +54,7 @@ Earlier versions got their ID from the folder you loaded. Moving the folder made
    - Screen: ![Settings, Data](screenshots/tab-settings-light.png)
 2. Turn the old version **off** in `chrome://extensions` (or remove it) — only after you have the export file. Having both on would show two buttons on x.com.
 3. Install the new version into your chosen folder as in "First installation". Check that the ID matches the one at the top of this page.
-4. **In the new version, import**: manager → Settings → "Data" → "Import", and choose the file from step 1. The counts are shown.
+4. **Import the JSON file in the new version.** Go to Settings → Data → Backup and restore → Restore from backup. Choose the file from step 1, check the counts, and select Restore from backup again.
 5. Once you can see your posts and folders, you can remove the old version.
 
 Notes:
