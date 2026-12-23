@@ -426,6 +426,46 @@ export function closestFirst<T extends Element = Element>(el: Element, key: SelK
  */
 export const BOOKMARK_PATHS: readonly string[] = ['/i/history', '/i/bookmarks'];
 
+// 新旧のサイドバーで履歴またはブックマークがリンクとして並ぶ想定 (実機未確認)。
+const bookmarkNavLinks = BOOKMARK_PATHS.map((path) => `a[href*="${path}"]`).join(',');
+
+/** 投稿、ダイアログ、下部ドックを避け、X のナビゲーションで管理ボタンを置く基準を返す。 */
+export function managerNavAnchor(root: Document): HTMLAnchorElement | null {
+  for (const nav of root.querySelectorAll('nav, [role="navigation"], [data-app-frame-nav]')) {
+    for (const link of nav.querySelectorAll<HTMLAnchorElement>(bookmarkNavLinks)) {
+      if (link.closest('article, main, [role="dialog"], [data-slot="xds-dock"], [hidden], [aria-hidden="true"]')) continue;
+      if (link.origin === root.location.origin && isBookmarksPath(link.pathname)) return link;
+    }
+  }
+  return null;
+}
+
+/** X の履歴リンクの絵と文字の位置。狭い表示で文字が隠れる場合も、実際の描画に合わせる。 */
+export function managerNavLayout(link: HTMLAnchorElement) {
+  const icon = link.querySelector('svg');
+  const rect = link.getBoundingClientRect();
+  const image = icon?.getBoundingClientRect();
+  if (!image?.width || !rect.height) return null;
+  const nodes = link.ownerDocument.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+  const range = link.ownerDocument.createRange();
+  let label: Element | null = null;
+  let gap = 0;
+  for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+    if (!node.textContent?.trim() || icon?.contains(node)) continue;
+    range.selectNodeContents(node);
+    const text = range.getBoundingClientRect();
+    if (text.width < 2 || text.left < image.right) continue;
+    label = node.parentElement;
+    gap = text.left - image.right;
+    break;
+  }
+  const style = getComputedStyle(label ?? link);
+  return {
+    size: image.width, height: rect.height, left: image.left, gap,
+    color: style.color, family: style.fontFamily, fontSize: style.fontSize, showText: !!label,
+  };
+}
+
 /** 末尾のスラッシュは無視して完全一致で判定する (クエリ・ハッシュは pathname に含まれない) */
 export const isBookmarksPath = (path: string): boolean => BOOKMARK_PATHS.includes(path.replace(/\/+$/, '') || '/');
 

@@ -149,8 +149,9 @@ function parsePostIds(raw: string): string[] | null {
   }
 }
 
-export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
-  const compact = useCompact();
+export function App({ surface = 'tab', onOverlayClose }: { surface?: 'tab' | 'sidepanel'; onOverlayClose?: () => void }) {
+  // X の上では左右にも余白を取るため、本文が細くなる前にフォルダ一覧をメニューへ移す。
+  const compact = useCompact(onOverlayClose ? 820 : undefined);
   const sidebarRef = useRef<HTMLElement>(null);
   const [ready, setReady] = useState(false);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -168,7 +169,12 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
   const [search, setSearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [filters, setFilters] = useState<Filters>({});
-  const [page, setPage] = useState<'bookmarks' | 'settings'>(location.hash === '#settings' || location.hash === '#diagnostics' ? 'settings' : 'bookmarks');
+  const startSettings = !onOverlayClose && (location.hash === '#settings' || location.hash === '#diagnostics');
+  const [page, setPage] = useState<'bookmarks' | 'settings'>(startSettings ? 'settings' : 'bookmarks');
+  const openSettings = () => {
+    if (onOverlayClose) void openManagerTab('#settings');
+    else setPage('settings');
+  };
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [anchor, setAnchor] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -346,6 +352,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
       setReady(true);
     });
     const onHash = () => {
+      if (onOverlayClose) return;
       if (location.hash === '#settings' || location.hash === '#diagnostics') {
         setTriage(null);
         setPage('settings');
@@ -1527,6 +1534,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
             if (lastSeen && (!consentedAccountId || lastSeen.id === consentedAccountId)) {
               void startAutoCollect({ accountId: lastSeen.id, speed, cap })
                 .then((id) => {
+                  if (onOverlayClose) return onOverlayClose();
                   clearTimeout(watchTimer.current);
                   watchTimer.current = watchStart(id, () => setStartMissed(true));
                 })
@@ -1542,7 +1550,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
 
   if (!ready) return <div class={`app surface-${surface}`} />;
 
-  const settingsPage = (
+  const settingsPage = !onOverlayClose && (
     <>
       {notices}
       <SettingsPage
@@ -1619,7 +1627,10 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
                   <button class="menu-item" onClick={newFolder}>
                     <Icon name="ti-plus" /> {t('newFolder')}
                   </button>
-                  <button class="menu-item" onClick={() => { setMenu(null); setPage('settings'); }}>
+                  <button class="menu-item" onClick={() => {
+                    setMenu(null);
+                    openSettings();
+                  }}>
                     <Icon name="ti-settings" /> {t('settings')}
                   </button>
                 </Dropdown>
@@ -1673,13 +1684,19 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
           {createNode}
         </div>
         <div class="grow" />
-        {surface === 'tab' && hasSidePanel() && (
+        {surface === 'tab' && !onOverlayClose && hasSidePanel() && (
           <div class="fr add" role="button" tabIndex={0} onClick={() => void openSidePanel()} onKeyDown={(e) => e.key === 'Enter' && void openSidePanel()}>
             <Icon name="ti-layout-sidebar-right" />
             {t('openSidePanel')}
           </div>
         )}
-        <div class={`fr add${page === 'settings' ? ' on' : ''}`} role="button" tabIndex={0} onClick={() => setPage('settings')} onKeyDown={(e) => e.key === 'Enter' && setPage('settings')}>
+        <div
+          class={`fr add${page === 'settings' ? ' on' : ''}`}
+          role="button"
+          tabIndex={0}
+          onClick={openSettings}
+          onKeyDown={(e) => e.key === 'Enter' && openSettings()}
+        >
           <Icon name="ti-settings" />
           {t('settings')}
         </div>

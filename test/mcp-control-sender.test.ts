@@ -87,6 +87,8 @@ describe('制御メッセージの送り手の確認 (指摘 1)', () => {
     ['x.com のページ (content script)', { id: EXT_ID, tab: { id: 5 }, url: 'https://x.com/home', frameId: 0 }],
     ['他の拡張のページ', { id: 'other-ext-id', url: 'chrome-extension://other-ext-id/manager.html', frameId: 0 }],
     ['拡張のページの iframe', { id: EXT_ID, url: MANAGER, frameId: 3 }],
+    ['X 上の管理フレーム', { id: EXT_ID, url: `chrome-extension://${EXT_ID}/overlay.html`, frameId: 2 }],
+    ['直接開いた管理フレーム', { id: EXT_ID, url: `chrome-extension://${EXT_ID}/overlay.html`, frameId: 0 }],
     ['この拡張の別のページ', { id: EXT_ID, url: `chrome-extension://${EXT_ID}/popup.html`, frameId: 0 }],
     ['送り手の id が無い', { url: MANAGER }],
     ['タブの中の画面で frameId が無い', { id: EXT_ID, url: MANAGER, tab: { id: 3 } }],

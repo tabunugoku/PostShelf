@@ -160,9 +160,14 @@ describe('v13-C-3: release checks', () => {
   it('manifest files are checked against the zip entries', () => {
     const files = manifestFiles(manifest);
     expect(files).toEqual(expect.arrayContaining(['brand/icon-128.png', 'popup.html', 'background.js', 'content.js', 'sidepanel.html']));
-    const names = ['manifest.json', '_locales/en/messages.json', 'brand/icon-16.png', 'brand/icon-32.png', 'brand/icon-48.png', 'brand/icon-128.png', 'popup.html', 'background.js', 'content.js', 'sidepanel.html', 'icons/keyline.css'];
+    const names = [
+      'manifest.json', '_locales/en/messages.json',
+      'brand/icon-16.png', 'brand/icon-32.png', 'brand/icon-48.png', 'brand/icon-128.png',
+      'popup.html', 'background.js', 'content.js', 'sidepanel.html', 'icons/keyline.css', 'overlay.html',
+    ];
     expect(checkManifestFilesInZip(manifest, names)).toEqual([]);
     expect(checkManifestFilesInZip(manifest, names.filter((n) => n !== 'icons/keyline.css'))).toHaveLength(1);
+    expect(checkManifestFilesInZip(manifest, names.filter((n) => n !== 'overlay.html'))).toHaveLength(1);
     expect(checkManifestFilesInZip(manifest, names.filter((n) => n !== 'brand/icon-48.png'))).toHaveLength(1);
     expect(checkManifestFilesInZip(manifest, [...names, 'content.js.map', 'node_modules/x/a.js'])).toHaveLength(2);
     expect(checkManifestFilesInZip(manifest, names.map((n) => `postshelf/${n}`))[0]).toContain('manifest.json'); // 直下に無い

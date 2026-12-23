@@ -1,0 +1,201 @@
+import logo from '../../static/brand/icon-48.png';
+import styles from './managerOverlay.css';
+import { t } from '../shared/strings';
+import { isBookmarksPath, managerNavAnchor, managerNavLayout } from '../shared/selectors';
+import { ensureContextValid } from './context';
+import { subscribeAccount } from './account';
+import { watchBody } from './domwatch';
+
+function brand(): HTMLImageElement {
+  const img = document.createElement('img');
+  img.alt = '';
+  img.src = logo;
+  return img;
+}
+
+// 吹き出しとしおりを組み合わせた PostShelf のロゴを、X のメニュー用に線だけで描く。
+function outlineLogo(): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  const bubble = 'M7 3h10a5 5 0 0 1 5 5v5a5 5 0 0 1-5 5h-6l-5 4v-4.1A5 5 0 0 1 2 13V8a5 5 0 0 1 5-5Z';
+  path.setAttribute('d', bubble + 'M9 3v11l3-2.5 3 2.5V3');
+  svg.append(path);
+  return svg;
+}
+
+function followLayout(link: HTMLAnchorElement, button: HTMLButtonElement): () => void {
+  const update = () => {
+    const layout = managerNavLayout(link);
+    if (!layout) return;
+    const { style } = button;
+    const inset = Math.max(0, layout.left - button.getBoundingClientRect().left);
+    style.setProperty('--icon', layout.size + 'px');
+    style.height = layout.height + 'px';
+    style.paddingInlineStart = inset + 'px';
+    style.gap = layout.gap + 'px';
+    style.fontSize = layout.fontSize;
+    style.fontFamily = layout.family;
+    style.color = layout.color;
+    button.classList.toggle('icon-only', !layout.showText);
+    button.classList.toggle('with-label', layout.showText);
+  };
+  update();
+  const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null;
+  resize?.observe(link);
+  const theme = new MutationObserver(update);
+  for (const element of [document.documentElement, document.body, link]) {
+    theme.observe(element, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] });
+  }
+  return () => {
+    resize?.disconnect();
+    theme.disconnect();
+  };
+}
+
+function mount(host: HTMLElement): ShadowRoot {
+  const root = host.attachShadow({ mode: 'closed' });
+  const style = document.createElement('style');
+  style.textContent = styles;
+  root.append(style);
+  return root;
+}
+
+function showManager(onClose: () => void) {
+  const host = document.createElement('div');
+  const root = mount(host);
+  const dialog = document.createElement('dialog');
+  dialog.setAttribute('aria-label', t('appTitle'));
+  const header = document.createElement('header');
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.title = t('viewerClose');
+  close.setAttribute('aria-label', t('dismiss'));
+  const fallback = document.createElement('button');
+  fallback.type = 'button';
+  fallback.textContent = t('openManager');
+  fallback.hidden = true;
+  const frame = document.createElement('iframe');
+  frame.title = t('openManager');
+  frame.referrerPolicy = 'no-referrer';
+  const channel = new MessageChannel();
+  const page = document.documentElement.style;
+  const { overflowX, overflowY } = page;
+  let finished = false;
+  function finish() {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    channel.port1.close();
+    dialog.close();
+    host.remove();
+    if (page.overflowX === 'hidden') page.overflowX = overflowX;
+    if (page.overflowY === 'hidden') page.overflowY = overflowY;
+    onClose();
+  }
+  function failed() {
+    if (finished) return;
+    clearTimeout(timer);
+    channel.port1.close();
+    frame.remove();
+    fallback.hidden = false;
+  }
+  const timer = setTimeout(failed, 15_000);
+  close.onclick = finish;
+  dialog.oncancel = finish;
+  dialog.onclick = (e) => {
+    if (e.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) finish();
+  };
+  fallback.onclick = () => {
+    finish();
+    if (ensureContextValid()) void chrome.runtime.sendMessage({ type: 'openManager' }).catch(() => {});
+  };
+  header.append(brand(), t('appTitle'), close);
+  dialog.append(header, fallback);
+  root.append(dialog);
+  document.body.append(host);
+  page.overflow = 'hidden';
+  dialog.showModal();
+  channel.port1.onmessage = ({ data }) => {
+    if (data === 'close') return finish();
+    if (data !== 'ready') return failed();
+    clearTimeout(timer);
+    frame.focus();
+  };
+  // 許可を URL や X が読める DOM に載せず、拡張のフレームだけに渡す。
+  void chrome.runtime.sendMessage({ type: 'overlayGrant' }).then((key) => {
+    if (finished || !fallback.hidden) return;
+    if (typeof key !== 'string') return failed();
+    frame.onload = () => {
+      frame.onload = null;
+      frame.contentWindow?.postMessage({ type: 'overlayGrant', key }, 'chrome-extension://' + chrome.runtime.id, [
+        channel.port2,
+      ]);
+    };
+    frame.src = chrome.runtime.getURL('overlay.html');
+    dialog.append(frame);
+  }).catch(failed);
+  return { host, finish };
+}
+
+/** X の SPA がサイドバーを作り直したときだけボタンを付け直す。 */
+export function installManagerOverlay(): () => void {
+  let launcher: HTMLElement | undefined;
+  let anchor: HTMLAnchorElement | null = null;
+  let currentButton: HTMLButtonElement | undefined;
+  let stopLayout: (() => void) | undefined;
+  let active: ReturnType<typeof showManager> | undefined;
+  function refresh() {
+    if (active && !active.host.isConnected) active.finish();
+    if (launcher?.isConnected && anchor?.isConnected && anchor.origin === location.origin
+      && isBookmarksPath(anchor.pathname)) return;
+    const next = managerNavAnchor(document);
+    stopLayout?.();
+    currentButton = undefined;
+    launcher?.remove();
+    launcher = undefined;
+    anchor = next;
+    if (!anchor) return;
+    const listItem = anchor.parentElement?.tagName === 'LI' ? anchor.parentElement : null;
+    launcher = document.createElement(listItem ? 'li' : 'div');
+    launcher.className = 'postshelf-launcher';
+    const button = document.createElement('button');
+    currentButton = button;
+    button.type = 'button';
+    button.title = t('openManager');
+    button.className = 'launch';
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-label', t('appTitle'));
+    const text = document.createElement('span');
+    text.textContent = t('appTitle');
+    button.append(outlineLogo(), text);
+    button.onkeydown = (event) => event.stopPropagation();
+    button.onclick = (event) => {
+      event.stopPropagation();
+      if (!event.isTrusted || active || !ensureContextValid()) return;
+      active = showManager(() => {
+        active = undefined;
+        currentButton?.focus({ preventScroll: true });
+      });
+    };
+    // li には ShadowRoot を付けられないため、リストの場合は内側にホストを作る。
+    const host = listItem ? launcher.appendChild(document.createElement('div')) : launcher;
+    mount(host).append(button);
+    (listItem ?? anchor).after(launcher);
+    stopLayout = followLayout(anchor, button);
+  }
+  refresh();
+  const stop = watchBody(refresh, ['href']);
+  const unsubscribe = subscribeAccount(() => active?.finish());
+  return () => {
+    stop();
+    unsubscribe();
+    stopLayout?.();
+    active?.finish();
+    launcher?.remove();
+  };
+}

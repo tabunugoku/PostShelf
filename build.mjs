@@ -75,7 +75,7 @@ async function main() {
     jsx: 'automatic',
     jsxImportSource: 'preact',
     // content script は、確認ダイアログの CSS を文字列で読み、閉じた Shadow DOM の中に入れる
-    loader: { '.css': 'text' },
+    loader: { '.css': 'text', '.png': 'dataurl' },
     minify: false,
     logLevel: 'info',
   });
