@@ -1,5 +1,66 @@
-/** UI 文言は chrome.i18n 経由 (static/_locales/{ja,en}/messages.json)。直書きしない。 */
+/** 言語を切り替えた後も自分の言語を見つけられるように、自称を使う。 */
+export const LANGUAGE_NAMES = {
+  ja: '日本語',
+  en: 'English',
+  zh_CN: '简体中文',
+  zh_TW: '繁體中文',
+  ko: '한국어',
+  es: 'Español',
+  pt_BR: 'Português (Brasil)',
+  fr: 'Français',
+};
+
+/** 自動選択または同梱辞書のディレクトリ名。 */
+export type DisplayLanguage = 'auto' | keyof typeof LANGUAGE_NAMES;
+
+/** 保存値やメッセージで指定された言語を同梱のものに限定する。 */
+export function displayLanguage(value: unknown): DisplayLanguage {
+  return typeof value === 'string' && Object.hasOwn(LANGUAGE_NAMES, value) ? value as DisplayLanguage : 'auto';
+}
+
+type Messages = Record<string, { message: string; placeholders?: Record<string, { content: string }> }>;
+let messages: Messages | undefined;
+let active: DisplayLanguage = 'auto';
+let request = 0;
+
+/** 拡張オリジンでのみ同梱の辞書を読む。X 側には辞書の URL を公開しない。 */
+export async function readMessages(value: unknown): Promise<Messages | undefined> {
+  const language = displayLanguage(value);
+  if (language === 'auto') return;
+  const response = await fetch(chrome.runtime.getURL(`_locales/${language}/messages.json`));
+  if (!response.ok) return;
+  return response.json();
+}
+
+/** 連続した切り替えで古い読み込みが後から完了しても、最新の選択だけを反映する。 */
+export async function applyLanguage(language: DisplayLanguage, fromX = false): Promise<boolean> {
+  const id = ++request;
+  if (language === active) return false;
+  let next: Messages | undefined;
+  if (language !== 'auto') {
+    try {
+      next = fromX
+        ? await chrome.runtime.sendMessage({ type: 'languageMessages', language })
+        : await readMessages(language);
+    } catch {
+      // 拡張の更新中などで辞書を読めないときは Chrome の言語に戻す。
+    }
+  }
+  if (id !== request) return false;
+  messages = next;
+  active = next ? language : 'auto';
+  return true;
+}
+
+/** 自動では Chrome の言語解決を使い、手動では同じ辞書の名前付き置換を行う。 */
 export function t(key: string, ...subs: (string | number)[]): string {
+  const entry = messages?.[key];
+  if (entry?.message) {
+    return entry.message.replace(/\$([a-z0-9_]+)\$/gi, (_, name: string) => {
+      const content = entry.placeholders?.[name.toLowerCase()]?.content;
+      return content ? String(subs[Number(content.slice(1)) - 1] ?? '') : '';
+    });
+  }
   try {
     return chrome.i18n.getMessage(key, subs.map(String)) || key;
   } catch {
@@ -25,6 +86,7 @@ export function formatDate(iso: string): string {
 
 /** 画面の言語 (chrome.i18n の UI 言語。例: ja、en-US)。取れなければ空 */
 export const uiLang = (): string => {
+  if (active !== 'auto') return active.replace('_', '-');
   try {
     return chrome.i18n.getUILanguage?.() ?? '';
   } catch {

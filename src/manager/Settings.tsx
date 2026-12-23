@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from '../shared/Icon';
-import { t } from '../shared/strings';
+import { displayLanguage, LANGUAGE_NAMES, t, type DisplayLanguage } from '../shared/strings';
 import { foldText } from '../shared/fold';
 import { getSettings, onSettingsChanged, resetSettings, restoreSettings, updateAutoCollect, updateSettings, type ActionMode, type ButtonMode } from '../shared/settings';
 import { countAllData, exportData, importData, listFolders, type DataCounts } from '../shared/storage';
@@ -38,6 +38,8 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
   const [bmode, setBmode] = useState<ButtonMode>('separate');
   const [amode, setAmode] = useState<ActionMode>('popup');
   const [managerMode, setManagerMode] = useState<'tab' | 'window'>('tab');
+  const [sidebar, setSidebar] = useState(false);
+  const [language, setLanguage] = useState<DisplayLanguage>('auto');
   const [autoOn, setAutoOn] = useState(true);
   const [autoCountdown, setAutoCountdown] = useState(true);
   const [showInAncestors, setShowInAncestors] = useState(true);
@@ -72,6 +74,8 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
         setBmode(s.buttonMode);
         setAmode(s.actionMode);
         setManagerMode(s.managerMode);
+        setSidebar(s.showXSidebar);
+        setLanguage(s.language);
         setAutoOn(s.autoCollect.enabled);
         setAutoCountdown(s.autoCollect.countdown);
         setTriageMulti(s.triageMulti === true);
@@ -435,6 +439,37 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
         {autoOn && <p class="muted setting-desc"><Sentences text={t('acSettingsNote')} /></p>}
       </fieldset>
       {heading('behavior', 'groupBehavior')}
+      <fieldset class="setting-group">
+        <legend>{t('appTitle')}</legend>
+        <label class="setting language-setting">
+          <strong>{t('displayLanguage')}</strong>
+          <select
+            name="language"
+            value={language}
+            onChange={(e) => {
+              const next = displayLanguage(e.currentTarget.value);
+              void saveOf(updateSettings({ language: next }), (s) => setLanguage(s.language));
+            }}
+          >
+            <option value="auto">{t('triageKeyAuto')}</option>
+            {Object.entries(LANGUAGE_NAMES).map(([code, name]) => (
+              <option key={code} value={code} lang={code.replace('_', '-')}>{name}</option>
+            ))}
+          </select>
+        </label>
+        <label class="setting">
+          <input
+            type="checkbox"
+            role="switch"
+            name="showXSidebar"
+            checked={sidebar}
+            onChange={(e) => {
+              void saveOf(updateSettings({ showXSidebar: e.currentTarget.checked }), (s) => setSidebar(s.showXSidebar));
+            }}
+          />
+          <span><strong>{t('showXSidebar')}</strong></span>
+        </label>
+      </fieldset>
       <fieldset class="setting-group">
         <legend>{t('foldersSection')}</legend>
         <label class="setting">

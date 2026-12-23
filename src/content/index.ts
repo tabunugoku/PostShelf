@@ -1,5 +1,5 @@
 import { initAccount } from './account';
-import { cleanupButtonUi, initButtons } from './buttons';
+import { cleanupButtonUi, initButtons, refreshAll } from './buttons';
 import { initHealth } from './health';
 import {
   cleanupCollectUi,
@@ -18,14 +18,23 @@ import { installGlobalHandlers } from './popover';
 import { installFullTextWatcher } from './fulltext';
 import { installMediaBackfill, scheduleMediaBackfill } from './media';
 import { watchBody } from './domwatch';
-import { installManagerOverlay } from './managerOverlay';
+import { watchDisplaySettings } from './managerOverlay';
+import { t } from '../shared/strings';
 
 const stopGlobalHandlers = installGlobalHandlers();
 installMessageHandler();
 const stopAccount = initAccount();
 const stopHealth = initHealth();
 const stopButtons = initButtons();
-const stopOverlay = installManagerOverlay();
+const stopOverlay = watchDisplaySettings(() => {
+  void refreshAll().catch(() => {});
+  scheduleCollectRefresh();
+  const auto = document.querySelector<HTMLButtonElement>('.postshelf-autocollect');
+  if (auto) {
+    auto.textContent = t('acBtnAuto');
+    auto.title = t('acBtnAutoTitle');
+  }
+});
 const stopFullText = installFullTextWatcher(); // 個別ページで全文が出ているとき、保存済みの「たたまれた」ポストを全文に更新する (v24)
 const stopMedia = installMediaBackfill(); // いまの DOM から、保存済みポストの欠けたメディアだけを補う (v45)
 ensureCollectButton();

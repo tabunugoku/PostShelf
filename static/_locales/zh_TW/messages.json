@@ -1,4 +1,10 @@
 {
+  "showXSidebar": {
+    "message": "在 X 側邊欄顯示 PostShelf"
+  },
+  "displayLanguage": {
+    "message": "顯示語言"
+  },
   "extName": {
     "message": "PostShelf"
   },

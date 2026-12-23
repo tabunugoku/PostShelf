@@ -22,7 +22,7 @@ import {
   type Filters,
   type SortKey,
 } from '../shared/query';
-import { t } from '../shared/strings';
+import { applyLanguage, setDocumentLang, t, type DisplayLanguage } from '../shared/strings';
 import {
   dismissImportHint,
   getImportHint,
@@ -159,6 +159,13 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   const compact = useCompact(onOverlayClose ? 820 : undefined);
   const sidebarRef = useRef<HTMLElement>(null);
   const [ready, setReady] = useState(false);
+  const [, setLanguage] = useState<DisplayLanguage>('auto');
+  const changeLanguage = async (language: DisplayLanguage) => {
+    if (await applyLanguage(language)) {
+      setDocumentLang();
+      setLanguage(language);
+    }
+  };
   useLayoutEffect(() => {
     if (ready) onOverlayReady?.();
   }, [ready, onOverlayReady]);
@@ -323,7 +330,10 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
       const seq = reloadSeq.current;
       const ver = currentVersion();
       const [s, last, initial, previous] = await Promise.all([
-        getSettings(),
+        getSettings().then(async (settings) => {
+          await changeLanguage(settings.language);
+          return settings;
+        }),
         getLastSeenAccount(),
         loadManagerData(),
         noteRunVersion(ver),
@@ -387,6 +397,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
     const offs = [
       () => window.removeEventListener('hashchange', onHash),
       onSettingsChanged((c) => {
+        void changeLanguage(c.language);
         setAutoCfg(c.autoCollect);
         setShowInAncestors(c.showInAncestors);
         setCollapsed(new Set(c.folderTreeCollapsed));

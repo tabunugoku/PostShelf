@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { installManagerOverlay } from '../src/content/managerOverlay';
+import { installManagerOverlay, watchDisplaySettings } from '../src/content/managerOverlay';
+import { updateSettings } from '../src/shared/settings';
 import { installChromeMock } from './chrome-mock';
 
 const fixture = readFileSync('test/fixtures/manager-navigation.html', 'utf8');
@@ -15,6 +16,16 @@ beforeEach(() => {
 afterEach(() => {
   stop?.();
   vi.restoreAllMocks();
+});
+
+it('既定では非表示で、設定変更だけで追加と削除ができる', async () => {
+  stop = watchDisplaySettings(vi.fn());
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(launchers()).toHaveLength(0);
+  await updateSettings({ showXSidebar: true });
+  await vi.waitFor(() => expect(launchers()).toHaveLength(1));
+  await updateSettings({ showXSidebar: false });
+  await vi.waitFor(() => expect(launchers()).toHaveLength(0));
 });
 
 it('本体の履歴の直後にだけ置き、X がナビゲーションを置き換えても重複しない', async () => {

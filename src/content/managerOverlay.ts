@@ -1,6 +1,7 @@
 import logo from '../../static/brand/icon-48.png';
 import styles from './managerOverlay.css';
-import { t } from '../shared/strings';
+import { applyLanguage, t } from '../shared/strings';
+import { getSettings, onSettingsChanged, type Settings } from '../shared/settings';
 import { isBookmarksPath, managerNavAnchor, managerNavLayout } from '../shared/selectors';
 import { ensureContextValid } from './context';
 import { subscribeAccount } from './account';
@@ -147,6 +148,33 @@ function showManager(onClose: () => void) {
   return { host, finish };
 }
 
+/** 無効時にはサイドバーの監視も止める。最初の設定の読み込み中に変更があれば通知を優先する。 */
+export function watchDisplaySettings(onLanguageChange: () => void): () => void {
+  let stopped = false;
+  let revision = 0;
+  let stopOverlay: (() => void) | undefined;
+  const apply = async (settings: Settings) => {
+    const current = ++revision;
+    const changed = await applyLanguage(settings.language, true);
+    if (stopped || current !== revision) return;
+    if (changed) onLanguageChange();
+    if (settings.showXSidebar) stopOverlay ??= installManagerOverlay();
+    else {
+      stopOverlay?.();
+      stopOverlay = undefined;
+    }
+  };
+  const unsubscribe = onSettingsChanged(apply);
+  void getSettings().then((s) => {
+    if (!revision && !stopped) return apply(s);
+  }).catch(() => {});
+  return () => {
+    stopped = true;
+    unsubscribe();
+    stopOverlay?.();
+  };
+}
+
 /** X の SPA がサイドバーを作り直したときだけボタンを付け直す。 */
 export function installManagerOverlay(): () => void {
   let launcher: HTMLElement | undefined;
@@ -172,6 +200,9 @@ export function installManagerOverlay(): () => void {
     currentButton = button;
     button.type = 'button';
     button.title = t('openManager');
+    button.onpointerenter = button.onfocus = () => {
+      button.title = t('openManager');
+    };
     button.className = 'launch';
     button.setAttribute('aria-haspopup', 'dialog');
     button.setAttribute('aria-label', t('appTitle'));

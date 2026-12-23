@@ -6,7 +6,7 @@ import { leafMemberFolders, withAncestors, withoutDescendants } from '../shared/
 import { getAccountScope, getBookmark, removeBookmarkChecked, setBookmarkFolders } from '../shared/storage';
 import { getSettings, onSettingsChanged, updateRecentFolders } from '../shared/settings';
 import { requestCache, requestFullText, requestPrune } from '../shared/cacheRequest';
-import { t } from '../shared/strings';
+import { t, uiLang } from '../shared/strings';
 import { Dropdown, FolderPickerHost } from './ui';
 
 /** チップに出すフォルダの数 (残りは「他の N つ」から選ぶ) */
@@ -119,7 +119,7 @@ export function SaveCurrent(props: {
   /** フォルダ名の並び。区切りは言語ごとの規則 (Intl.ListFormat)。使えない環境では ', ' */
   const joinNames = (names: string[]): string => {
     try {
-      return new Intl.ListFormat(chrome.i18n.getUILanguage(), { style: 'narrow', type: 'conjunction' }).format(names);
+      return new Intl.ListFormat(uiLang() || undefined, { style: 'narrow', type: 'conjunction' }).format(names);
     } catch {
       return names.join(', ');
     }

@@ -1,4 +1,10 @@
 {
+  "showXSidebar": {
+    "message": "X 사이드바에 PostShelf 표시"
+  },
+  "displayLanguage": {
+    "message": "표시 언어"
+  },
   "extName": {
     "message": "PostShelf"
   },

@@ -246,6 +246,9 @@ h1{font-size:16px;font-weight:500;margin:0 0 var(--sp-1)}
 /* 最後の部品 (行・説明・ボタンの列・折りたたみ) ごとに下の余白が違うので、面の下の余白だけで決める */
 .setting-group>:last-child{margin-bottom:0;padding-bottom:0}
 .setting-group>.setting{padding:var(--sp-3) 0}
+.setting.language-setting{align-items:center;justify-content:space-between;flex-wrap:wrap}
+.language-setting select{font:inherit;color:inherit;background:var(--surface-1);border:1px solid var(--hairline);
+  padding:6px 10px;border-radius:8px;max-width:100%;cursor:pointer}
 .setting-group>p{margin:var(--sp-2) 0}
 .setting-group>.setting~.setting{border-top:1px solid var(--border)}
 .setting-group>.setting:has(>input[role=switch])+p.setting-desc{margin:var(--sp-3) 0 0}
