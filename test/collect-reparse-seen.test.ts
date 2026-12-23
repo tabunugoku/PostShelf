@@ -1,19 +1,34 @@
 // 版: v61-c
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as snapshot from '../src/content/snapshot';
+import * as storage from '../src/shared/storage';
 import { defaultDeps } from '../src/content/autocollect';
 import { collectorWorld, loadFixture } from './collector-helpers';
 import { installChromeMock } from './chrome-mock';
-import { setAccountScope } from '../src/shared/storage';
 
 beforeEach(() => {
   installChromeMock();
-  setAccountScope('me');
+  storage.setAccountScope('me');
   loadFixture('v58-autocollect.html');
   document.getElementById('main-post')!.remove();
 });
 
 afterEach(() => vi.restoreAllMocks());
+
+it('別タブの追加を保存済み ID に反映し、次の画面で全キーを再取得しない', async () => {
+  const ids = vi.spyOn(storage, 'getSavedIds');
+  const world = collectorWorld();
+  document.body.replaceChildren();
+  await world.read();
+  loadFixture('tweet-engagement.html');
+  const { tweetId, snapshot: saved } = snapshot.extractTweet(document.querySelector('article')!)!;
+  await chrome.storage.local.set({
+    ['bm:me:' + tweetId]: { accountId: 'me', tweetId, snapshot: saved, folderIds: [], savedAt: 1 },
+  });
+  await world.read();
+  expect(ids).toHaveBeenCalledOnce();
+  expect(world.collector.state).toMatchObject({ skipped: 1, imported: 0 });
+});
 
 it('再確認する既読だけ解析し他の既読の解析を省く', () => {
   const seen = new Set(['1201', '1203']);

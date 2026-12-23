@@ -20,6 +20,21 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+it('追加を購読しても混在する変更や曖昧なキーは差分にしない', async () => {
+  const reload = vi.fn();
+  const added = vi.fn();
+  const off = onDataChanged(reload, 'ignore', added);
+  const snapshot = { author: '見本', handle: '@sample', url: 'https://x.com/sample/status/1', text: '', media: [] };
+  const saved = { accountId: 'me', tweetId: '1', folderIds: [], savedAt: 1, snapshot };
+  await chrome.storage.local.set({ 'bm:me:1': saved, folders: [] });
+  await chrome.storage.local.set({ 'bm:me:2': { ...saved, tweetId: '2' }, 'bm:me:1': { ...saved, savedAt: 2 } });
+  await chrome.storage.local.set({ 'bm:me:3:4': { ...saved, tweetId: '3:4' } });
+  await chrome.storage.local.set({ 'bm:other:1': saved });
+  expect(added).not.toHaveBeenCalled();
+  expect(reload).toHaveBeenCalledTimes(4);
+  off();
+});
+
 it('補完だけなら差分を通知し、新規や仕分けが混ざれば一覧を更新する', async () => {
   const all = vi.fn();
   const reload = vi.fn();

@@ -20,7 +20,9 @@ import {
   clearCollectCommand, clearCollectRun, getCollectRun, getSettings, onCollectCommand, onCollectRunChanged, peekCollectCommand, saveCollectRun, setCollectOffer,
   type CollectCap, type CollectCommand, type CollectReason, type CollectRun, type CollectSpeed,
 } from '../shared/settings';
-import { addCollected, fillMissing, getSavedIds, missingFields, onDataChanged, repairCollected } from '../shared/storage';
+import {
+  addCollected, fillMissing, getSavedIds, missingFields, onDataChanged, repairCollected, type BookmarkAddition,
+} from '../shared/storage';
 import { requestFullTextBatch } from '../shared/cacheRequest';
 import { COLLECT_BATCH_SIZE } from '../shared/ordering';
 import { getCurrentAccount, subscribeAccount } from './account';
@@ -100,7 +102,7 @@ export interface CollectDeps {
   /** 保存先は取り込みを始めたアカウント (state.accountId)。画面の現在のアカウントではない */
   savedIds(accountId: string): Promise<Set<string>>;
   /** 保存データが (他の場所で) 変わったら呼ばれる。解除関数を返す */
-  onDataChanged?(cb: () => void): () => void;
+  onDataChanged?(cb: () => void, added: (items: readonly BookmarkAddition[]) => void): () => void;
   /** 保存してある取り込みの記録 (owner / commandId の確認用) */
   loadRun?(): Promise<CollectRun | null>;
   /** seq = 前回の保存以降に画面に出た順のポスト (先頭は、保存済みの印のことがある)。保存の savedAt は一覧での位置から決める (ordering.ts) */
@@ -198,7 +200,7 @@ export function defaultDeps(): CollectDeps {
     accountId: () => getCurrentAccount()?.id ?? null,
     subscribeAccount: (cb) => subscribeAccount(cb),
     savedIds: (accountId) => getSavedIds(accountId),
-    onDataChanged: (cb) => onDataChanged(cb, 'ignore'),
+    onDataChanged: (cb, added) => onDataChanged(cb, 'ignore', added),
     loadRun: () => getCollectRun(),
     addCollected: (seq, startedAt, accountId) => addCollected(seq, startedAt, accountId),
     fillMissing,
@@ -319,6 +321,13 @@ export class AutoCollector {
       this.dataGeneration++;
       if (this.writing) this.dataChangedWhileWriting = true;
       else this.saved = null;
+    }, (items) => {
+      // 読み込み途中の一覧は世代が変わるので再取得する。確定済みなら他タブからの追加も反映する。
+      this.dataGeneration++;
+      if (!this.saved) return;
+      for (const { accountId, tweetId } of items) {
+        if (accountId === this.state?.accountId) this.saved.add(tweetId);
+      }
     });
   }
 

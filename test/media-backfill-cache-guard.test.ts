@@ -105,6 +105,20 @@ it('未保存のポストは確認済みとして数え、期限が過ぎても�
   expect(read).toHaveBeenCalledTimes(2);
 });
 
+it('未保存だった投稿の追加後、全件を読み直さずに画像を補完する', async () => {
+  const read = vi.mocked(storage.getFillViews).mockResolvedValue(new Map());
+  stop = media.installMediaBackfill();
+  await vi.advanceTimersByTimeAsync(300);
+  expect(storage.fillMissing).not.toHaveBeenCalled();
+  const snapshot = { author: '見本', handle: '@sample', url: 'https://x.com/sample/status/102', text: '', media: [] };
+  await chrome.storage.local.set({
+    'bm:me:102': { accountId: 'me', tweetId: '102', savedAt: 1, folderIds: [], snapshot },
+  });
+  await vi.advanceTimersByTimeAsync(300);
+  expect(read).toHaveBeenCalledOnce();
+  expect(storage.fillMissing).toHaveBeenCalledWith([expect.objectContaining({ tweetId: '102' })], 'me');
+});
+
 it('画面の移動だけでは保存内容のキャッシュを捨てない', async () => {
   const read = vi.mocked(storage.getFillViews).mockResolvedValue(views());
   stop = media.installMediaBackfill();

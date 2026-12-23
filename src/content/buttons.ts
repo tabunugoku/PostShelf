@@ -224,7 +224,7 @@ interface Shared {
   /** 所属先から、いちばん下のフォルダだけを返す (leafMemberFolders と同じ結果。木の順番と祖先は読み込みのときに 1 回だけ求める) */
   leafOf: (ids: readonly string[]) => Folder[];
 }
-let sharedCache: { account: string; promise: Promise<Shared> } | null = null;
+let sharedCache: { account: string; promise: Promise<Shared>; ready?: Shared } | null = null;
 let sharedEvents: typeof chrome.storage.onChanged | undefined;
 let unwatchShared: (() => void) | undefined;
 let sharedVersion = 0;
@@ -238,10 +238,22 @@ function watchShared(): void {
   unwatchShared?.();
   sharedEvents = chrome.storage.onChanged;
   dropShared();
-  unwatchShared = onDataChanged(() => {
+  const reload = () => {
     dropShared();
     for (const subscriber of sharedSubscribers) subscriber();
-  }, 'ignore');
+  };
+  unwatchShared = onDataChanged(reload, 'ignore', (items) => {
+    // 読み込み途中なら古い結果を採用せず、従来の世代チェックに任せる。
+    const cache = sharedCache;
+    if (!cache?.ready || cache.account !== getCurrentAccount()?.id) return reload();
+    let changed = false;
+    for (const { accountId, tweetId, folderIds, archived } of items) {
+      if (accountId !== cache.account) continue;
+      cache.ready.bookmarks.set(tweetId, { folderIds, archived });
+      changed = true;
+    }
+    if (changed) for (const subscriber of sharedSubscribers) subscriber();
+  });
 }
 async function loadShared(): Promise<Shared> {
   const account = getCurrentAccount()!.id;
@@ -256,7 +268,11 @@ async function loadShared(): Promise<Shared> {
     })),
   };
   sharedCache = entry;
-  entry.promise.catch(() => { if (sharedCache === entry) dropShared(); });
+  entry.promise.then((data) => {
+    if (sharedCache === entry) sharedCache.ready = data;
+  }, () => {
+    if (sharedCache === entry) dropShared();
+  });
   return entry.promise;
 }
 
