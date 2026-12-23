@@ -149,11 +149,19 @@ function parsePostIds(raw: string): string[] | null {
   }
 }
 
-export function App({ surface = 'tab', onOverlayClose }: { surface?: 'tab' | 'sidepanel'; onOverlayClose?: () => void }) {
+/** 管理タブ、サイドパネル、X 上の管理画面で共用する。 */
+export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
+  surface?: 'tab' | 'sidepanel';
+  onOverlayClose?: () => void;
+  onOverlayReady?: () => void;
+}) {
   // X の上では左右にも余白を取るため、本文が細くなる前にフォルダ一覧をメニューへ移す。
   const compact = useCompact(onOverlayClose ? 820 : undefined);
   const sidebarRef = useRef<HTMLElement>(null);
   const [ready, setReady] = useState(false);
+  useLayoutEffect(() => {
+    if (ready) onOverlayReady?.();
+  }, [ready, onOverlayReady]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [dataReadVersion, setDataReadVersion] = useState(0);
@@ -309,14 +317,16 @@ export function App({ surface = 'tab', onOverlayClose }: { surface?: 'tab' | 'si
     setPending(h.pending);
     setBannerOn(shouldShowImportHint(h));
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     const entry = takeEntryHash(); // ポップアップからの入口 (#inbox / #q=…)。読んだらハッシュを消す。lastFolderId より優先する
     void (async () => {
       const seq = reloadSeq.current;
-      const [s, last, initial] = await Promise.all([
+      const ver = currentVersion();
+      const [s, last, initial, previous] = await Promise.all([
         getSettings(),
         getLastSeenAccount(),
         loadManagerData(),
+        noteRunVersion(ver),
         refreshCacheView(),
       ]);
       lastRef.current = last;
@@ -335,9 +345,9 @@ export function App({ surface = 'tab', onOverlayClose }: { surface?: 'tab' | 'si
         // 初期読み込み中に保存の変更通知があれば、古い一覧を使わず通常どおり読み直す。
         await reload();
       }
-      await loadHint();
-      const ver = currentVersion();
-      if (await noteRunVersion(ver)) setUpdated(ver);
+      if (onOverlayClose) void loadHint().catch(() => reportStorageError());
+      else await loadHint();
+      if (previous) setUpdated(ver);
       if (entry?.triage) setTriageWanted(true);
       setCurrent(entry?.inbox ? INBOX_ID : entry?.q !== undefined ? ALL_FOLDER_ID : s.lastFolderId);
       if (entry?.q !== undefined) {

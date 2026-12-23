@@ -67,6 +67,8 @@ function showManager(onClose: () => void) {
   const host = document.createElement('div');
   const root = mount(host);
   const dialog = document.createElement('dialog');
+  dialog.setAttribute('aria-busy', 'true');
+  dialog.onkeydown = (event) => event.stopPropagation();
   dialog.setAttribute('aria-label', t('appTitle'));
   const header = document.createElement('header');
   const close = document.createElement('button');
@@ -100,6 +102,7 @@ function showManager(onClose: () => void) {
     clearTimeout(timer);
     channel.port1.close();
     frame.remove();
+    dialog.removeAttribute('aria-busy');
     fallback.hidden = false;
   }
   const timer = setTimeout(failed, 15_000);
@@ -124,20 +127,22 @@ function showManager(onClose: () => void) {
     if (data === 'close') return finish();
     if (data !== 'ready') return failed();
     clearTimeout(timer);
+    dialog.removeAttribute('aria-busy');
     frame.focus();
   };
   // 許可を URL や X が読める DOM に載せず、拡張のフレームだけに渡す。
-  void chrome.runtime.sendMessage({ type: 'overlayGrant' }).then((key) => {
-    if (finished || !fallback.hidden) return;
-    if (typeof key !== 'string') return failed();
-    frame.onload = () => {
-      frame.onload = null;
-      frame.contentWindow?.postMessage({ type: 'overlayGrant', key }, 'chrome-extension://' + chrome.runtime.id, [
-        channel.port2,
-      ]);
-    };
+  // フレームの読み込みと許可の取得は並行する。許可の確認前は管理画面を起動しない。
+  const loaded = new Promise<void>((resolve) => {
+    frame.onload = () => resolve();
     frame.src = chrome.runtime.getURL('overlay.html');
     dialog.append(frame);
+  });
+  void Promise.all([chrome.runtime.sendMessage({ type: 'overlayGrant' }), loaded]).then(([key]) => {
+    if (finished || !fallback.hidden) return;
+    if (typeof key !== 'string') return failed();
+    frame.contentWindow?.postMessage({ type: 'overlayGrant', key }, 'chrome-extension://' + chrome.runtime.id, [
+      channel.port2,
+    ]);
   }).catch(failed);
   return { host, finish };
 }

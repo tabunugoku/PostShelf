@@ -1,7 +1,13 @@
 import { expect, it, vi } from 'vitest';
 import { installChromeMock } from './chrome-mock';
 
-vi.mock('../src/manager/App', () => ({ App: () => 'manager' }));
+let ready: () => void;
+vi.mock('../src/manager/App', () => ({
+  App: (props: { onOverlayReady: () => void }) => {
+    ready = props.onOverlayReady;
+    return 'manager';
+  },
+}));
 vi.mock('../src/manager/errorBus', () => ({ installErrorHandlers: vi.fn() }));
 vi.mock('../src/shared/strings', () => ({ setDocumentLang: vi.fn() }));
 
@@ -32,6 +38,8 @@ it('不正な許可を先に受けても、正しい許可で一度だけ起動�
     expect(postMessage).toHaveBeenCalledWith('denied');
     expect(app.textContent).toBe('');
     await grant('https://x.com', 'valid');
+    expect(postMessage).not.toHaveBeenCalledWith('ready');
+    ready();
     expect(postMessage).toHaveBeenCalledWith('ready');
     expect(app.textContent).toBe('manager');
     await grant('https://x.com', 'valid');

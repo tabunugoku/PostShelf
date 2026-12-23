@@ -14,6 +14,12 @@ dialog{box-sizing:border-box;position:fixed;inset:0;margin:auto 3vw auto auto;pa
   border:0;border-radius:20px;overflow:hidden;background:light-dark(#fff,#111418);color:light-dark(#0f1419,#eff3f4);
   box-shadow:0 18px 90px #08132144;font-size:15px}
 dialog::backdrop{background:#101d2b66}
+dialog[aria-busy]{background:transparent;box-shadow:none}
+dialog[aria-busy]>header,dialog[aria-busy]>iframe{opacity:0;pointer-events:none}
+dialog[aria-busy]::after{content:"";position:absolute;inset:0;margin:auto;width:26px;height:26px;
+  border:3px solid #ffffff80;border-top-color:#1d9bf0;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){dialog[aria-busy]::after{animation:none}}
 header{display:flex;gap:10px;align-items:center;padding:0 16px 0 22px;height:56px;box-sizing:border-box;
   font-size:19px;font-weight:700;border-bottom:1px solid light-dark(#e4e9ed,#333639)}
 header button{margin-left:auto;width:36px;height:36px;position:relative;border-radius:50%}
