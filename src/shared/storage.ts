@@ -2656,21 +2656,23 @@ export async function listBookmarksWithAccounts(): Promise<{ bookmarks: Bookmark
   return { bookmarks: Object.values(map).filter((b) => b.accountId === activeScope), accounts };
 }
 
-/** 初期表示のアカウント選択と一覧で、全件とフォルダの読み込みを共有する。 */
+/** 初期表示では全アカウントの件数をキーから集計し、選択後にそのアカウントの本文だけを読む。 */
 export async function loadManagerData(): Promise<{
   accounts: AccountSummary[];
-  forAccount: (accountId: string) => { bookmarks: Bookmark[]; folders: Folder[] };
+  forAccount: (accountId: string) => Promise<{ bookmarks: Bookmark[]; folders: Folder[] }>;
 }> {
-  const [map, folders] = await Promise.all([readMap(), readAllFolders()]);
-  const bookmarks = Object.values(map);
-  const counts = new Map<string, number>();
-  for (const b of bookmarks) counts.set(b.accountId, (counts.get(b.accountId) ?? 0) + 1);
+  const [keys, folders] = await Promise.all([keysOf(), readAllFolders()]);
+  const accounts = await accountSummaries(await countByAccount(keys), folders);
   return {
-    accounts: await accountSummaries(counts, folders),
-    forAccount: (accountId) => ({
-      bookmarks: bookmarks.filter((b) => b.accountId === accountId),
-      folders: folderList(folders.filter((f) => f.accountId === accountId)),
-    }),
+    accounts,
+    forAccount: async (accountId) => {
+      const own = await exactKeysOf(keys, accountId);
+      const rows = own.length ? await chrome.storage.local.get<Record<string, Bookmark>>(own) : {};
+      return {
+        bookmarks: Object.values(rows).filter((b) => b.accountId === accountId),
+        folders: folderList(folders.filter((f) => f.accountId === accountId)),
+      };
+    },
   };
 }
 

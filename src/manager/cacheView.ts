@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
+import { useLayoutEffect, useState } from 'preact/hooks';
 import { openStore } from '../shared/cacheops';
 import type { ImageStore } from '../shared/imagecache';
-import { getSettings } from '../shared/settings';
+import { getSettings, type Settings } from '../shared/settings';
 import { restoredIndex, imageKey } from '../shared/restoredImages';
 import { onImagesRestored } from '../shared/storage';
 
@@ -54,10 +54,12 @@ const set = (v: Partial<View>) => {
 };
 
 /** 設定を読み直して、使う保存先を開き直す */
-export async function refreshCacheView(): Promise<void> {
+export async function refreshCacheView(initial?: Promise<Settings>): Promise<void> {
   const current = ++revision;
+  // 初回の参照表を待つのは画像だけ。一覧は先に描画できる。
+  if (initial) updateImages(null);
   try {
-    const [settings, refs] = await Promise.all([getSettings(), restoredIndex().catch(() => new Map())]);
+    const [settings, refs] = await Promise.all([initial ?? getSettings(), restoredIndex().catch(() => new Map())]);
     if (current !== revision) return;
     if (!restored || restored.size || refs.size) updateImages(refs);
     const s = settings.imageCache;
@@ -77,10 +79,12 @@ export const notifyCacheChanged = (): void => set({ version: view.version + 1 })
 
 export function useCacheView(): View {
   const [, force] = useState(0);
-  useEffect(() => {
+  const rendered = view;
+  useLayoutEffect(() => {
     const l = () => force((n) => n + 1);
     listeners.add(l);
+    if (view !== rendered) l();
     return () => void listeners.delete(l);
   }, []);
-  return view;
+  return rendered;
 }
