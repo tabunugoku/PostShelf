@@ -39,6 +39,45 @@ it('新しい X の読み込み済みアイコンを 8 件とも待ち時間な�
   expect(saved.every((b) => b.snapshot.avatar === first.querySelector('img')!.src)).toBe(true);
 });
 
+it('新しい X では遅延読み込み中でもアイコンの URL が揃えば待たずに保存する', async () => {
+  loadFixture('tweet-engagement.html');
+  const img = document.querySelector('img')!;
+  Object.defineProperty(img, 'complete', { value: false });
+  const post = extractTweet(document.querySelector('article')!)!;
+  expect(post.avatarPending).toBe(true);
+  expect(fillSource(post).avatar).toBeUndefined();
+  const world = collectorWorld();
+  await world.read();
+  await world.flush();
+  expect(world.clock.now).toBe(0);
+  expect((await listBookmarks())[0].snapshot.avatar).toBe(img.src);
+});
+
+it('新しい X では引用元のアイコンも URL が揃えば待たない', async () => {
+  loadFixture('embedded-tweet.html');
+  const quote = document.querySelector('[data-slot="embedded-tweet-frame"]')!;
+  const img = quote.querySelector('img')!;
+  Object.defineProperty(img, 'complete', { value: false });
+  loadFixture('tweet-engagement.html');
+  document.querySelector('article')!.append(quote);
+  const world = collectorWorld();
+  await world.read();
+  await world.flush();
+  expect(world.clock.now).toBe(0);
+  expect((await listBookmarks())[0].snapshot.quote?.avatar).toBe(img.src);
+});
+
+it('新しい X でもアイコンの URL がまだなければ挿入を待つ', async () => {
+  loadFixture('tweet-engagement.html');
+  const img = document.querySelector('img')!;
+  img.remove();
+  const world = collectorWorld(() => document.querySelector('article')!.prepend(img));
+  await world.read();
+  await world.flush();
+  expect(world.clock.now).toBe(SETTLE_POLL_MS);
+  expect((await listBookmarks())[0].snapshot.avatar).toBe(img.src);
+});
+
 it('新しい X で投稿者と一致しない画像はアイコンに使わない', () => {
   loadFixture('tweet-engagement.html');
   document.querySelector('img')!.alt = '@sample_other';
@@ -61,6 +100,7 @@ it('新しい X で別ユーザーの通常画像があっても投稿者の既�
 
 it('新しい X で動画のサムネイルを待ち続けず、次の画面で補う', async () => {
   loadFixture('tweet-engagement.html');
+  Object.defineProperty(document.querySelector('img')!, 'complete', { value: false });
   const video = document.createElement('video');
   document.querySelector('article')!.append(video);
   const world = collectorWorld();

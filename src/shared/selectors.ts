@@ -14,6 +14,14 @@
  */
 import { isEmojiImageUrl } from './avatar';
 
+const PROFILE_IMAGES = 'https://pbs.twimg.com/profile_images/';
+const DEFAULT_PROFILE_IMAGES = 'https://abs.twimg.com/sticky/default_profile_images/';
+
+/** 読み込み前でもプロフィール画像と判別できる URL に限る。 */
+export function isProfileImageUrl(url: string | undefined): boolean {
+  return !!url && (url.startsWith(PROFILE_IMAGES) || url.startsWith(DEFAULT_PROFILE_IMAGES));
+}
+
 /** 診断用の status リンクの存在確認。リンクが残るのに読めない DOM という原因は実機未確認の推測。 */
 export function hasTweetStatusLink(root: ParentNode, tweetId: string): boolean {
   for (const selector of CANDIDATES.statusLink) {
@@ -115,8 +123,7 @@ export const CANDIDATES = {
   avatar: ['[data-testid="Tweet-User-Avatar"] img', 'a[role="link"][href^="/"]:not([href*="/status/"]) img'],
   // 新しい X の投稿者画像。リンクや専用の入れ物がない場合は alt を投稿者と照合する。
   profileAvatar: [
-    'img[alt^="@"][src^="https://pbs.twimg.com/profile_images/"], '
-      + 'img[alt^="@"][src^="https://abs.twimg.com/sticky/default_profile_images/"]',
+    `img[alt^="@"][src^="${PROFILE_IMAGES}"], img[alt^="@"][src^="${DEFAULT_PROFILE_IMAGES}"]`,
   ],
   accountAvatar: ['img'],
   // アカウント判定 (account.ts) 用。リンク全般 (href の有無は問わない) と、表示名を探すための span / div
