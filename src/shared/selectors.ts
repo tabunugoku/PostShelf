@@ -284,8 +284,13 @@ function queryFirstMatching<T extends Element>(
 ): Found<T> | null {
   const list = CANDIDATES[key];
   for (let index = 0; index < list.length; index++) {
-    for (const el of root.querySelectorAll<T>(list[index])) {
-      if (accepts(el)) return { el, index };
+    const selector = list[index];
+    const first = root.querySelector<T>(selector);
+    if (!first) continue;
+    if (accepts(first)) return { el: first, index };
+    // 先頭が引用内などで対象外のときだけ、同じ候補の残りを調べる。
+    for (const el of root.querySelectorAll<T>(selector)) {
+      if (el !== first && accepts(el)) return { el, index };
     }
   }
   return null;
