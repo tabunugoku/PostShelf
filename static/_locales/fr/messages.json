@@ -1,4 +1,61 @@
 {
+  "backupTitle": {
+    "message": "Sauvegarde et restauration"
+  },
+  "backupInfo": {
+    "message": "Comprend les posts et dossiers de tous les comptes. Le fichier n’est pas chiffré."
+  },
+  "backupMedia": {
+    "message": "Images et miniatures vidéo"
+  },
+  "backupAvatars": {
+    "message": "Photos de profil"
+  },
+  "backupPrefs": {
+    "message": "Préférences d’affichage et de tri"
+  },
+  "backupFetch": {
+    "message": "Télécharger les images manquantes depuis X"
+  },
+  "backupCreate": {
+    "message": "Créer une sauvegarde"
+  },
+  "backupRestore": {
+    "message": "Restaurer une sauvegarde"
+  },
+  "backupMerge": {
+    "message": "Fusionner avec les données existantes (priorité au fichier)"
+  },
+  "backupReplace": {
+    "message": "Remplacer les posts et dossiers de tous les comptes"
+  },
+  "backupConfirm": {
+    "message": "Les posts et dossiers absents du fichier seront supprimés. Continuer ?"
+  },
+  "backupLocal": {
+    "message": "Images enregistrées"
+  },
+  "backupMissing": {
+    "message": "Images manquantes"
+  },
+  "backupEstimate": {
+    "message": "Taille estimée"
+  },
+  "backupDone": {
+    "message": "Sauvegarde créée"
+  },
+  "backupError": {
+    "message": "Impossible de terminer. Vérifiez le fichier, les autorisations et l’espace libre."
+  },
+  "backupCheck": {
+    "message": "Vérifier le contenu"
+  },
+  "backupBusy": {
+    "message": "Traitement en cours…"
+  },
+  "backupWarning": {
+    "message": "Les images restaurées restent sur cet appareil même si le cache est désactivé."
+  },
   "showXSidebar": {
     "message": "Afficher PostShelf dans la barre latérale de X"
   },

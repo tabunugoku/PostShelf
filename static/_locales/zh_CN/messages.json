@@ -1,4 +1,61 @@
 {
+  "backupTitle": {
+    "message": "备份与恢复"
+  },
+  "backupInfo": {
+    "message": "包含所有账号的帖子和文件夹。文件未加密。"
+  },
+  "backupMedia": {
+    "message": "帖子图片和视频缩略图"
+  },
+  "backupAvatars": {
+    "message": "头像"
+  },
+  "backupPrefs": {
+    "message": "显示和分类设置"
+  },
+  "backupFetch": {
+    "message": "从 X 下载未保存的图片"
+  },
+  "backupCreate": {
+    "message": "创建备份"
+  },
+  "backupRestore": {
+    "message": "从备份恢复"
+  },
+  "backupMerge": {
+    "message": "合并现有数据（文件优先）"
+  },
+  "backupReplace": {
+    "message": "替换所有账号的帖子和文件夹"
+  },
+  "backupConfirm": {
+    "message": "文件中没有的帖子和文件夹将被删除。确认替换吗？"
+  },
+  "backupLocal": {
+    "message": "已保存的图片"
+  },
+  "backupMissing": {
+    "message": "未保存的图片"
+  },
+  "backupEstimate": {
+    "message": "预计大小"
+  },
+  "backupDone": {
+    "message": "备份已创建"
+  },
+  "backupError": {
+    "message": "无法完成操作。请检查文件、权限和可用空间。"
+  },
+  "backupCheck": {
+    "message": "查看内容"
+  },
+  "backupBusy": {
+    "message": "处理中…"
+  },
+  "backupWarning": {
+    "message": "即使关闭缓存，恢复的图片也会保存在此设备上。"
+  },
   "showXSidebar": {
     "message": "在 X 侧边栏显示 PostShelf"
   },

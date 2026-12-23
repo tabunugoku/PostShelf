@@ -71,7 +71,7 @@ import { MIME_FOLDER, MIME_POSTS, moveBefore, pruneSelection, rangeIds } from '.
 import { Confirm, Dropdown, FolderPickerHost, InfoDialog, SortMenu, Toast } from './ui';
 import { Card, type RowHandlers } from './Cards';
 import { BulkMenu, bulkFolderToast } from './BulkMenu';
-import { refreshCacheView } from './cacheView';
+import { refreshCacheView, watchRestoredImages } from './cacheView';
 import { afterPostsRemoved, deleteAccountDataAndCache } from '../shared/cacheops';
 import { ImageViewer, VideoGuide } from './Viewer';
 import { AccountSwitcher, AssignDialog, resolveViewAccount } from './Accounts';
@@ -395,6 +395,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
     window.addEventListener('hashchange', onHash);
     // 別タブ (x.com) での保存・取り込み・アカウント切替も反映
     const offs = [
+      watchRestoredImages(),
       () => window.removeEventListener('hashchange', onHash),
       onSettingsChanged((c) => {
         void changeLanguage(c.language);

@@ -4,6 +4,7 @@ import { UNKNOWN_ACCOUNT_ID, accountLabel, type Account } from '../shared/models
 import type { AccountSummary } from '../shared/storage';
 import { t } from '../shared/strings';
 import { Dropdown, Sentences } from './ui';
+import { ProfileImage } from './MediaImg';
 
 /**
  * 表示するアカウントの決め方: 手動で選んだアカウント (まだ一覧にあれば) → x.com で最後に読み取ったアカウント → 一覧の先頭 → 未設定。
@@ -16,7 +17,7 @@ export function resolveViewAccount(manual: string, last: Account | null, list: A
 
 export function AccountAvatar({ account, size = 24 }: { account: Account; size?: number }) {
   const unknown = account.id === UNKNOWN_ACCOUNT_ID;
-  if (account.avatar && !unknown) return <img class="acct-av" src={account.avatar} alt="" width={size} height={size} />;
+  if (account.avatar && !unknown) return <ProfileImage class="acct-av" src={account.avatar} size={size} />;
   return (
     <span class="acct-av acct-av-fallback" style={{ width: `${size}px`, height: `${size}px` }} aria-hidden="true">
       {unknown ? <Icon name="ti-user-question" /> : (account.handle[0] ?? '?').toUpperCase()}

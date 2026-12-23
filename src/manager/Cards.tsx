@@ -6,7 +6,7 @@ import { INBOX_ID, displayName, type Bookmark, type Folder } from '../shared/mod
 import { formatDate, t } from '../shared/strings';
 import type { ViewMode } from '../shared/settings';
 import { Dropdown } from './ui';
-import { MediaImg } from './MediaImg';
+import { MediaImg, ProfileImage } from './MediaImg';
 import { PostText } from './PostText';
 import { QuoteBlock } from './QuoteBlock';
 import { useAvatar } from './avatars';
@@ -421,7 +421,7 @@ function CardView(outer: CardOuterProps) {
   return (
     <article {...common}>
       {check}
-      {avatar ? <img class="av" src={avatar} alt="" loading="lazy" decoding="async" /> : <span class="av">{initials(s.author)}</span>}
+      {avatar ? <ProfileImage class="av" src={avatar} /> : <span class="av">{initials(s.author)}</span>}
       <div class="post-body">
         <div class="post-head">
           <strong>{s.author}</strong> <span class="muted">{s.handle}</span>

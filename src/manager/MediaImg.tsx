@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { useCacheView } from './cacheView';
+import { useRestoredHash, useCacheView } from './cacheView';
+import { readRestored } from '../shared/restoredImages';
 
 /**
  * 画像 1 枚の表示。キャッシュがあればキャッシュ (Blob から作った object URL。使い終わったら解放) を使い、
@@ -17,9 +18,65 @@ export interface MediaImgProps {
 }
 
 export function MediaImg(props: MediaImgProps) {
+  const hash = useRestoredHash(props.src);
+  if (hash === null) return <img alt="" />;
+  if (hash) return <LocalImage {...props} hash={hash} key={hash} />;
   // キャッシュを見ない画像は、キャッシュの状態の変化 (version の更新) で再描画しないよう、購読する部品に入らない
   if (props.cacheable === false) return <PlainImg {...props} />;
   return <CachedImg {...props} />;
+}
+
+type AvatarProps = { src: string; class: string; size?: number };
+
+/** 復元済みのプロフィール画像は X に問い合わせない。 */
+export function ProfileImage(props: AvatarProps) {
+  const hash = useRestoredHash(props.src);
+  if (hash === null) return <img class={props.class} alt="" />;
+  if (hash) return <LocalImage {...props} hash={hash} key={hash} alt="" loading="lazy" />;
+  return (
+    <img
+      class={props.class}
+      src={props.src}
+      width={props.size}
+      height={props.size}
+      loading="lazy"
+      decoding="async"
+      alt=""
+    />
+  );
+}
+
+function LocalImage(props: Omit<MediaImgProps, 'tweetId' | 'name'> & Partial<AvatarProps> & { hash: string }) {
+  const ref = useRef<HTMLImageElement>(null);
+  const near = useNearViewport(ref, true);
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    if (!near) return;
+    let active = true;
+    let object: string | undefined;
+    void readRestored(props.hash).then((blob) => {
+      if (!active) return;
+      if (blob) object = URL.createObjectURL(blob);
+      setUrl(object ?? props.src);
+    }).catch(() => active && setUrl(props.src));
+    return () => {
+      active = false;
+      if (object) URL.revokeObjectURL(object);
+    };
+  }, [near, props.hash, props.src]);
+  return (
+    <img
+      ref={ref}
+      src={url}
+      class={props.class}
+      width={props.size}
+      height={props.size}
+      alt={props.alt}
+      decoding="async"
+      loading={props.loading}
+      onError={props.onError}
+    />
+  );
 }
 
 /** キャッシュを見ずに、X の URL をそのまま読む */

@@ -1,13 +1,13 @@
 import type { QuoteSnapshot } from '../shared/models';
 import { safeHref } from '../shared/segments';
 import { formatDate, t } from '../shared/strings';
-import { MediaImg } from './MediaImg';
+import { MediaImg, ProfileImage } from './MediaImg';
 import { MediaGrid } from './MediaGrid';
 import { VideoBadge, VideoTileContent } from './VideoTile';
 import { PostText, SearchContext } from './PostText';
 import { useAvatar } from './avatars';
 
-/** 引用は保存時に見えていた範囲だけ。画像は本体のキャッシュと共有せず、URL のまま表示する。 */
+/** 引用は保存時に見えていた範囲だけ。画像は本体のキャッシュと共有しない。 */
 export function QuoteBlock({ quote: q, tweetId }: { quote: QuoteSnapshot; tweetId: string }) {
   const safe = safeHref(q.url);
   const url = safe && /^https:\/\/(x|twitter)\.com\//i.test(safe) ? safe : null;
@@ -21,7 +21,7 @@ export function QuoteBlock({ quote: q, tweetId }: { quote: QuoteSnapshot; tweetI
       {url && <a class="quote-open" href={url} target="_blank" rel="noopener noreferrer" aria-label={t('openOnX')} />}
       <div class="quote-content">
         <div class="quote-head">
-          {avatar && <img class="quote-avatar" src={avatar} alt="" loading="lazy" />}
+          {avatar && <ProfileImage class="quote-avatar" src={avatar} />}
           <div class="quote-identity">
             {!url && profile ? <a class="quote-author" href={profile} target="_blank" rel="noopener noreferrer">{author}</a> : <span>{author}</span>}
             {q.createdAt && <span class="muted"> · {formatDate(q.createdAt)}</span>}

@@ -1,4 +1,61 @@
 {
+  "backupTitle": {
+    "message": "백업 및 복원"
+  },
+  "backupInfo": {
+    "message": "모든 계정의 게시물과 폴더가 포함됩니다. 파일은 암호화되지 않습니다."
+  },
+  "backupMedia": {
+    "message": "게시물 이미지 및 동영상 썸네일"
+  },
+  "backupAvatars": {
+    "message": "프로필 이미지"
+  },
+  "backupPrefs": {
+    "message": "표시 및 분류 설정"
+  },
+  "backupFetch": {
+    "message": "저장되지 않은 이미지를 X에서 다운로드"
+  },
+  "backupCreate": {
+    "message": "백업 만들기"
+  },
+  "backupRestore": {
+    "message": "백업에서 복원"
+  },
+  "backupMerge": {
+    "message": "기존 데이터와 병합(파일 우선)"
+  },
+  "backupReplace": {
+    "message": "모든 계정의 게시물과 폴더 바꾸기"
+  },
+  "backupConfirm": {
+    "message": "파일에 없는 게시물과 폴더가 삭제됩니다. 바꾸시겠어요?"
+  },
+  "backupLocal": {
+    "message": "저장된 이미지"
+  },
+  "backupMissing": {
+    "message": "저장되지 않은 이미지"
+  },
+  "backupEstimate": {
+    "message": "예상 크기"
+  },
+  "backupDone": {
+    "message": "백업을 만들었습니다"
+  },
+  "backupError": {
+    "message": "완료할 수 없습니다. 파일, 권한, 여유 공간을 확인하세요."
+  },
+  "backupCheck": {
+    "message": "내용 확인"
+  },
+  "backupBusy": {
+    "message": "처리 중…"
+  },
+  "backupWarning": {
+    "message": "캐시가 꺼져 있어도 복원한 이미지는 기기에 저장됩니다."
+  },
   "showXSidebar": {
     "message": "X 사이드바에 PostShelf 표시"
   },

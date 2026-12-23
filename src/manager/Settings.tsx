@@ -6,6 +6,7 @@ import { getSettings, onSettingsChanged, resetSettings, restoreSettings, updateA
 import { countAllData, exportData, importData, listFolders, type DataCounts } from '../shared/storage';
 import { Confirm, Sentences, TypeToConfirm } from './ui';
 import { ImageCacheSection } from './ImageCache';
+import { BackupSection } from './BackupSection';
 import { McpSection } from './McpSection';
 import { releaseMcpPermissionIfOff, requestMcpPermission, sendControl } from './mcpControl';
 import { hasNativeMessagingPermission } from '../shared/permissions';
@@ -545,8 +546,10 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
         ))}
       </fieldset>
       {heading('data', 'groupData')}
+      <BackupSection onApplied={onApplied} />
       <fieldset class="setting-group">
         <legend>{t('dataMoveSection')}</legend>
+        <strong>JSON</strong>
         <p class="muted setting-desc"><Sentences text={t('dataMoveDesc')} /></p>
         <div class="io">
           <button onClick={() => downloadJson(exportData)}>{t('exportBtn')}</button>

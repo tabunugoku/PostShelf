@@ -72,7 +72,7 @@ describe('v25: 欄の分割と順番', () => {
     expect(legendsOf('表示と動作')).toEqual([
       'PostShelf', 'フォルダ', '仕分けモード', 'ツールバーアイコンのクリック時の動作', '管理画面の開き方',
     ]);
-    expect(legendsOf('データ')).toEqual(['データの保存と移行', 'AI エージェント連携（MCP）']);
+    expect(legendsOf('データ')).toEqual(['バックアップと復元', 'データの保存と移行', 'AI エージェント連携（MCP）']);
     expect(legendsOf('情報')).toEqual(['X の画面構造', 'PostShelf について']);
     expect(legendsOf('初期化と削除')).toEqual(['設定の初期化', '危険な操作']);
   });

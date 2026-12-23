@@ -1,4 +1,61 @@
 {
+  "backupTitle": {
+    "message": "バックアップと復元"
+  },
+  "backupInfo": {
+    "message": "全アカウントのポストとフォルダをまとめます。ファイルは暗号化されません。"
+  },
+  "backupMedia": {
+    "message": "投稿画像と動画サムネイル"
+  },
+  "backupAvatars": {
+    "message": "プロフィール画像"
+  },
+  "backupPrefs": {
+    "message": "表示と仕分けの設定"
+  },
+  "backupFetch": {
+    "message": "未保存の画像を X から取得する"
+  },
+  "backupCreate": {
+    "message": "バックアップを作成"
+  },
+  "backupRestore": {
+    "message": "バックアップから復元"
+  },
+  "backupMerge": {
+    "message": "既存データに統合（重複はファイルを優先）"
+  },
+  "backupReplace": {
+    "message": "全アカウントのポストとフォルダを置き換える"
+  },
+  "backupConfirm": {
+    "message": "ファイルにないポストとフォルダは削除されます。置き換えますか？"
+  },
+  "backupLocal": {
+    "message": "保存済みの画像"
+  },
+  "backupMissing": {
+    "message": "未保存の画像"
+  },
+  "backupEstimate": {
+    "message": "推定サイズ"
+  },
+  "backupDone": {
+    "message": "バックアップを作成しました"
+  },
+  "backupError": {
+    "message": "処理を完了できませんでした。ファイル、アクセス権、空き容量を確認してください。"
+  },
+  "backupCheck": {
+    "message": "内容を確認"
+  },
+  "backupBusy": {
+    "message": "処理中…"
+  },
+  "backupWarning": {
+    "message": "復元した画像はキャッシュがオフでも端末に保存されます。"
+  },
   "showXSidebar": {
     "message": "X のサイドバーに PostShelf を表示"
   },
