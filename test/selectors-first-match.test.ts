@@ -15,6 +15,14 @@ function expectFirst(first: Found | null, all: FoundAll): void {
   expect(first?.index ?? -1).toBe(all.index);
 }
 
+it('新しい X の本体の時刻リンクを全件列挙せずに取得する', () => {
+  document.body.innerHTML = readFileSync('test/fixtures/tweet-engagement.html', 'utf8');
+  const article = document.querySelector('article')!;
+  const all = vi.spyOn(article, 'querySelectorAll');
+  expect(queryOwn(article, 'time')?.el.id).toBe('_sample_-time');
+  expect(all).not.toHaveBeenCalled();
+});
+
 it.each(fixtures)('全記事・全キーで全件取得の先頭と候補番号が一致する: %s', (name) => {
   document.body.innerHTML = readFileSync('test/fixtures/' + name, 'utf8');
   for (const article of document.querySelectorAll('article')) {

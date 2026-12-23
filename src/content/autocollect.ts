@@ -13,13 +13,16 @@
  * 判定の条件は定数にして、調整しやすくしてある。
  */
 import {
-  bookmarkListIndex, hasTweetStatusLink, isBookmarksPath, queryAllFirst, queryFirst, timelineLoading, TWEET_ID_ATTRIBUTES,
+  bookmarkListIndex, hasTweetStatusLink, isBookmarksPath, isProfileImageUrl, queryAllFirst, queryFirst,
+  timelineLoading, TWEET_ID_ATTRIBUTES,
 } from '../shared/selectors';
 import {
   clearCollectCommand, clearCollectRun, getCollectRun, getSettings, onCollectCommand, onCollectRunChanged, peekCollectCommand, saveCollectRun, setCollectOffer,
   type CollectCap, type CollectCommand, type CollectReason, type CollectRun, type CollectSpeed,
 } from '../shared/settings';
-import { addCollected, fillMissing, getSavedIds, missingFields, onDataChanged, repairCollected } from '../shared/storage';
+import {
+  addCollected, fillMissing, getSavedIds, missingFields, onDataChanged, repairCollected, type BookmarkAddition,
+} from '../shared/storage';
 import { requestFullTextBatch } from '../shared/cacheRequest';
 import { COLLECT_BATCH_SIZE } from '../shared/ordering';
 import { getCurrentAccount, subscribeAccount } from './account';
@@ -99,7 +102,7 @@ export interface CollectDeps {
   /** 保存先は取り込みを始めたアカウント (state.accountId)。画面の現在のアカウントではない */
   savedIds(accountId: string): Promise<Set<string>>;
   /** 保存データが (他の場所で) 変わったら呼ばれる。解除関数を返す */
-  onDataChanged?(cb: () => void): () => void;
+  onDataChanged?(cb: () => void, added: (items: readonly BookmarkAddition[]) => void): () => void;
   /** 保存してある取り込みの記録 (owner / commandId の確認用) */
   loadRun?(): Promise<CollectRun | null>;
   /** seq = 前回の保存以降に画面に出た順のポスト (先頭は、保存済みの印のことがある)。保存の savedAt は一覧での位置から決める (ordering.ts) */
@@ -197,7 +200,7 @@ export function defaultDeps(): CollectDeps {
     accountId: () => getCurrentAccount()?.id ?? null,
     subscribeAccount: (cb) => subscribeAccount(cb),
     savedIds: (accountId) => getSavedIds(accountId),
-    onDataChanged: (cb) => onDataChanged(cb, 'ignore'),
+    onDataChanged: (cb, added) => onDataChanged(cb, 'ignore', added),
     loadRun: () => getCollectRun(),
     addCollected: (seq, startedAt, accountId) => addCollected(seq, startedAt, accountId),
     fillMissing,
@@ -208,6 +211,15 @@ export function defaultDeps(): CollectDeps {
 
 /** 実行中の「いま ○○ ごろ」に使う、直近の投稿日時の件数 */
 const RECENT_POSTS = 10;
+
+// 新しい X の遅延読み込みでは、画面外のアイコンがスクロールまで描画されないことがある (実機未確認)。
+// 新規保存には URL だけで足りる。既存データの補完では従来どおり読み込み完了を求める。
+function needsSettle(item: Extracted): boolean {
+  if (!item.inlineTimeLink) return hasPending(item);
+  return !!(item.mediaPending
+    || (item.avatarPending && !isProfileImageUrl(item.snapshot.avatar))
+    || (item.quoteAvatarPending && !isProfileImageUrl(item.snapshot.quote?.avatar)));
+}
 type StartCommand = Pick<CollectCommand, 'consent' | 'speed' | 'cap' | 'countdown' | 'accountId'> & { id?: string };
 
 export class AutoCollector {
@@ -309,6 +321,13 @@ export class AutoCollector {
       this.dataGeneration++;
       if (this.writing) this.dataChangedWhileWriting = true;
       else this.saved = null;
+    }, (items) => {
+      // 読み込み途中の一覧は世代が変わるので再取得する。確定済みなら他タブからの追加も反映する。
+      this.dataGeneration++;
+      if (!this.saved) return;
+      for (const { accountId, tweetId } of items) {
+        if (accountId === this.state?.accountId) this.saved.add(tweetId);
+      }
     });
   }
 
@@ -611,7 +630,7 @@ export class AutoCollector {
         const sorted = [...this.recent].sort(); // 偶数件のときは、真ん中の 2 件のうち古い方
         s.recentPostDate = sorted[Math.ceil(sorted.length / 2) - 1];
       }
-      if (!saved.has(it.tweetId) && hasPending(it)) {
+      if (!saved.has(it.tweetId) && needsSettle(it)) {
         this.diagnosis.begin(it, visiblePositions.get(it.tweetId)!);
         this.mediaRetry.set(it.tweetId, it);
         this.insertSeq({ tweetId: it.tweetId }); // 保存前も画面に出た順序を保つ
@@ -660,7 +679,7 @@ export class AutoCollector {
   private async rereadTimedOut(items: Extracted[], saved: ReadonlySet<string>, accountId: string): Promise<void> {
     const sources: Parameters<typeof fillMissing>[0] = [];
     for (const it of items) {
-      if (!this.timedOut.delete(it.tweetId) || hasPending(it)) continue;
+      if (!this.timedOut.delete(it.tweetId) || needsSettle(it)) continue;
       const source = fillSource(it);
       if (saved.has(it.tweetId)) {
         sources.push({ tweetId: it.tweetId, snapshot: source });
@@ -675,7 +694,7 @@ export class AutoCollector {
   }
 
   /**
-   * 読み込み中のポストが読み込み終わる (hasPending が偽になる) か、合計 SETTLE_MAX_MS 待つまで、短い間隔で画面を読み直す。
+   * 保存に必要な項目が揃うか、待ち時間の上限に達するまで、短い間隔で画面を読み直す。
    * DOM に無いポストは最初の検知で次画面へ回す。リンクが残る読めない状態は最後の値で保存する。
    * 次画面への読み直し・2 回目の消失・終了時の保存は v54 の仕組みを使う。
    * 表のタブでは刻み、裏のタブではその周の実時間を予算に足す。表の固まりは予算に含めない。
@@ -706,9 +725,10 @@ export class AutoCollector {
         }
         else {
           const limit = current.inlineTimeLink ? INLINE_TIME_SETTLE_MS : SETTLE_MAX_MS;
-          if (!hasPending(current) || budget >= limit) {
-            this.diagnosis.complete(id, hasPending(current) ? 'timedOut' : 'resolved');
-            if (hasPending(current)) this.timedOut.add(id);
+          const pending = needsSettle(current);
+          if (!pending || budget >= limit) {
+            this.diagnosis.complete(id, pending ? 'timedOut' : 'resolved');
+            if (pending) this.timedOut.add(id);
             this.acceptMedia(current);
           }
           else this.mediaRetry.set(id, current);

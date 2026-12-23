@@ -18,6 +18,35 @@ it('本体の動画リンク直下にあるサムネイルだけを動画とし�
   expect(collectVisible()[0].snapshot.hasVideo).toBe(false);
 });
 
+it('動画の poster がなくても本体のサムネイルがあれば待たずに保存する', async () => {
+  loadFixture('video-thumbnail.html');
+  const article = document.querySelector('article')!;
+  const avatar = document.createElement('img');
+  avatar.src = 'https://pbs.twimg.com/profile_images/1/sample.jpg';
+  avatar.alt = '@sample';
+  markLoaded(avatar);
+  article.append(avatar, document.createElement('video'));
+  const world = collectorWorld();
+  await world.read();
+  await world.flush();
+  expect(world.clock.now).toBe(0);
+  expect((await getBookmark('302'))?.snapshot.videoPoster).toBe(
+    'https://pbs.twimg.com/amplify_video_thumb/302/img/sample.jpg',
+  );
+});
+
+it('動画の poster を優先し、動画が複数なら対応が曖昧な画像は使わない', () => {
+  loadFixture('video-thumbnail.html');
+  const article = document.querySelector('article')!;
+  const video = document.createElement('video');
+  video.poster = 'https://pbs.twimg.com/media/sample_poster.jpg';
+  article.append(video);
+  expect(collectVisible()[0].snapshot.videoPoster).toBe(video.poster);
+  video.removeAttribute('poster');
+  article.append(document.createElement('video'));
+  expect(collectVisible()[0].mediaPending).toBe(true);
+});
+
 beforeEach(() => {
   installChromeMock();
   setAccountScope('me');

@@ -47,7 +47,7 @@ describe('親フォルダにも表示する設定', () => {
   });
 
   for (const surface of ['tab', 'sidepanel'] as const) {
-    it(surface + ': 表示のスイッチは見出し直下の「フォルダ」の枠に置く', async () => {
+    it(surface + ': 表示のスイッチは PostShelf の次の「フォルダ」の枠に置く', async () => {
       await act(() => void render(
         <SettingsPage surface={surface} onChanged={() => {}} onApplied={() => {}} onNotice={() => {}} />,
         root(),
@@ -61,7 +61,10 @@ describe('親フォルダにも表示する設定', () => {
       expect(input.nextElementSibling?.querySelector('strong')?.textContent).toBe('親フォルダにも表示する');
       const group = input.closest('fieldset.setting-group')!;
       expect(group.querySelector('legend')?.textContent).toBe('フォルダ');
-      expect(group.previousElementSibling?.id).toBe('set-group-behavior');
+      const display = group.previousElementSibling!;
+      expect(display.previousElementSibling?.id).toBe('set-group-behavior');
+      expect(display.querySelector('select[name="language"]')?.children).toHaveLength(9);
+      expect(display.querySelector<HTMLInputElement>('input[name="showXSidebar"]')?.checked).toBe(false);
       expect(group.nextElementSibling?.querySelector('legend')?.textContent).toBe('仕分けモード');
       expect(root().querySelector('.settings-page > .setting')).toBeNull();
     });

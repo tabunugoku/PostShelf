@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { Icon } from '../shared/Icon';
 import { getHealth, onHealthChanged, type Health } from '../shared/settings';
-import { t } from '../shared/strings';
+import { t, uiLang } from '../shared/strings';
 import { Sentences } from './ui';
 
 export function useHealth(): [Health | null, boolean] {
@@ -23,7 +23,7 @@ export function HealthNotice(props: { showOk?: boolean; onDiagnose?: () => void 
   const [h, loaded] = useHealth();
   if (!loaded) return null;
   if (!h) return props.showOk ? <p class="health health-unknown muted">{t('healthUnknown')}</p> : null;
-  const when = new Date(h.checkedAt).toLocaleString(chrome.i18n.getUILanguage());
+  const when = new Date(h.checkedAt).toLocaleString(uiLang() || undefined);
   if (h.state === 'ok') return props.showOk ? <p class="health health-ok"><Icon name="ti-circle-check" /> {t('healthOkAt', when)}</p> : null;
   const broken = h.state === 'broken';
   return (

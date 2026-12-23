@@ -1,4 +1,10 @@
 {
+  "showXSidebar": {
+    "message": "Afficher PostShelf dans la barre latérale de X"
+  },
+  "displayLanguage": {
+    "message": "Langue d’affichage"
+  },
   "extName": {
     "message": "PostShelf"
   },

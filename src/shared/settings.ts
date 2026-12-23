@@ -1,9 +1,12 @@
 import type { SortKey } from './query';
+import { displayLanguage, type DisplayLanguage } from './strings';
 import { ALL_FOLDER_ID, INBOX_ID } from './models';
 import { isValidMcpProfileId, MCP_DEFAULT_PORT, MCP_MAX_PORT, MCP_MIN_PORT } from './mcpprotocol';
 
 /** 設定ストア。chrome.storage.local の別キー (`settings`)。storage.ts と同様、直接 chrome.storage を触るのはここだけ。 */
 export interface Settings {
+  showXSidebar: boolean;
+  language: DisplayLanguage;
   /** フォルダ保存に合わせて X 本来のブックマークも付ける/外す (既定オフ) */
   syncNative: boolean;
   /** x.com の標準ブックマークボタンの扱い。separate: 横に PostShelf のボタンを足す / replace: 標準ボタンのクリックを PostShelf のフォルダ選択に差し替える */
@@ -165,7 +168,7 @@ export type ButtonMode = 'separate' | 'replace';
 
 export const DEFAULT_SIDEBAR_WIDTH = 240;
 
-export const DEFAULT_SETTINGS: Settings = { syncNative: false, buttonMode: 'separate', actionMode: 'popup', managerMode: 'tab', lastFolderId: 'all', viewMode: 'post', sortKey: 'savedDesc', viewAccount: '', imageCache: DEFAULT_IMAGE_CACHE, autoCollect: DEFAULT_AUTO_COLLECT, fullText: true, fullTextSpeed: 'slow', fullTextTabs: 1, triageMulti: false, triageKeyMode: 'auto', triageKeyFolders: [], folderTreeCollapsed: [], showInAncestors: true, sidebarWidth: DEFAULT_SIDEBAR_WIDTH, recentFolderIds: [], updateCheck: false, mcpBridge: false, mcpAllowWrite: false, mcpAllowArchive: false, mcpTailscale: false, mcpPort: MCP_DEFAULT_PORT };
+export const DEFAULT_SETTINGS: Settings = { showXSidebar: false, language: 'auto', syncNative: false, buttonMode: 'separate', actionMode: 'popup', managerMode: 'tab', lastFolderId: 'all', viewMode: 'post', sortKey: 'savedDesc', viewAccount: '', imageCache: DEFAULT_IMAGE_CACHE, autoCollect: DEFAULT_AUTO_COLLECT, fullText: true, fullTextSpeed: 'slow', fullTextTabs: 1, triageMulti: false, triageKeyMode: 'auto', triageKeyFolders: [], folderTreeCollapsed: [], showInAncestors: true, sidebarWidth: DEFAULT_SIDEBAR_WIDTH, recentFolderIds: [], updateCheck: false, mcpBridge: false, mcpAllowWrite: false, mcpAllowArchive: false, mcpTailscale: false, mcpPort: MCP_DEFAULT_PORT };
 
 export interface FullTextPlan { gapMinMs: number; gapMaxMs: number; tabs: 1 | 2 | 3 | 4 | 5 }
 /** 「ゆっくり」は、保存されたタブ数にかかわらず従来の間隔・1 タブを使う。 */
@@ -181,6 +184,8 @@ const KEY = 'settings';
 function normalizeSettings(raw: unknown): Settings {
   const stored = (raw ?? {}) as Partial<Settings>;
   const merged = { ...DEFAULT_SETTINGS, ...stored };
+  merged.showXSidebar = stored.showXSidebar === true;
+  merged.language = displayLanguage(stored.language);
   if (merged.buttonMode !== 'replace') merged.buttonMode = 'separate'; // 不正値は既定に戻す
   if (merged.managerMode !== 'window') merged.managerMode = 'tab';
   if (merged.actionMode !== 'sidepanel') merged.actionMode = 'popup';

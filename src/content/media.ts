@@ -166,11 +166,12 @@ export function installMediaBackfill(): () => void {
     deferredWhileHidden = false;
     scheduleMediaBackfill();
   };
+  const update = (updates: Parameters<VisibleMediaBackfill['updateViews']>[0]) => {
+    media.updateViews(updates);
+    scheduleMediaBackfill();
+  };
   const offs = [
-    onDataChanged(changed, (updates) => {
-      media.updateViews(updates);
-      scheduleMediaBackfill();
-    }),
+    onDataChanged(changed, update, update),
     subscribeAccount(changed),
   ];
   pathListeners.add(pathChanged);

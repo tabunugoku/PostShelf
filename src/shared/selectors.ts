@@ -14,6 +14,14 @@
  */
 import { isEmojiImageUrl } from './avatar';
 
+const PROFILE_IMAGES = 'https://pbs.twimg.com/profile_images/';
+const DEFAULT_PROFILE_IMAGES = 'https://abs.twimg.com/sticky/default_profile_images/';
+
+/** 読み込み前でもプロフィール画像と判別できる URL に限る。 */
+export function isProfileImageUrl(url: string | undefined): boolean {
+  return !!url && (url.startsWith(PROFILE_IMAGES) || url.startsWith(DEFAULT_PROFILE_IMAGES));
+}
+
 /** 診断用の status リンクの存在確認。リンクが残るのに読めない DOM という原因は実機未確認の推測。 */
 export function hasTweetStatusLink(root: ParentNode, tweetId: string): boolean {
   for (const selector of CANDIDATES.statusLink) {
@@ -60,6 +68,7 @@ const videoThumbs = [
   'img[src^="https://pbs.twimg.com/amplify_video_thumb/"]',
   'img[src^="https://pbs.twimg.com/ext_tw_video_thumb/"]',
 ] as const;
+const videoLink = 'a[data-engagement-action="media"][href^="/"][href*="/status/"][href*="/video/"]';
 
 export const CANDIDATES = {
   // 広告の article や本文の前にある別の言語表示より、新しい X の目印を優先する。
@@ -115,8 +124,7 @@ export const CANDIDATES = {
   avatar: ['[data-testid="Tweet-User-Avatar"] img', 'a[role="link"][href^="/"]:not([href*="/status/"]) img'],
   // 新しい X の投稿者画像。リンクや専用の入れ物がない場合は alt を投稿者と照合する。
   profileAvatar: [
-    'img[alt^="@"][src^="https://pbs.twimg.com/profile_images/"], '
-      + 'img[alt^="@"][src^="https://abs.twimg.com/sticky/default_profile_images/"]',
+    `img[alt^="@"][src^="${PROFILE_IMAGES}"], img[alt^="@"][src^="${DEFAULT_PROFILE_IMAGES}"]`,
   ],
   accountAvatar: ['img'],
   // アカウント判定 (account.ts) 用。リンク全般 (href の有無は問わない) と、表示名を探すための span / div
@@ -140,10 +148,8 @@ export const CANDIDATES = {
   // 以下は実機未確認の推測。動画は videoPlayer か video 要素
   video: ['[data-testid="videoPlayer"], [data-testid="videoComponent"]', 'video'],
   // 本体がサムネイルだけの場合は実機未確認。外部カードのプレビューと区別できる動画リンクに限る。
-  videoThumbnail: [
-    'a[data-engagement-action="media"][href^="/"][href*="/status/"][href*="/video/"] > :is('
-      + videoThumbs.join(', ') + ')',
-  ],
+  videoLink: [videoLink],
+  videoThumbnail: [videoLink + ' > :is(' + videoThumbs.join(', ') + ')'],
   // 動画のサムネイル (poster 属性)。実機未確認の推測
   videoPoster: ['[data-testid="videoPlayer"] video[poster]', 'video[poster]'],
   // 長いポストのたたみ (「さらに表示」)。本文の後ろのボタンで、たたまれたポストにだけある (2026-10 の実機観測)。
@@ -277,8 +283,13 @@ function queryFirstMatching<T extends Element>(
 ): Found<T> | null {
   const list = CANDIDATES[key];
   for (let index = 0; index < list.length; index++) {
-    for (const el of root.querySelectorAll<T>(list[index])) {
-      if (accepts(el)) return { el, index };
+    const selector = list[index];
+    const first = root.querySelector<T>(selector);
+    if (!first) continue;
+    if (accepts(first)) return { el: first, index };
+    // 先頭が引用内などで対象外のときだけ、同じ候補の残りを調べる。
+    for (const el of root.querySelectorAll<T>(selector)) {
+      if (el !== first && accepts(el)) return { el, index };
     }
   }
   return null;
@@ -414,6 +425,46 @@ export function closestFirst<T extends Element = Element>(el: Element, key: SelK
  * いいね (/i/history/likes) はブックマークではないので含めない。
  */
 export const BOOKMARK_PATHS: readonly string[] = ['/i/history', '/i/bookmarks'];
+
+// 新旧のサイドバーで履歴またはブックマークがリンクとして並ぶ想定 (実機未確認)。
+const bookmarkNavLinks = BOOKMARK_PATHS.map((path) => `a[href*="${path}"]`).join(',');
+
+/** 投稿、ダイアログ、下部ドックを避け、X のナビゲーションで管理ボタンを置く基準を返す。 */
+export function managerNavAnchor(root: Document): HTMLAnchorElement | null {
+  for (const nav of root.querySelectorAll('nav, [role="navigation"], [data-app-frame-nav]')) {
+    for (const link of nav.querySelectorAll<HTMLAnchorElement>(bookmarkNavLinks)) {
+      if (link.closest('article, main, [role="dialog"], [data-slot="xds-dock"], [hidden], [aria-hidden="true"]')) continue;
+      if (link.origin === root.location.origin && isBookmarksPath(link.pathname)) return link;
+    }
+  }
+  return null;
+}
+
+/** X の履歴リンクの絵と文字の位置。狭い表示で文字が隠れる場合も、実際の描画に合わせる。 */
+export function managerNavLayout(link: HTMLAnchorElement) {
+  const icon = link.querySelector('svg');
+  const rect = link.getBoundingClientRect();
+  const image = icon?.getBoundingClientRect();
+  if (!image?.width || !rect.height) return null;
+  const nodes = link.ownerDocument.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+  const range = link.ownerDocument.createRange();
+  let label: Element | null = null;
+  let gap = 0;
+  for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+    if (!node.textContent?.trim() || icon?.contains(node)) continue;
+    range.selectNodeContents(node);
+    const text = range.getBoundingClientRect();
+    if (text.width < 2 || text.left < image.right) continue;
+    label = node.parentElement;
+    gap = text.left - image.right;
+    break;
+  }
+  const style = getComputedStyle(label ?? link);
+  return {
+    size: image.width, height: rect.height, left: image.left, gap,
+    color: style.color, family: style.fontFamily, fontSize: style.fontSize, showText: !!label,
+  };
+}
 
 /** 末尾のスラッシュは無視して完全一致で判定する (クエリ・ハッシュは pathname に含まれない) */
 export const isBookmarksPath = (path: string): boolean => BOOKMARK_PATHS.includes(path.replace(/\/+$/, '') || '/');

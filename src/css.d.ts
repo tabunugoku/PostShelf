@@ -3,3 +3,9 @@ declare module '*.css' {
   const text: string;
   export default text;
 }
+
+/** X 側に画像ファイルを公開せず、同梱のアイコンを使う。 */
+declare module '*.png' {
+  const url: string;
+  export default url;
+}

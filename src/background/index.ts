@@ -6,6 +6,8 @@ import { AUTO_CAP, FullTextQueue, MANUAL_CAP, cleanupAtStartup, cleanupLegacyTab
 import { McpBridge } from './mcpbridge';
 import { isTrustedControlSender } from './mcpsender';
 import { handleStorageOp, isTrustedStorageSender } from './storageOps';
+import { overlayGrant } from './overlay';
+import { readMessages } from '../shared/strings';
 
 // AI エージェント連携 (MCP、v86)。設定がオンで権限があるときだけ、ホストへ接続する (src/background/mcpbridge.ts)
 const mcpBridge = new McpBridge();
@@ -110,6 +112,14 @@ async function handleMcpControl(type: string, force: boolean): Promise<Record<st
 
 // x.com のポップオーバーからの「サイドパネルで開く」。content script からは直接開けないので、ユーザー操作の直後にここで開く
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type === 'languageMessages' && isTrustedStorageSender(sender, chrome.runtime.id)) {
+    void readMessages(msg.language).then(sendResponse, () => sendResponse(null));
+    return true;
+  }
+  if (msg?.type === 'overlayGrant') {
+    sendResponse(overlayGrant(sender, msg.key));
+    return;
+  }
   // 管理画面の AI エージェント連携の節から (mcpStatus / mcpConnect / mcpDisconnect / mcpRotateToken)。非同期に応答する
   const mcpType = msg?.type;
   if (MCP_CONTROL_TYPES.includes(mcpType)) {

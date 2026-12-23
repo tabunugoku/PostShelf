@@ -46,7 +46,8 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "icons/keyline.css"
+        "icons/keyline.css",
+        "overlay.html"
       ],
       "matches": [
         "https://x.com/*",

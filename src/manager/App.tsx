@@ -22,7 +22,7 @@ import {
   type Filters,
   type SortKey,
 } from '../shared/query';
-import { t } from '../shared/strings';
+import { applyLanguage, setDocumentLang, t, type DisplayLanguage } from '../shared/strings';
 import {
   dismissImportHint,
   getImportHint,
@@ -149,10 +149,26 @@ function parsePostIds(raw: string): string[] | null {
   }
 }
 
-export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
-  const compact = useCompact();
+/** 管理タブ、サイドパネル、X 上の管理画面で共用する。 */
+export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
+  surface?: 'tab' | 'sidepanel';
+  onOverlayClose?: () => void;
+  onOverlayReady?: () => void;
+}) {
+  // X の上では左右にも余白を取るため、本文が細くなる前にフォルダ一覧をメニューへ移す。
+  const compact = useCompact(onOverlayClose ? 820 : undefined);
   const sidebarRef = useRef<HTMLElement>(null);
   const [ready, setReady] = useState(false);
+  const [, setLanguage] = useState<DisplayLanguage>('auto');
+  const changeLanguage = async (language: DisplayLanguage) => {
+    if (await applyLanguage(language)) {
+      setDocumentLang();
+      setLanguage(language);
+    }
+  };
+  useLayoutEffect(() => {
+    if (ready) onOverlayReady?.();
+  }, [ready, onOverlayReady]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [dataReadVersion, setDataReadVersion] = useState(0);
@@ -168,7 +184,12 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
   const [search, setSearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [filters, setFilters] = useState<Filters>({});
-  const [page, setPage] = useState<'bookmarks' | 'settings'>(location.hash === '#settings' || location.hash === '#diagnostics' ? 'settings' : 'bookmarks');
+  const startSettings = !onOverlayClose && (location.hash === '#settings' || location.hash === '#diagnostics');
+  const [page, setPage] = useState<'bookmarks' | 'settings'>(startSettings ? 'settings' : 'bookmarks');
+  const openSettings = () => {
+    if (onOverlayClose) void openManagerTab('#settings');
+    else setPage('settings');
+  };
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [anchor, setAnchor] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -303,14 +324,19 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
     setPending(h.pending);
     setBannerOn(shouldShowImportHint(h));
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     const entry = takeEntryHash(); // ポップアップからの入口 (#inbox / #q=…)。読んだらハッシュを消す。lastFolderId より優先する
     void (async () => {
       const seq = reloadSeq.current;
-      const [s, last, initial] = await Promise.all([
-        getSettings(),
+      const ver = currentVersion();
+      const [s, last, initial, previous] = await Promise.all([
+        getSettings().then(async (settings) => {
+          await changeLanguage(settings.language);
+          return settings;
+        }),
         getLastSeenAccount(),
         loadManagerData(),
+        noteRunVersion(ver),
         refreshCacheView(),
       ]);
       lastRef.current = last;
@@ -329,9 +355,9 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
         // 初期読み込み中に保存の変更通知があれば、古い一覧を使わず通常どおり読み直す。
         await reload();
       }
-      await loadHint();
-      const ver = currentVersion();
-      if (await noteRunVersion(ver)) setUpdated(ver);
+      if (onOverlayClose) void loadHint().catch(() => reportStorageError());
+      else await loadHint();
+      if (previous) setUpdated(ver);
       if (entry?.triage) setTriageWanted(true);
       setCurrent(entry?.inbox ? INBOX_ID : entry?.q !== undefined ? ALL_FOLDER_ID : s.lastFolderId);
       if (entry?.q !== undefined) {
@@ -346,6 +372,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
       setReady(true);
     });
     const onHash = () => {
+      if (onOverlayClose) return;
       if (location.hash === '#settings' || location.hash === '#diagnostics') {
         setTriage(null);
         setPage('settings');
@@ -370,6 +397,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
     const offs = [
       () => window.removeEventListener('hashchange', onHash),
       onSettingsChanged((c) => {
+        void changeLanguage(c.language);
         setAutoCfg(c.autoCollect);
         setShowInAncestors(c.showInAncestors);
         setCollapsed(new Set(c.folderTreeCollapsed));
@@ -1527,6 +1555,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
             if (lastSeen && (!consentedAccountId || lastSeen.id === consentedAccountId)) {
               void startAutoCollect({ accountId: lastSeen.id, speed, cap })
                 .then((id) => {
+                  if (onOverlayClose) return onOverlayClose();
                   clearTimeout(watchTimer.current);
                   watchTimer.current = watchStart(id, () => setStartMissed(true));
                 })
@@ -1542,7 +1571,7 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
 
   if (!ready) return <div class={`app surface-${surface}`} />;
 
-  const settingsPage = (
+  const settingsPage = !onOverlayClose && (
     <>
       {notices}
       <SettingsPage
@@ -1619,7 +1648,10 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
                   <button class="menu-item" onClick={newFolder}>
                     <Icon name="ti-plus" /> {t('newFolder')}
                   </button>
-                  <button class="menu-item" onClick={() => { setMenu(null); setPage('settings'); }}>
+                  <button class="menu-item" onClick={() => {
+                    setMenu(null);
+                    openSettings();
+                  }}>
                     <Icon name="ti-settings" /> {t('settings')}
                   </button>
                 </Dropdown>
@@ -1673,13 +1705,19 @@ export function App({ surface = 'tab' }: { surface?: 'tab' | 'sidepanel' }) {
           {createNode}
         </div>
         <div class="grow" />
-        {surface === 'tab' && hasSidePanel() && (
+        {surface === 'tab' && !onOverlayClose && hasSidePanel() && (
           <div class="fr add" role="button" tabIndex={0} onClick={() => void openSidePanel()} onKeyDown={(e) => e.key === 'Enter' && void openSidePanel()}>
             <Icon name="ti-layout-sidebar-right" />
             {t('openSidePanel')}
           </div>
         )}
-        <div class={`fr add${page === 'settings' ? ' on' : ''}`} role="button" tabIndex={0} onClick={() => setPage('settings')} onKeyDown={(e) => e.key === 'Enter' && setPage('settings')}>
+        <div
+          class={`fr add${page === 'settings' ? ' on' : ''}`}
+          role="button"
+          tabIndex={0}
+          onClick={openSettings}
+          onKeyDown={(e) => e.key === 'Enter' && openSettings()}
+        >
           <Icon name="ti-settings" />
           {t('settings')}
         </div>

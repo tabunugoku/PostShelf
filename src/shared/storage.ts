@@ -2097,6 +2097,25 @@ export interface DataChange {
 type DataChangeListener = (change: DataChange) => void;
 type SnapshotListener = 'ignore' | ((updates: readonly { accountId: string; tweetId: string; view: FillView }[]) => void);
 
+/** 新規保存だけの通知で、一覧を読み直さずに表示と保存済み ID を更新するための差分。 */
+export type BookmarkAddition = Pick<Bookmark, 'accountId' | 'tweetId' | 'folderIds' | 'archived'> & { view: FillView };
+type AdditionListener = (items: readonly BookmarkAddition[]) => void;
+
+// 通常の追加だけを扱う。削除や更新を含む通知、曖昧な保存キー、大量の取り込みは再読込に戻す。
+function bookmarkAdditions(change: DataChange, changes: Record<string, chrome.storage.StorageChange>) {
+  if (change.folders || change.accounts || change.bookmarkKeys.length > 100) return null;
+  const items: BookmarkAddition[] = [];
+  for (const key of change.bookmarkKeys) {
+    const { oldValue, newValue } = changes['bm:' + key];
+    if (oldValue !== undefined || !validBookmark(newValue)) return null;
+    const { accountId, tweetId, folderIds, archived, snapshot } = newValue;
+    if (!isStr(accountId) || accountId.includes(':') || tweetId.includes(':')
+      || bookmarkKey(accountId, tweetId) !== key) return null;
+    items.push({ accountId, tweetId, folderIds, archived, view: fillViewOf(snapshot) });
+  }
+  return items;
+}
+
 // 作成・削除・仕分けが一件でも混ざれば通常の変更通知に戻す。補完と他タブの操作を時間で区別しない。
 function snapshotUpdates(change: DataChange, changes: Record<string, chrome.storage.StorageChange>) {
   if (change.folders || change.accounts || change.bookmarkKeys.length > 100) return null;
@@ -2117,7 +2136,7 @@ function snapshotUpdates(change: DataChange, changes: Record<string, chrome.stor
 /** データの変更の購読者と、それらが共有する 1 本の storage.onChanged のリスナー */
 interface DataChannel {
   events: typeof chrome.storage.onChanged;
-  subscribers: Set<{ cb: DataChangeListener; snapshots?: SnapshotListener }>;
+  subscribers: Set<{ cb: DataChangeListener; snapshots?: SnapshotListener; additions?: AdditionListener }>;
   listener: (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
 }
 /** storage.onChanged ごとの窓口。chrome が A → B → A と入れ替わっても、A のリスナーを二重に付けない */
@@ -2146,12 +2165,20 @@ function dataChannelOf(events: typeof chrome.storage.onChanged): DataChannel {
     // 通知の中で読み出す購読者がいるので、これまでどおり同期で呼ぶ。1 人の失敗で、ほかの購読者を止めない
     let failure: { error: unknown } | undefined;
     let updates: ReturnType<typeof snapshotUpdates> | undefined;
+    let added: ReturnType<typeof bookmarkAdditions> | undefined;
     for (const subscriber of [...subscribers]) {
       try {
         if (subscriber.snapshots) {
           if (updates === undefined) updates = snapshotUpdates(change, changes);
           if (updates) {
             if (subscriber.snapshots !== 'ignore') subscriber.snapshots(updates);
+            continue;
+          }
+        }
+        if (subscriber.additions) {
+          if (added === undefined) added = bookmarkAdditions(change, changes);
+          if (added) {
+            subscriber.additions(added);
             continue;
           }
         }
@@ -2169,13 +2196,17 @@ function dataChannelOf(events: typeof chrome.storage.onChanged): DataChannel {
 
 /**
  * フォルダ/ブックマーク/アカウントが変わったら、変更の概要とともに呼ばれる (別タブ・manager からの変更も拾う)。解除関数を返す。
- * 概要と補完の差分は購読者間で共有するので、配列も中身も書き換えない。
+ * 概要と補完・追加の差分は購読者間で共有するので、配列も中身も書き換えない。
  */
-export function onDataChangedDetail(cb: DataChangeListener, snapshots?: SnapshotListener): () => void {
+export function onDataChangedDetail(
+  cb: DataChangeListener,
+  snapshots?: SnapshotListener,
+  additions?: AdditionListener,
+): () => void {
   const events = chrome.storage.onChanged;
   if (!events) return () => {};
   const channel = dataChannelOf(events);
-  const entry = { cb, snapshots };
+  const entry = { cb, snapshots, additions };
   // 最初の購読者でリスナーを付け、最後の購読者が抜けたら外す
   if (channel.subscribers.size === 0) events.addListener(channel.listener as never);
   channel.subscribers.add(entry);
@@ -2186,8 +2217,8 @@ export function onDataChangedDetail(cb: DataChangeListener, snapshots?: Snapshot
 }
 
 /** 保存データの変更を購読する。補完のみの通知は省略または共有の差分（変更不可）で受け取れる。 */
-export function onDataChanged(cb: () => void, snapshots?: SnapshotListener): () => void {
-  return onDataChangedDetail(() => cb(), snapshots);
+export function onDataChanged(cb: () => void, snapshots?: SnapshotListener, additions?: AdditionListener): () => void {
+  return onDataChangedDetail(() => cb(), snapshots, additions);
 }
 
 // ---- Bulk operations (manager) ----

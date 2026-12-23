@@ -152,6 +152,36 @@ it.each([false, true])('見えない間の新記事と可視化で同じ読み�
   expectSaved('2', '2', 'rgb(226, 75, 74)');
 });
 
+it('追加だけなら全件を読み直さず、今のアカウントのボタンだけに反映する', async () => {
+  seedBookmarks(data, []);
+  await start();
+  const reads = watchReads();
+  await chrome.storage.local.set({
+    'bm:me:1': bookmark('1', ['sample_other']),
+    'bm:other:1': { ...bookmark('1'), accountId: 'other' },
+  });
+  await flush();
+  expectReads(reads, 0);
+  expectSaved('1', '1', 'rgb(99, 153, 34)');
+  await chrome.storage.local.remove('bm:me:1');
+  await flush();
+  expectReads(reads, 1);
+  expectSaved('1', '');
+});
+
+it('初回読み込み中の追加は古い結果で上書きしない', async () => {
+  seedBookmarks(data, []);
+  let release!: (bookmarks: Bookmark[]) => void;
+  const delayed = new Promise<Bookmark[]>((resolve) => { release = resolve; });
+  vi.spyOn(storage, 'listBookmarks').mockImplementationOnce(() => delayed);
+  await start();
+  await chrome.storage.local.set({ 'bm:me:1': bookmark('1') });
+  await flush();
+  release([]);
+  await flush();
+  expectSaved('1', '1');
+});
+
 it('見えない間に通知が無ければ可視化しても読み直さない', async () => {
   await start();
   const reads = watchReads();
