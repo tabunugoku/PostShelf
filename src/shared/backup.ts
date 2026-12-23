@@ -15,7 +15,7 @@ export type BackupOptions = { media: boolean; avatars: boolean; settings: boolea
 /** 一時停止・キャンセルは保存データの確定前まで受け付ける。 */
 export interface Transfer {
   signal: AbortSignal;
-  checkpoint: () => Promise<void>;
+  checkpoint: (workerSignal?: AbortSignal) => Promise<void>;
   progress: (done: number, total: number, failed: number) => void;
   committing: () => void;
 }
@@ -173,6 +173,8 @@ export async function planBackup(options: BackupOptions) {
 }
 
 class RateLimit extends Error {}
+const IMAGE_WORKERS = 3;
+const START_INTERVAL_MS = 100;
 
 async function download(source: Source, quality: string, signal: AbortSignal) {
   const url = source.avatar ? source.url : withImageSize(source.url, quality);
@@ -218,32 +220,68 @@ export async function writeBackup(
   await job.checkpoint();
   await zip.add('bookmarks.json', plan.posts);
   if (plan.prefs) await zip.add('settings.json', plan.prefs);
-  for (const [key, source] of plan.entries) {
-    await job.checkpoint();
-    let blob = await source.local?.().then((value) => value && raster(value)).catch(() => null);
-    if (!blob && permitted) {
-      const delay = nextRequest - Date.now();
-      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
-      await job.checkpoint();
-      nextRequest = Date.now() + 300;
-      blob = await download(source, plan.quality, job.signal).catch((error) => {
+  const stop = new AbortController();
+  const signal = AbortSignal.any([job.signal, stop.signal]);
+  const pending = plan.entries.entries();
+  let writing = Promise.resolve();
+
+  const fetchMissing = async (source: Source) => {
+    while (permitted) {
+      await job.checkpoint(signal);
+      signal.throwIfAborted();
+      if (!permitted) break;
+      // 起床した別の処理が先に開始した場合や、一時停止からの復帰時も間隔を保つ。
+      const delay = nextRequest - performance.now();
+      if (delay > 0) {
+        await new Promise((resolve) => setTimeout(resolve, Math.ceil(delay)));
+        continue;
+      }
+      nextRequest = performance.now() + START_INTERVAL_MS;
+      return download(source, plan.quality, signal).catch((error) => {
         if (error instanceof RateLimit) permitted = false;
         return null;
       });
     }
-    await job.checkpoint();
-    if (blob) {
-      const hash = await sha256(blob);
-      if (!seen.has(hash)) {
-        await zip.add('images/' + hash, blob);
-        seen.add(hash);
+    return null;
+  };
+
+  const worker = async () => {
+    for (const [key, source] of pending) {
+      await job.checkpoint(signal);
+      signal.throwIfAborted();
+      const local = await source.local?.().then((value) => value && raster(value)).catch(() => null);
+      const blob = local || await fetchMissing(source);
+      signal.throwIfAborted();
+      if (blob) {
+        const hash = await sha256(blob);
+        // ZIP の書き込みと重複判定は直列。書き終えるまで次の画像を取りに行かない。
+        writing = writing.then(async () => {
+          await job.checkpoint(signal);
+          signal.throwIfAborted();
+          if (!seen.has(hash)) {
+            await zip.add('images/' + hash, blob);
+            seen.add(hash);
+          }
+          images.push([key, hash]);
+        });
+        await writing;
+      } else if (plan.download || source.local) {
+        failed++;
       }
-      images.push([key, hash]);
-    } else if (plan.download || source.local) {
-      failed++;
+      signal.throwIfAborted();
+      job.progress(++done, total, failed);
     }
-    job.progress(++done, total, failed);
+  };
+  const workers = Array.from({ length: Math.min(total, IMAGE_WORKERS) }, worker);
+  try {
+    await Promise.all(workers);
+  } catch (error) {
+    stop.abort();
+    // 実行中の ZIP 書き込みを終えるまで保存先を閉じない。
+    await Promise.allSettled(workers);
+    throw error;
   }
+  await job.checkpoint();
   const manifest = json({
     app: 'PostShelf', version: 1, images, failed,
     bookmarks: await sha256(plan.posts),

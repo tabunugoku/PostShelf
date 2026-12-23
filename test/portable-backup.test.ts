@@ -145,6 +145,76 @@ it('書き出し時に権限がなければ不足画像の取得を選んでい�
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it('最大3件を並行取得し、同じ内容は1回だけ書き込む', async () => {
+  const plan = await planBackup({ ...opts, download: true });
+  const url = 'https://pbs.twimg.com/media/extra.png';
+  plan.entries.set(url, { url, avatar: false });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  vi.mocked(fetch).mockImplementation(async () => {
+    await gate;
+    return new Response(img);
+  });
+  const parts: Blob[] = [];
+  const result = writeBackup(plan, async (part) => { parts.push(part); }, job);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+  await new Promise((resolve) => setTimeout(resolve, 130));
+  expect(fetch).toHaveBeenCalledTimes(3);
+  release();
+  expect(await result).toEqual({ saved: 4, failed: 0 });
+  const entries = await readPortableZip(new Blob(parts));
+  expect([...entries.keys()].filter((key) => key.startsWith('images/'))).toHaveLength(1);
+});
+
+it('キャンセル時は並行取得中の通信をすべて中止し、ZIP を確定しない', async () => {
+  const plan = await planBackup({ ...opts, download: true });
+  const controller = new AbortController();
+  const committing = vi.fn();
+  const aborted = vi.fn();
+  vi.mocked(fetch).mockImplementation((_, init) => new Promise((_, reject) => {
+    init?.signal?.addEventListener('abort', () => {
+      aborted();
+      reject(new Error('abort'));
+    });
+  }));
+  const result = writeBackup(plan, async () => {}, { ...job, signal: controller.signal, committing });
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+  controller.abort();
+  await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+  expect(aborted).toHaveBeenCalledTimes(3);
+  expect(committing).not.toHaveBeenCalled();
+});
+
+it('書き込み中に一時停止して失敗しても、待機中の処理を終了してからエラーを返す', async () => {
+  const plan = await planBackup({ ...opts, download: true });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const [first, ...others] = plan.entries.values();
+  first.local = async () => img;
+  for (const entry of others) entry.local = async () => {
+    await gate;
+    return null;
+  };
+  let paused = false;
+  let waiting = 0;
+  const checkpoint = async (active = job.signal) => {
+    if (!paused) return;
+    waiting++;
+    while (!active.aborted) await new Promise((resolve) => setTimeout(resolve, 10));
+    waiting--;
+    active.throwIfAborted();
+  };
+  const result = writeBackup(plan, async (chunk) => {
+    if (!(await chunk.slice(0, 48).text()).includes('images/')) return;
+    paused = true;
+    release();
+    await vi.waitFor(() => expect(waiting).toBeGreaterThan(0));
+    throw new Error('disk');
+  }, { ...job, checkpoint });
+  await expect(result).rejects.toThrow('disk');
+  expect(waiting).toBe(0);
+});
+
 it('取得制限に達したら新しい要求を止める', async () => {
   vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 429 }));
   const { result } = await make(true);

@@ -80,9 +80,9 @@ export function BackupSection({ onApplied }: { onApplied: () => void }) {
     try {
       await task({
         signal,
-        checkpoint: async () => {
-          while (pause.current && !signal.aborted) await new Promise((resolve) => setTimeout(resolve, 100));
-          signal.throwIfAborted();
+        checkpoint: async (active = signal) => {
+          while (pause.current && !active.aborted) await new Promise((resolve) => setTimeout(resolve, 100));
+          active.throwIfAborted();
         },
         progress: (done, total, failed) => setProgress({ done, total, failed }),
         committing: () => setCommitting(true),
@@ -92,6 +92,7 @@ export function BackupSection({ onApplied }: { onApplied: () => void }) {
         setMessage(t('backupError') + (error instanceof BackupPreviewError ? ' [' + error.message + ']' : ''));
       }
     } finally {
+      pause.current = false;
       current.current = undefined;
       setBusy(false);
     }
