@@ -72,7 +72,7 @@ describe('v25: 欄の分割と順番', () => {
     expect(legendsOf('表示と動作')).toEqual([
       'PostShelf', 'フォルダ', '仕分けモード', 'ツールバーアイコンのクリック時の動作', '管理画面の開き方',
     ]);
-    expect(legendsOf('データ')).toEqual(['バックアップと復元', 'データの保存と移行', 'AI エージェント連携（MCP）']);
+    expect(legendsOf('データ')).toEqual(['バックアップと復元', 'AI エージェント連携（MCP）']);
     expect(legendsOf('情報')).toEqual(['X の画面構造', 'PostShelf について']);
     expect(legendsOf('初期化と削除')).toEqual(['設定の初期化', '危険な操作']);
   });
@@ -86,9 +86,11 @@ describe('v25: 欄の分割と順番', () => {
 
   it('「データ」 holds only export / import; auto-collect, version and GitHub are in their own fields', async () => {
     await mount();
-    const data = [...$$('fieldset')].find((f) => f.querySelector(':scope > legend')?.textContent === 'データの保存と移行')!;
-    expect([...data.querySelectorAll('button, .file-btn')].map((b) => b.textContent?.trim())).toEqual(['エクスポート', 'インポート']);
-    expect(data.textContent).toContain('ファイルに書き出したり、読み込んだりします。');
+    const data = $('fieldset.portable');
+    expect([...data.querySelectorAll('button')].map((b) => b.textContent?.trim()))
+      .toEqual(['内容を確認', 'バックアップから復元']);
+    expect(data.textContent).toContain('PostShelf形式（推奨）');
+    expect(data.textContent).toContain('JSON');
     expect(data.textContent).not.toContain('自動取り込みを使う');
     expect(data.textContent).not.toContain('バージョン');
     expect(data.querySelector('a')).toBeNull();

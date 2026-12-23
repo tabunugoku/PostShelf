@@ -1,4 +1,16 @@
 {
+  "backupFormat": {
+    "message": "백업 형식"
+  },
+  "backupPortable": {
+    "message": "PostShelf 형식(권장)"
+  },
+  "backupInclude": {
+    "message": "포함할 데이터"
+  },
+  "backupJsonInfo": {
+    "message": "JSON 형식에는 이미지 URL만 저장되며 이미지 파일과 설정은 포함되지 않습니다. 복원 시 기존 데이터와 병합됩니다."
+  },
   "backupTitle": {
     "message": "백업 및 복원"
   },

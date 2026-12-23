@@ -1,4 +1,16 @@
 {
+  "backupFormat": {
+    "message": "バックアップ形式"
+  },
+  "backupPortable": {
+    "message": "PostShelf形式（推奨）"
+  },
+  "backupInclude": {
+    "message": "含めるデータ"
+  },
+  "backupJsonInfo": {
+    "message": "JSON形式には画像のURLのみを保存し、画像ファイルと設定は含めません。復元時は既存のデータに統合します。"
+  },
   "backupTitle": {
     "message": "バックアップと復元"
   },

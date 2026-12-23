@@ -1,4 +1,16 @@
 {
+  "backupFormat": {
+    "message": "备份格式"
+  },
+  "backupPortable": {
+    "message": "PostShelf 格式（推荐）"
+  },
+  "backupInclude": {
+    "message": "要包含的数据"
+  },
+  "backupJsonInfo": {
+    "message": "JSON 格式仅保存图片网址，不含图片文件和设置。恢复时会与现有数据合并。"
+  },
   "backupTitle": {
     "message": "备份与恢复"
   },

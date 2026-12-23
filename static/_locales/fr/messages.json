@@ -1,4 +1,16 @@
 {
+  "backupFormat": {
+    "message": "Format de sauvegarde"
+  },
+  "backupPortable": {
+    "message": "PostShelf (recommandé)"
+  },
+  "backupInclude": {
+    "message": "Données à inclure"
+  },
+  "backupJsonInfo": {
+    "message": "Le format JSON conserve uniquement les URL des images. Les fichiers image et les paramètres sont exclus. La restauration fusionne les données avec les données existantes."
+  },
   "backupTitle": {
     "message": "Sauvegarde et restauration"
   },
