@@ -24,12 +24,13 @@ A Chrome extension (Manifest V3) that lets you sort your X (formerly Twitter) bo
 - Several X accounts: your data is kept separately for each account
 - Import your existing bookmarks from x.com (only after you agree in a confirmation dialog)
 - Full text of long posts, with collapse/expand and links inside the text
-- Export and import your data as JSON
+- Move your data to another browser in one backup file, with optional images and settings. JSON import and export are also available.
+- Open the manager from the X sidebar (enable in Settings)
 - Images and videos: view images in a large viewer; videos play on X (only the thumbnail is saved)
 - Image cache (in Settings, **off by default**): also keep the images of saved posts, either inside the browser or in a folder you choose.
   - Turning it on adds one more destination: `pbs.twimg.com` (X's image server, the same place X itself loads images from). Chrome asks for permission when you turn it on (it is an optional permission, and it is not requested if you leave the cache off).
   - Downloaded images are stored only on your computer and are never sent to any server. A JSON export contains only image URLs, not the images.
-- The interface is available in 8 languages
+- Follow the browser language or choose from 8 languages
 - Data is stored in `chrome.storage.local` only. No data is sent out. No analytics. No tracking.
 - Check for new versions (in Settings, **off by default**): when on, PostShelf asks GitHub for the latest version number when you open the manager or the side panel, at most once a day, and shows a link to the release page if a newer one exists. No data is sent, but GitHub sees the time of the check, your IP address, your browser type, and that the request comes from PostShelf. Updates are never installed automatically.
 - **Archive** removes a post from every folder and keeps it in the Archive view. Press **E** while sorting or use the archive action on one or more posts. **Undo** restores the previous folders. Unarchiving later moves the post to Unsorted. This leaves your X bookmarks unchanged.
@@ -153,12 +154,13 @@ x.com (旧 Twitter) のブックマークを、無料アカウントでも独自
 - 複数の X アカウント: データはアカウントごとに分けて保存
 - x.com の既存のブックマークの取り込み (確認の画面で同意したときだけ)
 - 長いポストの全文の取得、たたむ・広げる、本文中のリンク
-- JSON エクスポート/インポート
+- 画像や設定を含めて別のブラウザに移せる[一括バックアップと復元](docs/BACKUP.md)。従来の JSON にも対応
+- X のサイドバーから管理画面を開く機能（設定で有効化）
 - 画像・動画: ポストの画像を大きく表示できます。動画は X で再生します (サムネイルだけ保存)
 - 画像のキャッシュ (設定、**初期値はオフ**): 保存したポストの画像を、ブラウザの中か、自分で選んだフォルダにも残せます。
   - オンにすると、通信先に `pbs.twimg.com` (X の画像サーバー。X が自分で画像を読み込んでいる場所と同じ) が加わります。Chrome がオンにするときに許可を求めます (任意の権限。オフのままなら求めません)
   - 取得した画像は、この PC の中にだけ置きます。外部のサーバーへは送りません。JSON のエクスポートに画像は入りません (URL のみ)
-- 画面は 8 言語に対応
+- 表示言語はブラウザに合わせるか、8 言語から選択
 - データは `chrome.storage.local` のみ。外部送信・解析・トラッキングなし
 - 新しいバージョンを確かめる (設定、**初期値はオフ**): オンにすると、管理画面とサイドパネルを開いたときに 1 日 1 回まで、GitHub に最新のバージョン番号を問い合わせ、新しいバージョンがあればリリースのページへのリンクを出します。送るデータはありませんが、GitHub には、確かめた時刻・IP アドレス・ブラウザの種類と、PostShelf からの問い合わせであることが伝わります。更新は自動では行いません
 - AI エージェント連携 (MCP、設定、**初期値はオフ**): Claude Code・Codex・Antigravity・Muse などの AI エージェントから、保存したポストの検索や任意のフォルダ分けを行えます (`127.0.0.1`、設定時のみ Tailscale で待ち受け)。オンにしたときだけ任意の権限 `nativeMessaging` を求めます。詳しくは「[AI エージェント連携 (MCP)](#ai-エージェント連携-mcp)」を参照してください
