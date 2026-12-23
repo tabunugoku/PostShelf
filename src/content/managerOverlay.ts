@@ -14,16 +14,18 @@ function brand(): HTMLImageElement {
   return img;
 }
 
-// 吹き出しとしおりを組み合わせた PostShelf のロゴを、X のメニュー用に線だけで描く。
+// X のメニューの文字色に合わせ、吹き出しの内側のしおりだけを塗りつぶす。
 function outlineLogo(): SVGSVGElement {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS(ns, 'path');
-  const bubble = 'M7 3h10a5 5 0 0 1 5 5v5a5 5 0 0 1-5 5h-6l-5 4v-4.1A5 5 0 0 1 2 13V8a5 5 0 0 1 5-5Z';
-  path.setAttribute('d', bubble + 'M9 3v11l3-2.5 3 2.5V3');
-  svg.append(path);
+  const bubble = document.createElementNS(ns, 'path');
+  bubble.setAttribute('d', 'M7 3h10a5 5 0 0 1 5 5v5a5 5 0 0 1-5 5h-6l-5 4v-4.1A5 5 0 0 1 2 13V8a5 5 0 0 1 5-5Z');
+  const bookmark = document.createElementNS(ns, 'path');
+  bookmark.setAttribute('d', 'M9 3v11l3-2.5 3 2.5V3Z');
+  bookmark.setAttribute('fill', 'currentColor');
+  svg.append(bubble, bookmark);
   return svg;
 }
 
