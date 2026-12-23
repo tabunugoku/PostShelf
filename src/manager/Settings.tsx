@@ -3,9 +3,10 @@ import { Icon } from '../shared/Icon';
 import { displayLanguage, LANGUAGE_NAMES, t, type DisplayLanguage } from '../shared/strings';
 import { foldText } from '../shared/fold';
 import { getSettings, onSettingsChanged, resetSettings, restoreSettings, updateAutoCollect, updateSettings, type ActionMode, type ButtonMode } from '../shared/settings';
-import { countAllData, exportData, importData, listFolders, type DataCounts } from '../shared/storage';
+import { countAllData, exportData, listFolders, type DataCounts } from '../shared/storage';
 import { Confirm, Sentences, TypeToConfirm } from './ui';
 import { ImageCacheSection } from './ImageCache';
+import { BackupSection } from './BackupSection';
 import { McpSection } from './McpSection';
 import { releaseMcpPermissionIfOff, requestMcpPermission, sendControl } from './mcpControl';
 import { hasNativeMessagingPermission } from '../shared/permissions';
@@ -545,33 +546,11 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
         ))}
       </fieldset>
       {heading('data', 'groupData')}
-      <fieldset class="setting-group">
-        <legend>{t('dataMoveSection')}</legend>
-        <p class="muted setting-desc"><Sentences text={t('dataMoveDesc')} /></p>
-        <div class="io">
-          <button onClick={() => downloadJson(exportData)}>{t('exportBtn')}</button>
-          <label class="file-btn">
-            {t('importBtn')}
-            <input
-              type="file"
-              accept="application/json,.json"
-              hidden
-              onChange={async (e) => {
-                const input = e.target as HTMLInputElement;
-                const file = input.files?.[0];
-                if (!file) return;
-                try {
-                  alert(t('importDone', await importData(JSON.parse(await file.text()))));
-                } catch {
-                  alert(t('importFail'));
-                }
-                input.value = '';
-                onChanged();
-              }}
-            />
-          </label>
-        </div>
-      </fieldset>
+      <BackupSection
+        onApplied={onApplied}
+        onChanged={onChanged}
+        onExportJson={() => downloadJson(exportData)}
+      />
       <McpSection reloadKey={cacheKey} />
       {heading('info', 'groupInfo')}
       <fieldset class="setting-group">

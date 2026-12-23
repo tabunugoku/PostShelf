@@ -1,4 +1,73 @@
 {
+  "backupFormat": {
+    "message": "備份格式"
+  },
+  "backupPortable": {
+    "message": "PostShelf 格式（建議）"
+  },
+  "backupInclude": {
+    "message": "要包含的資料"
+  },
+  "backupJsonInfo": {
+    "message": "JSON 格式只儲存圖片網址，不含圖片檔案和設定。還原時會與現有資料合併。"
+  },
+  "backupTitle": {
+    "message": "備份與還原"
+  },
+  "backupInfo": {
+    "message": "包含所有帳號的貼文和資料夾。檔案未加密。"
+  },
+  "backupMedia": {
+    "message": "貼文圖片與影片縮圖"
+  },
+  "backupAvatars": {
+    "message": "個人檔案相片"
+  },
+  "backupPrefs": {
+    "message": "顯示與分類設定"
+  },
+  "backupFetch": {
+    "message": "從 X 下載尚未儲存的圖片"
+  },
+  "backupCreate": {
+    "message": "建立備份"
+  },
+  "backupRestore": {
+    "message": "從備份還原"
+  },
+  "backupMerge": {
+    "message": "合併現有資料（檔案優先）"
+  },
+  "backupReplace": {
+    "message": "取代所有帳號的貼文與資料夾"
+  },
+  "backupConfirm": {
+    "message": "檔案中沒有的貼文和資料夾將被刪除。確定要取代嗎？"
+  },
+  "backupLocal": {
+    "message": "已儲存的圖片"
+  },
+  "backupMissing": {
+    "message": "未儲存的圖片"
+  },
+  "backupEstimate": {
+    "message": "預估大小"
+  },
+  "backupDone": {
+    "message": "已建立備份"
+  },
+  "backupError": {
+    "message": "無法完成操作。請檢查檔案、權限和可用空間。"
+  },
+  "backupCheck": {
+    "message": "檢查內容"
+  },
+  "backupBusy": {
+    "message": "處理中…"
+  },
+  "backupWarning": {
+    "message": "即使關閉快取，還原的圖片仍會儲存在此裝置上。"
+  },
   "showXSidebar": {
     "message": "在 X 側邊欄顯示 PostShelf"
   },

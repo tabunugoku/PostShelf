@@ -1,4 +1,73 @@
 {
+  "backupFormat": {
+    "message": "Formato de la copia de seguridad"
+  },
+  "backupPortable": {
+    "message": "PostShelf (recomendado)"
+  },
+  "backupInclude": {
+    "message": "Datos que se incluirán"
+  },
+  "backupJsonInfo": {
+    "message": "El formato JSON solo guarda las URL de las imágenes. No incluye los archivos de imagen ni la configuración. Al restaurar, los datos se combinan con los existentes."
+  },
+  "backupTitle": {
+    "message": "Copia de seguridad y restauración"
+  },
+  "backupInfo": {
+    "message": "Incluye las publicaciones y carpetas de todas las cuentas. El archivo no se cifra."
+  },
+  "backupMedia": {
+    "message": "Imágenes y miniaturas de vídeos"
+  },
+  "backupAvatars": {
+    "message": "Fotos de perfil"
+  },
+  "backupPrefs": {
+    "message": "Preferencias de visualización y clasificación"
+  },
+  "backupFetch": {
+    "message": "Descargar de X las imágenes que faltan"
+  },
+  "backupCreate": {
+    "message": "Crear copia de seguridad"
+  },
+  "backupRestore": {
+    "message": "Restaurar copia de seguridad"
+  },
+  "backupMerge": {
+    "message": "Combinar con los datos existentes (priorizar el archivo)"
+  },
+  "backupReplace": {
+    "message": "Reemplazar publicaciones y carpetas de todas las cuentas"
+  },
+  "backupConfirm": {
+    "message": "Se eliminarán las publicaciones y carpetas que no estén en el archivo. ¿Continuar?"
+  },
+  "backupLocal": {
+    "message": "Imágenes guardadas"
+  },
+  "backupMissing": {
+    "message": "Imágenes que faltan"
+  },
+  "backupEstimate": {
+    "message": "Tamaño estimado"
+  },
+  "backupDone": {
+    "message": "Copia de seguridad creada"
+  },
+  "backupError": {
+    "message": "No se pudo completar. Comprueba el archivo, los permisos y el espacio libre."
+  },
+  "backupCheck": {
+    "message": "Revisar contenido"
+  },
+  "backupBusy": {
+    "message": "Procesando…"
+  },
+  "backupWarning": {
+    "message": "Las imágenes restauradas se guardan en este dispositivo aunque la caché esté desactivada."
+  },
   "showXSidebar": {
     "message": "Mostrar PostShelf en la barra lateral de X"
   },

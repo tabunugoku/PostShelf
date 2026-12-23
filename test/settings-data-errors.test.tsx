@@ -68,6 +68,7 @@ describe('v69-B: 設定画面の初期化・全削除・書き出しの失敗が
 
   it('書き出しが失敗すると保存のエラーが出て、ダウンロードは始まらない', async () => {
     vi.spyOn(chrome.storage.local, 'get').mockRejectedValue(Error('storage'));
+    await act(() => document.querySelector<HTMLInputElement>('input[value="json"]')!.click());
     await click(btn(t('exportBtn')));
     expect(band()!.textContent).toBe(t('errorStorage'));
     expect(createObjectURL).not.toHaveBeenCalled();
@@ -75,6 +76,7 @@ describe('v69-B: 設定画面の初期化・全削除・書き出しの失敗が
   });
 
   it('書き出しが成功するとファイルを保存する', async () => {
+    await act(() => document.querySelector<HTMLInputElement>('input[value="json"]')!.click());
     await click(btn(t('exportBtn')));
     expect(band()).toBeNull();
     expect(createObjectURL).toHaveBeenCalledTimes(1);

@@ -28,7 +28,8 @@ import {
   setCacheCleanupNeeded,
   type ImageCacheSettings,
 } from './settings';
-import { deleteAccountData, deleteAllData, getBookmarkOf, listAllBookmarks, listAllTweetIds } from './storage';
+import { deleteAccountData, deleteAllData, exportData, getBookmarkOf, listAllBookmarks, listAllTweetIds } from './storage';
+import { cleanRestored, deleteWithImages, imageKey, restoredIndex } from './restoredImages';
 import { hasImagePermission } from './permissions';
 
 export interface CacheDeps {
@@ -196,10 +197,21 @@ export interface CacheResult {
 }
 
 /** まだキャッシュに無く、失敗が上限に達していない対象 */
-export async function missingTargets(store: ImageStore, b: Bookmark, cfg: ImageCacheSettings, have?: Set<string>, failures?: Record<string, number>): Promise<Target[]> {
+export async function missingTargets(
+  store: ImageStore,
+  b: Bookmark,
+  cfg: ImageCacheSettings,
+  have?: Set<string>,
+  failures?: Record<string, number>,
+  restored?: ReadonlyMap<string, string>,
+): Promise<Target[]> {
   const h = have ?? new Set((await store.list()).map((m) => `${m.tweetId}/${m.name}`));
   const f = failures ?? (await getCacheFailures());
-  return targetsOf(b.snapshot, cfg.quality).filter((t) => !h.has(`${b.tweetId}/${t.name}`) && (f[`${b.tweetId}/${t.name}`] ?? 0) < MAX_FETCH_FAILURES);
+  const local = restored ?? await restoredIndex();
+  return targetsOf(b.snapshot, cfg.quality).filter((t) => {
+    const key = `${b.tweetId}/${t.name}`;
+    return !h.has(key) && !local.has(imageKey(t.url)) && (f[key] ?? 0) < MAX_FETCH_FAILURES;
+  });
 }
 
 async function cacheOne(
@@ -306,7 +318,10 @@ async function cacheMissingNow(
   const room: RoomTracker = { bytes: usageOf(list).bytes };
   const failures = await getCacheFailures();
   const plan: { b: Bookmark; t: Target }[] = [];
-  for (const b of [...bookmarks].sort((x, y) => y.savedAt - x.savedAt)) for (const t of await missingTargets(store, b, cfg, have, failures)) plan.push({ b, t });
+  const restored = await restoredIndex();
+  for (const b of [...bookmarks].sort((x, y) => y.savedAt - x.savedAt)) {
+    for (const t of await missingTargets(store, b, cfg, have, failures, restored)) plan.push({ b, t });
+  }
   const r: CacheResult = { cached: 0, failed: 0, skipped: 0, full: false, blocked: false };
   let done = 0;
   opts.onProgress?.({ done, total: plan.length });
@@ -350,6 +365,7 @@ async function removeOrphans(store: ImageStore, cached: Set<string>, live: Set<s
  */
 export async function afterPostsRemoved(): Promise<boolean> {
   try {
+    await cleanRestored(exportData);
     const s = await getSettings();
     // 保存済みの ID は、キャッシュに画像があるときだけ、キーの一覧から作る (ポストの値は読まない)
     let live: Promise<Set<string>> | undefined;
@@ -394,9 +410,9 @@ export async function clearAllCaches(): Promise<boolean> {
 
 /** 「すべてのデータを削除」: データとキャッシュの両方を消す。キャッシュが消せなくてもデータの削除は成功。キャッシュが消えたかを返す */
 export async function deleteAllDataAndCache(): Promise<boolean> {
-  await deleteAllData();
+  const cleared = await deleteWithImages(deleteAllData);
   await clearFullTextTries().catch(() => {});
-  return clearAllCaches();
+  return (await clearAllCaches()) && cleared;
 }
 
 /** アカウントのデータを削除し、どのアカウントにも無くなったポストの画像を消す */

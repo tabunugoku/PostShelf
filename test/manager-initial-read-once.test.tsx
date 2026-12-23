@@ -5,6 +5,7 @@ import { act } from 'preact/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../src/manager/App';
 import * as storage from '../src/shared/storage';
+import * as restored from '../src/shared/restoredImages';
 import { installChromeMock, installPanelMock } from './chrome-mock';
 import { DEFAULT_SETTINGS } from '../src/shared/settings';
 import { t } from '../src/shared/strings';
@@ -47,7 +48,7 @@ it.each([
   ['tab', 'sample_missing', 'me', 'me', ['1', '2']],
   ['tab', '', null, 'sample_other', ['3']],
   ['sidepanel', '', 'sample_empty', 'sample_empty', []],
-] as const)('初期表示で全件を各1回読み、選択と件数を保つ: %s / %s / %s', async (
+] as const)('初期表示で選択したアカウントの投稿だけを読み、件数を保つ: %s / %s / %s', async (
   surface, manual, last, expectedAccount, expectedIds,
 ) => {
   if (surface === 'sidepanel') installPanelMock();
@@ -68,7 +69,8 @@ it.each([
   const names = [...document.querySelectorAll('.side .fr-name')].map((el) => el.textContent);
   if (expectedAccount !== 'sample_empty') expect(names).toContain(expectedAccount + 'の棚');
   expect(names).not.toContain((expectedAccount === 'me' ? 'sample_other' : 'me') + 'の棚');
-  expect(reads('bm:me:1')).toBe(1);
+  expect(reads('bm:me:1')).toBe(expectedAccount === 'me' ? 1 : 0);
+  expect(reads('bm:sample_other:3')).toBe(expectedAccount === 'sample_other' ? 1 : 0);
   expect(reads('folders')).toBe(2);
   await act(() => void document.querySelector<HTMLButtonElement>('.acct-btn')!.click());
   await flush();
@@ -91,12 +93,53 @@ it('共有した初期データは各アカウントの従来の一覧・木の�
     storage.setAccountScope(id);
     const expected = await storage.listBookmarksWithAccounts();
     expect(initial.accounts).toEqual(expected.accounts);
-    expect(initial.forAccount(id)).toEqual({ bookmarks: expected.bookmarks, folders: await storage.listFolders() });
+    expect(await initial.forAccount(id)).toEqual({ bookmarks: expected.bookmarks, folders: await storage.listFolders() });
   }
-  const get = vi.spyOn(chrome.storage.local, 'get');
-  initial.forAccount('me');
-  initial.forAccount('sample_other');
-  expect(get).not.toHaveBeenCalled();
+});
+
+it('復元画像の索引を待つ間も本文を表示し、プロフィール画像を外部に要求しない', async () => {
+  const avatar = 'https://pbs.twimg.com/profile_images/1/sample.png';
+  data['bm:me:1'].snapshot.avatar = avatar;
+  let release!: () => void;
+  vi.spyOn(restored, 'restoredIndex').mockImplementationOnce(() => new Promise((resolve) => {
+    release = () => resolve(new Map());
+  }));
+  await act(() => void render(<App />, document.getElementById('app')!));
+  await flush();
+  expect(document.querySelector('[data-row="1"]')).toBeTruthy();
+  expect(document.querySelector('img[src="' + avatar + '"]')).toBeNull();
+  await act(async () => release());
+  await flush();
+  expect(document.querySelector('img[src="' + avatar + '"]')).toBeTruthy();
+});
+
+it('本文の初回読み出し中に切り替わったアカウントを古い一覧で上書きしない', async () => {
+  const load = storage.loadManagerData;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let started = false;
+  vi.spyOn(storage, 'loadManagerData').mockImplementationOnce(async () => {
+    const initial = await load();
+    return {
+      ...initial,
+      forAccount: async (id) => {
+        started = true;
+        await gate;
+        return initial.forAccount(id);
+      },
+    };
+  });
+  await act(() => void render(<App />, document.getElementById('app')!));
+  await vi.waitFor(() => expect(started).toBe(true));
+  await act(async () => {
+    await chrome.storage.local.set({ lastSeenAccount: data.accounts.sample_other });
+  });
+  await flush();
+  await act(async () => release());
+  await flush();
+  expect(document.querySelector('.acct-btn')?.textContent).toContain('@sample_other');
+  expect(document.querySelector('[data-row="3"]')).toBeTruthy();
+  expect(document.querySelector('[data-row="1"]')).toBeNull();
 });
 
 it('初期読み込み中の変更通知があれば最新データで最初の一覧を表示する', async () => {

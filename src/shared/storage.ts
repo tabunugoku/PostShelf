@@ -29,7 +29,7 @@ import {
   type Snapshot,
 } from './models';
 import { t } from './strings';
-import { getSettings, updateSettings, withSettingsLock } from './settings';
+import { getSettings, updateSettings, withPortableSettings, withSettingsLock } from './settings';
 import {
   ancestors,
   canParent,
@@ -65,6 +65,22 @@ const KEY_ASSIGN_REMAP = 'assignAccountRemap';
 const KEY_GEN_MAP = 'bookmarkGenMap';
 /** 全データ削除や世代表の圧縮時に増やす全体世代番号 */
 const KEY_GEN_EPOCH = 'bookmarkGenEpoch';
+const KEY_IMAGES = 'restoredImageIndex';
+
+/** 画像の参照表の切り替えは、ポストと同じ書き込みで確定する。 */
+export function restoredImageVersion(): Promise<string> {
+  return read(KEY_IMAGES, '');
+}
+
+/** 別の管理画面が一括復元したときだけ画像の参照表を読み直す。 */
+export function onImagesRestored(callback: () => void) {
+  const events = chrome.storage.onChanged;
+  const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+    if (area === 'local' && KEY_IMAGES in changes) callback();
+  };
+  events?.addListener(listener);
+  return () => events?.removeListener(listener);
+}
 const GEN_MAP_MAX_KEYS = 5_000;
 export const SCHEMA_VERSION = 3;
 
@@ -1666,12 +1682,91 @@ function validAccount(a: any): a is Account {
   return a && isStr(a.id) && a.id !== '' && isStr(a.handle) && typeof a.lastSeenAt === 'number';
 }
 
+/** 通常の JSON 取り込みでは読み飛ばす行や、同じ保存キーへの上書きがあれば復元を中止する。 */
+export function validatePortableData(input: unknown): ExportData {
+  const data = input as Partial<ExportData> | null;
+  const invalid = () => new StorageError(t('errInvalidImport'));
+  if (!data || data.app !== 'PostShelf' || data.version !== 2 || !Number.isFinite(data.exportedAt)
+    || !Array.isArray(data.accounts) || !Array.isArray(data.folders) || !Array.isArray(data.bookmarks)) {
+    throw invalid();
+  }
+  // アカウントの記録が無い所属先 (旧版の unknown など) も書き出しに含まれる。
+  const owner = (value: unknown) => {
+    if (!isStr(value)) throw invalid();
+    const id = accountIdOf(value);
+    if (!id || id === '__proto__' || id.includes(':') || id.includes('\0')) throw invalid();
+    return id;
+  };
+  const seen = new Set<string>();
+  const unique = (key: string) => {
+    if (seen.has(key)) throw invalid();
+    seen.add(key);
+  };
+  for (const a of data.accounts) {
+    if (!validAccount(a) || !a.handle.trim() || !Number.isFinite(a.lastSeenAt)
+      || (a.displayName !== undefined && !isStr(a.displayName))
+      || (a.avatar !== undefined && !isXImageUrl(a.avatar))) throw invalid();
+    const id = owner(a.id);
+    if (id === UNKNOWN_ACCOUNT_ID) throw invalid();
+    unique(id);
+  }
+  seen.clear();
+  for (const f of data.folders) {
+    if (!validFolder(f) || !f.id.trim() || !Number.isFinite(f.order)
+      || (f.parentId !== undefined && !isStr(f.parentId))) throw invalid();
+    unique(bookmarkKey(owner(f.accountId), f.id));
+  }
+  seen.clear();
+  for (const b of data.bookmarks) {
+    if (!validBookmark(b) || !b.tweetId.trim() || !Number.isFinite(b.savedAt)
+      || (b.archived !== undefined && typeof b.archived !== 'boolean')) throw invalid();
+    if (b.snapshot.quote !== undefined && !cleanQuote(b.snapshot.quote)) throw invalid();
+    for (const s of [b.snapshot, b.snapshot.quote]) {
+      if (!s) continue;
+      if (!s.media.every(isXImageUrl) || (s.avatar !== undefined && !isXImageUrl(s.avatar))
+        || (s.videoPoster !== undefined && !isXImageUrl(s.videoPoster))) throw invalid();
+    }
+    unique(bookmarkKey(owner(b.accountId), b.tweetId));
+  }
+  return data as ExportData;
+}
+
+/** 復元対象だけを退避する。設定など、別の処理が同時に書いたキーは巻き戻さない。 */
+async function writePortableChanges(items: Record<string, unknown>, removed: string[]): Promise<void> {
+  const keys = Object.keys(items);
+  const previous = await chrome.storage.local.get([...keys, ...removed]);
+  const added = keys.filter((key) => !Object.hasOwn(previous, key));
+  try {
+    await chrome.storage.local.set(items);
+    if (removed.length) await chrome.storage.local.remove(removed);
+  } catch (error) {
+    try {
+      if (added.length) await chrome.storage.local.remove(added);
+    } finally {
+      await chrome.storage.local.set(previous);
+    }
+    throw error;
+  }
+}
+
+/** 全アカウントの書き出しを検証し、既存データに統合するか、丸ごと置き換える。 */
+export async function restorePortableData(data: ExportData, replace: boolean, prefs?: unknown, images?: string): Promise<number> {
+  // 書き込み待ちの間に呼び出し元が変更しても、検証した内容だけを取り込む。
+  const snapshot = validatePortableData(structuredClone(data));
+  return importRecords(snapshot, replace ? 'replace' : 'merge', prefs, images);
+}
+
 /**
  * JSON を検証してマージ取り込みする (同じアカウントの同 ID は上書き)。不正なら StorageError。
  * 新形式 (version 2) はアカウントごとに入る。旧形式 (version 1 / accountId なし) は 'unknown' に入る。
  */
 export function importData(json: unknown): Promise<number> {
+  return importRecords(json, 'json');
+}
+
+function importRecords(json: unknown, mode: 'json' | 'merge' | 'replace', prefs?: unknown, images?: string): Promise<number> {
   return serial(async () => {
+    const replace = mode === 'replace';
     const d = json as (Partial<ExportData> & { version?: number }) | null;
     if (!d || d.app !== 'PostShelf' || !Array.isArray(d.folders) || !Array.isArray(d.bookmarks) || (d.version !== undefined && d.version > 2)) {
       throw new StorageError(t('errInvalidImport'));
@@ -1690,9 +1785,9 @@ export function importData(json: unknown): Promise<number> {
       });
     // 空文字のフォルダ ID は、移行元と割当 ID の対応表を使って同一由来の再取り込みだけで再利用し、既存フォルダを上書きしない
     const [existingFolders, existingMap, provenance] = await Promise.all([
-      readAllFolders(),
-      readMap(),
-      read<Record<string, string>>(KEY_EMPTY_FOLDER_MAP, {}),
+      replace ? [] : readAllFolders(),
+      replace ? {} as BookmarkMap : readMap(),
+      replace ? {} as Record<string, string> : read<Record<string, string>>(KEY_EMPTY_FOLDER_MAP, {}),
     ]);
     // 出典印は空 ID フォルダの置き換えにだけ使う。全件の正規化 JSON と指紋は重いので、空 ID フォルダがあるときだけ作る
     // (無いときは replaceEmptyFolderIds が出典印を読まずに戻る)
@@ -1739,10 +1834,14 @@ export function importData(json: unknown): Promise<number> {
       const mineF = accountFolders.get(b.accountId) ?? [];
       curFolders.set(bookmarkKey(b.accountId, INBOX_ID), { id: INBOX_ID, name: '', icon: 'ti-star', order: mineF.reduce((m, f) => Math.max(m, f.order), -1) + 1, accountId: b.accountId });
     }
-    const [accounts, genState] = await Promise.all([
-      read<Record<string, Account>>(KEY_ACCOUNTS, {}),
+    const [storedAccounts, genState] = await Promise.all([
+      replace ? {} as Record<string, Account> : read<Record<string, Account>>(KEY_ACCOUNTS, {}),
       readGenState(),
     ]);
+    // 復元時は constructor などの名前でも継承したプロパティを既存のアカウントとみなさない。
+    const accounts: Record<string, Account> = mode === 'json'
+      ? storedAccounts
+      : Object.assign(Object.create(null), storedAccounts);
     const before = { ...existingMap };
     const map: BookmarkMap = existingReplaced.changed
       ? Object.fromEntries(Object.keys(existingMap).map((k, i) => [k, existingReplaced.bookmarks[i]]))
@@ -1771,14 +1870,34 @@ export function importData(json: unknown): Promise<number> {
         }
       }
     }
-    const remapExtra = await clearAssignWrittenExtra(overwrittenKeys);
-    await writeBookmarkChanges(before, map, {
+    const extra = {
       [KEY_FOLDERS]: [...curFolders.values()],
       [KEY_ACCOUNTS]: accounts,
       ...(provenanceChanged ? { [KEY_EMPTY_FOLDER_MAP]: importedReplaced.provenance } : {}),
       ...bumped.extra,
-      ...remapExtra,
-    });
+      ...await clearAssignWrittenExtra(overwrittenKeys),
+    };
+    if (mode === 'json') {
+      await writeBookmarkChanges(before, map, extra);
+    } else {
+      const items: Record<string, unknown> = { ...changedBookmarks(before, map), ...extra };
+      if (images) items[KEY_IMAGES] = images;
+      const removed: string[] = [];
+      if (replace) {
+        // 旧データの取り消しや、古い画面からの削除を復元後のポストに適用させない。
+        items[KEY_GEN_EPOCH] = genState.epoch + 1;
+        items[KEY_GEN_MAP] = {};
+        removed.push(KEY_ASSIGN_REMAP, KEY_EMPTY_FOLDER_MAP, KEY_LAST_ACCOUNT);
+        for (const key of await keysOf()) {
+          if (!Object.hasOwn(items, key)) removed.push(key);
+        }
+      }
+      if (prefs) {
+        await withPortableSettings(prefs, (settings) => writePortableChanges({ ...items, ...settings }, removed));
+      } else {
+        await writePortableChanges(items, removed);
+      }
+    }
     return bookmarks.length;
   });
 }
@@ -2537,21 +2656,23 @@ export async function listBookmarksWithAccounts(): Promise<{ bookmarks: Bookmark
   return { bookmarks: Object.values(map).filter((b) => b.accountId === activeScope), accounts };
 }
 
-/** 初期表示のアカウント選択と一覧で、全件とフォルダの読み込みを共有する。 */
+/** 初期表示では全アカウントの件数をキーから集計し、選択後にそのアカウントの本文だけを読む。 */
 export async function loadManagerData(): Promise<{
   accounts: AccountSummary[];
-  forAccount: (accountId: string) => { bookmarks: Bookmark[]; folders: Folder[] };
+  forAccount: (accountId: string) => Promise<{ bookmarks: Bookmark[]; folders: Folder[] }>;
 }> {
-  const [map, folders] = await Promise.all([readMap(), readAllFolders()]);
-  const bookmarks = Object.values(map);
-  const counts = new Map<string, number>();
-  for (const b of bookmarks) counts.set(b.accountId, (counts.get(b.accountId) ?? 0) + 1);
+  const [keys, folders] = await Promise.all([keysOf(), readAllFolders()]);
+  const accounts = await accountSummaries(await countByAccount(keys), folders);
   return {
-    accounts: await accountSummaries(counts, folders),
-    forAccount: (accountId) => ({
-      bookmarks: bookmarks.filter((b) => b.accountId === accountId),
-      folders: folderList(folders.filter((f) => f.accountId === accountId)),
-    }),
+    accounts,
+    forAccount: async (accountId) => {
+      const own = await exactKeysOf(keys, accountId);
+      const rows = own.length ? await chrome.storage.local.get<Record<string, Bookmark>>(own) : {};
+      return {
+        bookmarks: Object.values(rows).filter((b) => b.accountId === accountId),
+        folders: folderList(folders.filter((f) => f.accountId === accountId)),
+      };
+    },
   };
 }
 
@@ -2852,7 +2973,9 @@ export function deleteAllData(): Promise<void> {
       [KEY_GEN_EPOCH]: epoch + 1,
     });
     // 旧キー bookmarks も消す (残すと、次の起動で裏方が回収して、消したポストが戻る)
-    await chrome.storage.local.remove([...keys, KEY_LAST_ACCOUNT, KEY_BOOKMARKS, KEY_EMPTY_FOLDER_MAP, KEY_ASSIGN_REMAP, KEY_GEN_MAP]);
+    await chrome.storage.local.remove([
+      ...keys, KEY_LAST_ACCOUNT, KEY_BOOKMARKS, KEY_EMPTY_FOLDER_MAP, KEY_ASSIGN_REMAP, KEY_GEN_MAP, KEY_IMAGES,
+    ]);
   });
 }
 

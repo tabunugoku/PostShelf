@@ -95,6 +95,8 @@
 - `folders`・`accounts`・`lastSeenAccount`・設定・`collectRun` などのキーと形は変わらない
 
 ### エクスポート JSON
+
+画像付きの移行には [一括バックアップと復元](BACKUP.md) を使用。復元した画像は IndexedDB の `PostShelfRestored` に内容の SHA-256 をキーに保存する。URL とキーの対応表は世代ごとに保存し、ポストと同じ書き込みで `restoredImageIndex` を更新する。通常の画像キャッシュの容量制限・消去とは独立し、全データ削除時に消去する。
 保存スキーマが 3 になっても、書き出す JSON は `version: 2` のまま。`exportedAt` を除き、移行の前後で内容は変わらない。
 - `version: 2`: `{ app, version, exportedAt, accounts, folders, bookmarks }` (全アカウント分。フォルダとブックマークに `accountId`)
 - `version: 1` (v9 より前) または `version` なし: インポートすると `unknown` に入る

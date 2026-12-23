@@ -337,6 +337,35 @@ export function updateRecentFolders(used: string[]): Promise<void> {
   return run;
 }
 
+/** 端末固有の許可や通信設定を移行しない。復元時も同じ許可リストを通す。 */
+export function portableSettings(raw: unknown) {
+  const s = normalizeSettings(raw);
+  return {
+    showXSidebar: s.showXSidebar,
+    language: s.language,
+    buttonMode: s.buttonMode,
+    actionMode: s.actionMode,
+    managerMode: s.managerMode,
+    viewMode: s.viewMode,
+    sortKey: s.sortKey,
+    lastFolderId: s.lastFolderId,
+    showInAncestors: s.showInAncestors,
+    sidebarWidth: s.sidebarWidth,
+    folderTreeCollapsed: s.folderTreeCollapsed,
+    triageMulti: s.triageMulti,
+    triageKeyMode: s.triageKeyMode,
+    triageKeyFolders: s.triageKeyFolders,
+  };
+}
+
+/** 保存データと同じ書き込みで設定を復元する。変更対象外の設定は移行先の値を維持する。 */
+export function withPortableSettings(raw: unknown, write: (items: Record<string, unknown>) => Promise<void>) {
+  return withSettingsLock(async () => {
+    const current = await getSettings();
+    await write({ [KEY]: { ...current, ...portableSettings(raw) } });
+  });
+}
+
 export function updateSettings(patch: Partial<Settings>): Promise<Settings> {
   return updateSettingsIf(patch, async () => true).then((s) => s as Settings);
 }

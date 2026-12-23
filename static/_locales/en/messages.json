@@ -1,4 +1,73 @@
 {
+  "backupFormat": {
+    "message": "Backup format"
+  },
+  "backupPortable": {
+    "message": "PostShelf (recommended)"
+  },
+  "backupInclude": {
+    "message": "Data to include"
+  },
+  "backupJsonInfo": {
+    "message": "JSON saves image URLs only. Image files and settings are excluded. Restoring merges the data with your existing data."
+  },
+  "backupTitle": {
+    "message": "Backup and restore"
+  },
+  "backupInfo": {
+    "message": "Includes posts and folders from all accounts. The file is not encrypted."
+  },
+  "backupMedia": {
+    "message": "Post images and video thumbnails"
+  },
+  "backupAvatars": {
+    "message": "Profile pictures"
+  },
+  "backupPrefs": {
+    "message": "Display and sorting preferences"
+  },
+  "backupFetch": {
+    "message": "Download missing images from X"
+  },
+  "backupCreate": {
+    "message": "Create backup"
+  },
+  "backupRestore": {
+    "message": "Restore from backup"
+  },
+  "backupMerge": {
+    "message": "Merge with existing data (file takes priority)"
+  },
+  "backupReplace": {
+    "message": "Replace posts and folders for all accounts"
+  },
+  "backupConfirm": {
+    "message": "Posts and folders missing from the file will be deleted. Replace them?"
+  },
+  "backupLocal": {
+    "message": "Saved images"
+  },
+  "backupMissing": {
+    "message": "Missing images"
+  },
+  "backupEstimate": {
+    "message": "Estimated size"
+  },
+  "backupDone": {
+    "message": "Backup created"
+  },
+  "backupError": {
+    "message": "Could not finish. Check the file, permissions and free space."
+  },
+  "backupCheck": {
+    "message": "Review contents"
+  },
+  "backupBusy": {
+    "message": "Working…"
+  },
+  "backupWarning": {
+    "message": "Restored images stay on this device even when caching is off."
+  },
   "showXSidebar": {
     "message": "Show PostShelf in the X sidebar"
   },

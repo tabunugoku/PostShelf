@@ -71,7 +71,7 @@ import { MIME_FOLDER, MIME_POSTS, moveBefore, pruneSelection, rangeIds } from '.
 import { Confirm, Dropdown, FolderPickerHost, InfoDialog, SortMenu, Toast } from './ui';
 import { Card, type RowHandlers } from './Cards';
 import { BulkMenu, bulkFolderToast } from './BulkMenu';
-import { refreshCacheView } from './cacheView';
+import { refreshCacheView, watchRestoredImages } from './cacheView';
 import { afterPostsRemoved, deleteAccountDataAndCache } from '../shared/cacheops';
 import { ImageViewer, VideoGuide } from './Viewer';
 import { AccountSwitcher, AssignDialog, resolveViewAccount } from './Accounts';
@@ -320,43 +320,61 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
     }
   };
   const loadHint = async () => {
-    const h = await getImportHint(viewRef.current);
+    const accountId = viewRef.current;
+    const h = await getImportHint(accountId);
+    if (accountId !== viewRef.current) return;
     setPending(h.pending);
     setBannerOn(shouldShowImportHint(h));
   };
   useLayoutEffect(() => {
     const entry = takeEntryHash(); // ポップアップからの入口 (#inbox / #q=…)。読んだらハッシュを消す。lastFolderId より優先する
+    let initializing = true;
+    let lastChanged = false;
     void (async () => {
       const seq = reloadSeq.current;
       const ver = currentVersion();
-      const [s, last, initial, previous] = await Promise.all([
-        getSettings().then(async (settings) => {
+      const initialSettings = getSettings();
+      void refreshCacheView(initialSettings);
+      const initialData = loadManagerData();
+      const accountData = Promise.all([initialSettings, getLastSeenAccount(), initialData]).then(
+        async ([settings, last, initial]) => {
+          const id = resolveViewAccount(settings.viewAccount, last, initial.accounts);
+          const data = await initial.forAccount(id);
+          return { id, last, data, accounts: initial.accounts };
+        },
+      );
+      const [s, { id, last, data, accounts }, previous] = await Promise.all([
+        initialSettings.then(async (settings) => {
           await changeLanguage(settings.language);
           return settings;
         }),
-        getLastSeenAccount(),
-        loadManagerData(),
+        accountData,
         noteRunVersion(ver),
-        refreshCacheView(),
       ]);
-      lastRef.current = last;
-      setLastSeen(last);
+      // 本文を待つ間の切り替えを初回の読み出し結果で巻き戻さない。
+      let latest = last;
+      while (lastChanged) {
+        lastChanged = false;
+        latest = await getLastSeenAccount();
+      }
+      initializing = false;
+      lastRef.current = latest;
+      setLastSeen(latest);
       setAutoCfg(s.autoCollect);
       setShowInAncestors(s.showInAncestors);
       setCollapsed(new Set(s.folderTreeCollapsed));
-      applyView(resolveViewAccount(s.viewAccount, last, initial.accounts));
-      if (seq === reloadSeq.current) {
-        const data = initial.forAccount(viewRef.current);
+      const active = resolveViewAccount(s.viewAccount, latest, accounts);
+      applyView(active);
+      if (id === active && seq === reloadSeq.current) {
         setFolders((prev) => reuseFolders(prev, data.folders));
         setBookmarks((prev) => reuseBookmarks(prev, data.bookmarks));
         setDataReadVersion((version) => version + 1);
-        setAccounts(initial.accounts);
+        setAccounts(accounts);
       } else {
         // 初期読み込み中に保存の変更通知があれば、古い一覧を使わず通常どおり読み直す。
         await reload();
       }
-      if (onOverlayClose) void loadHint().catch(() => reportStorageError());
-      else await loadHint();
+      void loadHint().catch(() => reportStorageError());
       if (previous) setUpdated(ver);
       if (entry?.triage) setTriageWanted(true);
       setCurrent(entry?.inbox ? INBOX_ID : entry?.q !== undefined ? ALL_FOLDER_ID : s.lastFolderId);
@@ -368,6 +386,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
       setSort(s.sortKey);
       setReady(true);
     })().catch(() => {
+      initializing = false;
       reportStorageError(); // 読み込めなかったことを画面に出す (空の画面のままにしない)
       setReady(true);
     });
@@ -395,6 +414,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
     window.addEventListener('hashchange', onHash);
     // 別タブ (x.com) での保存・取り込み・アカウント切替も反映
     const offs = [
+      watchRestoredImages(),
       () => window.removeEventListener('hashchange', onHash),
       onSettingsChanged((c) => {
         void changeLanguage(c.language);
@@ -418,7 +438,8 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
       onLastSeenAccountChanged(() => {
         // 同じアカウントの定期通知でも、従来の全件読み直しと同じく七日の境目を進める。
         setRecentVersion((version) => version + 1);
-        void onLastSeen();
+        if (initializing) lastChanged = true;
+        else void onLastSeen();
       }),
     ];
     return () => {

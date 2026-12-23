@@ -1,4 +1,73 @@
 {
+  "backupFormat": {
+    "message": "Formato do backup"
+  },
+  "backupPortable": {
+    "message": "PostShelf (recomendado)"
+  },
+  "backupInclude": {
+    "message": "Dados a incluir"
+  },
+  "backupJsonInfo": {
+    "message": "O formato JSON salva apenas os URLs das imagens. Os arquivos de imagem e as configurações ficam de fora. Na restauração, os dados são mesclados com os existentes."
+  },
+  "backupTitle": {
+    "message": "Backup e restauração"
+  },
+  "backupInfo": {
+    "message": "Inclui posts e pastas de todas as contas. O arquivo não é criptografado."
+  },
+  "backupMedia": {
+    "message": "Imagens e miniaturas de vídeos"
+  },
+  "backupAvatars": {
+    "message": "Fotos de perfil"
+  },
+  "backupPrefs": {
+    "message": "Preferências de exibição e classificação"
+  },
+  "backupFetch": {
+    "message": "Baixar do X as imagens que faltam"
+  },
+  "backupCreate": {
+    "message": "Criar backup"
+  },
+  "backupRestore": {
+    "message": "Restaurar backup"
+  },
+  "backupMerge": {
+    "message": "Mesclar com os dados existentes (priorizar o arquivo)"
+  },
+  "backupReplace": {
+    "message": "Substituir posts e pastas de todas as contas"
+  },
+  "backupConfirm": {
+    "message": "Posts e pastas ausentes do arquivo serão excluídos. Substituir?"
+  },
+  "backupLocal": {
+    "message": "Imagens salvas"
+  },
+  "backupMissing": {
+    "message": "Imagens ausentes"
+  },
+  "backupEstimate": {
+    "message": "Tamanho estimado"
+  },
+  "backupDone": {
+    "message": "Backup criado"
+  },
+  "backupError": {
+    "message": "Não foi possível concluir. Verifique o arquivo, as permissões e o espaço livre."
+  },
+  "backupCheck": {
+    "message": "Ver conteúdo"
+  },
+  "backupBusy": {
+    "message": "Processando…"
+  },
+  "backupWarning": {
+    "message": "As imagens restauradas ficam no dispositivo mesmo com o cache desativado."
+  },
   "showXSidebar": {
     "message": "Mostrar PostShelf na barra lateral do X"
   },
