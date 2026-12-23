@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { type BackupOptions, inspectBackup, planBackup, restoreBackup, type Transfer, writeBackup } from '../shared/backup';
+import {
+  type BackupOptions, BackupPreviewError, inspectBackup, planBackup, restoreBackup, type Transfer, writeBackup,
+} from '../shared/backup';
 import { hasImagePermission, requestImagePermission } from '../shared/permissions';
 import { t } from '../shared/strings';
 import { notifyCacheChanged, refreshCacheView } from './cacheView';
@@ -86,7 +88,9 @@ export function BackupSection({ onApplied }: { onApplied: () => void }) {
         committing: () => setCommitting(true),
       });
     } catch (error) {
-      if (!signal.aborted && (error as Error)?.name !== 'AbortError') setMessage(t('backupError'));
+      if (!signal.aborted && (error as Error)?.name !== 'AbortError') {
+        setMessage(t('backupError') + (error instanceof BackupPreviewError ? ' [' + error.message + ']' : ''));
+      }
     } finally {
       current.current = undefined;
       setBusy(false);

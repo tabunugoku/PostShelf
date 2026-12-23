@@ -1,6 +1,6 @@
 import { openStore } from './cacheops';
 import type { ImageStore } from './imagecache';
-import { isTwimgUrl, withImageSize } from './media';
+import { isTwimgUrl, isXImageUrl, withImageSize } from './media';
 import { hasImagePermission } from './permissions';
 import { PortableZip, readPortableZip } from './portableZip';
 import {
@@ -54,10 +54,34 @@ async function raster(blob: Blob) {
   return blob.slice(0, blob.size, type);
 }
 
+// 保存時に空文字や一時 URL が入った旧データもある。書き出し用のコピーだけを整え、
+// ファイルからの復元では従来どおり厳密に検証する。
+function prepareImages(data: ExportData) {
+  const originals = new Map<string[], string[]>();
+  for (const account of data.accounts) {
+    if (!isXImageUrl(account.avatar)) delete account.avatar;
+  }
+  for (const { snapshot } of data.bookmarks) {
+    for (const s of [snapshot, snapshot?.quote]) {
+      if (!s) continue;
+      if (!isXImageUrl(s.avatar)) delete s.avatar;
+      if (!isXImageUrl(s.videoPoster)) delete s.videoPoster;
+      if (Array.isArray(s.media) && s.media.some((url) => !isXImageUrl(url))) {
+        const original = s.media;
+        s.media = original.filter(isXImageUrl);
+        // キャッシュのファイル名は除外前の画像の位置に対応する。
+        originals.set(s.media, original);
+      }
+    }
+  }
+  return originals;
+}
+
 function sources(
   data: ExportData,
   options: Pick<BackupOptions, 'avatars' | 'media'>,
   stores?: Map<string, { store: ImageStore; size: number }>,
+  originals?: Map<string[], string[]>,
 ) {
   const all = new Map<string, Source>();
   const add = (url: string | undefined, avatar: boolean, tweetId?: string, name?: string) => {
@@ -77,20 +101,39 @@ function sources(
       if (options.avatars) add(s.avatar, true);
       if (!options.media) continue;
       const id = s === b.snapshot ? b.tweetId : undefined;
-      s.media.forEach((url, i) => add(url, false, id, String(i + 1)));
+      const media = originals?.get(s.media) ?? s.media;
+      media.forEach((url, i) => {
+        if (isXImageUrl(url)) add(url, false, id, String(i + 1));
+      });
       add(s.videoPoster, false, id, 'video-thumb');
     }
   }
   return all;
 }
 
+/** 本文や URL を含めず、確認が止まった処理を識別する。 */
+export class BackupPreviewError extends Error {}
+
+async function step<T>(code: string, read: () => T): Promise<Awaited<T>> {
+  try {
+    return await read();
+  } catch (cause) {
+    throw new BackupPreviewError(code, { cause });
+  }
+}
+
 /** 両方のキャッシュと復元済みの画像を調べる。未取得分のサイズは概算。 */
 export async function planBackup(options: BackupOptions) {
-  const [data, settings, restored] = await Promise.all([exportData(), getSettings(), restoredIndex()]);
-  validatePortableData(data);
+  const [data, settings, restored] = await Promise.all([
+    step('B01', exportData), step('B02', getSettings), step('B03', restoredIndex),
+  ]);
+  const originals = await step('B04', () => prepareImages(data));
+  await step('B05', () => validatePortableData(data));
   const posts = json(data);
   const prefs = options.settings ? json(portableSettings(settings)) : undefined;
-  check(posts.size <= 256 * 1024 * 1024 && (!prefs || prefs.size <= 4 * 1024 * 1024));
+  if (posts.size > 256 * 1024 * 1024 || (prefs && prefs.size > 4 * 1024 * 1024)) {
+    throw new BackupPreviewError('B06');
+  }
   const stores = new Map<string, { store: ImageStore; size: number }>();
   if (options.media) {
     const backends = settings.imageCache.backend === 'dir' ? ['dir', 'idb'] as const : ['idb', 'dir'] as const;
@@ -104,7 +147,7 @@ export async function planBackup(options: BackupOptions) {
       }
     }
   }
-  const entries = sources(data, options, stores);
+  const entries = sources(data, options, stores, originals);
   let bytes = posts.size + (prefs?.size ?? 0);
   let saved = 0;
   for (const [key, entry] of entries) {

@@ -54,6 +54,31 @@ async function make(download = false) {
   return { plan, file: new Blob(parts), result };
 }
 
+it('空のアイコンと一時 URL があっても元の画像番号でキャッシュを引き、保存元を変更しない', async () => {
+  const [post] = (await exportData()).bookmarks;
+  post.snapshot.avatar = '';
+  post.snapshot.media = ['blob:https://x.com/sample', photo];
+  post.snapshot.quote!.videoPoster = 'https://example.invalid/image';
+  await chrome.storage.local.set({ 'bm:me:11': post });
+  await new IdbStore().put('11', '2', img);
+  const { file, result } = await make(true);
+  const { data } = await inspectBackup(file);
+  expect(result.saved).toBe(1);
+  expect(fetch).not.toHaveBeenCalled();
+  const snapshot = data.bookmarks[0].snapshot;
+  expect(snapshot.media).toEqual([photo]);
+  expect(snapshot.avatar).toBeUndefined();
+  expect(snapshot.quote).toMatchObject({ text: '引用文' });
+  expect(snapshot.quote?.videoPoster).toBeUndefined();
+  expect((await exportData()).bookmarks[0]).toEqual(post);
+});
+
+it('必須項目が破損したポストは読み飛ばさず、確認時に識別コードを返す', async () => {
+  const [post] = (await exportData()).bookmarks;
+  await chrome.storage.local.set({ 'bm:me:11': { ...post, tweetId: '' } });
+  await expect(planBackup(opts)).rejects.toThrow('B05');
+});
+
 it('キャッシュがオフでも以前の画像を使い、復元後の再書き出しにも通信しない', async () => {
   await new IdbStore().put('11', '1', img);
   const { plan, file } = await make();
