@@ -9,29 +9,16 @@ import {
   type SavePost,
 } from '../../src/shared/library';
 import { COLORS, FOLDER_ICON, ICONS, INBOX_ID, type Bookmark, type Folder } from '../../src/shared/libraryModels';
+import { resolveHandle } from './accounts';
+import { transaction } from './transaction.mjs';
 import { APPLICATION_ID, SCHEMA, VERSION } from './schema.mjs';
-
-function transaction<T>(db: DatabaseSync, write: () => T): T {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const value = write();
-    db.exec('COMMIT');
-    return value;
-  } catch (error) {
-    try {
-      if (db.isTransaction) db.exec('ROLLBACK');
-    } catch (rollbackError) {
-      throw new AggregateError([error, rollbackError], String(error), { cause: error });
-    }
-    throw error;
-  }
-}
 
 function initialize(db: DatabaseSync) {
   transaction(db, () => {
     const id = db.prepare('PRAGMA application_id').get()?.application_id;
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
     if (id === APPLICATION_ID && version === VERSION) return;
+    if (id === APPLICATION_ID && version === 2) throw new Error('MIGRATION_REQUIRED');
     // 移行手順がない版や他のアプリの DB を初期化しない。
     if (id !== 0 || version !== 0 || db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get()) {
       throw new Error('UNSUPPORTED_DATABASE');
@@ -52,10 +39,22 @@ function readFolders(db: DatabaseSync, account: string): Folder[] {
     .all(account).map((row) => JSON.parse(String(row.data)));
 }
 
+// 所属は正規化した表だけを正本とし、操作結果は応答時点の配列を保つ。
+const SELECT_POSTS = `
+  SELECT p.data, (
+    SELECT json_group_array(m.folder ORDER BY m.position)
+    FROM memberships m WHERE m.account = p.account AND m.tweet = p.tweet
+  ) AS ids FROM posts p WHERE p.account = ?
+`;
+
+function toPost(row: Record<string, unknown>): Bookmark {
+  return { ...JSON.parse(String(row.data)), folderIds: JSON.parse(String(row.ids)) };
+}
+
 function readPost(db: DatabaseSync, account: string, tweet: string): Bookmark | undefined {
   checkId(tweet);
-  const row = db.prepare('SELECT data FROM posts WHERE account = ? AND tweet = ?').get(account, tweet);
-  return row && JSON.parse(String(row.data));
+  const row = db.prepare(SELECT_POSTS + ' AND p.tweet = ?').get(account, tweet);
+  return row && toPost(row);
 }
 
 function recordChange(db: DatabaseSync, account: string, kind: 'create' | 'save', target: string) {
@@ -97,10 +96,14 @@ function save(db: DatabaseSync, account: string, input: SavePost): Bookmark {
     const inbox = withInboxFolder(folders, account).at(-1)!;
     insertFolder(db, account, inbox);
   }
+  const { folderIds, ...data } = post;
   db.prepare(`
     INSERT INTO posts VALUES (?, ?, ?, 1, ?)
     ON CONFLICT(account, tweet) DO UPDATE SET data = excluded.data, revision = posts.revision + 1
-  `).run(account, post.tweetId, randomUUID(), JSON.stringify(post));
+  `).run(account, post.tweetId, randomUUID(), JSON.stringify(data));
+  db.prepare('DELETE FROM memberships WHERE account = ? AND tweet = ?').run(account, post.tweetId);
+  const insert = db.prepare('INSERT INTO memberships VALUES (?, ?, ?, ?)');
+  folderIds.forEach((folder, position) => insert.run(account, post.tweetId, folder, position));
   recordChange(db, account, 'save', post.tweetId);
   return post;
 }
@@ -185,6 +188,12 @@ export class SqliteLibrary {
       .all(account, after);
   }
 
+  /** 確認済みの対応がなければ保存先を開かない。 */
+  accountForHandle(handle: string): AccountLibrary | undefined {
+    const id = resolveHandle(this.db, handle);
+    return id === undefined ? undefined : this.account(id);
+  }
+
   /** ハンドル解決後の固定 ID で保存先を開く。 */
   account(account: string): AccountLibrary {
     checkId(account);
@@ -192,8 +201,7 @@ export class SqliteLibrary {
     return {
       folders: async () => readFolders(db, account),
       createFolder: async (input) => this.apply(account, randomUUID(), { kind: 'create', input }) as Folder,
-      posts: async () => db.prepare('SELECT data FROM posts WHERE account = ?')
-        .all(account).map((row) => JSON.parse(String(row.data))),
+      posts: async () => db.prepare(SELECT_POSTS).all(account).map(toPost),
       savedIds: async () => new Set(db.prepare('SELECT tweet FROM posts WHERE account = ?')
         .all(account).map((row) => String(row.tweet))),
       get: async (tweet) => readPost(db, account, tweet),

@@ -8,7 +8,7 @@ import { beforeEach, expect, it } from 'vitest';
 import { temporaryDatabaseCleanup, withCleanup } from '../server/cleanup.mjs';
 import { copyDatabase } from '../server/src/recovery';
 import { SqliteLibrary } from '../server/src/sqlite';
-import { SCHEMA } from '../server/src/schema.mjs';
+import { SCHEMA_V2 } from '../server/src/schema.mjs';
 
 const post = {
   tweetId: '101',
@@ -65,6 +65,7 @@ it('CLI で WAL の確定分を退避し、変更後も元の時点を別世代�
   const command = { kind: 'save' as const, input: { ...post, folderIds: [folder.id] } };
   const saved = db.apply('sample_a', 'first', command);
   await db.account('sample_b').save(post);
+  accounts('link', 'sample_a', '-', 'sample_port', '--confirm');
   const file = run('backup', source);
   const before = readFileSync(file);
   await db.account('sample_a').save({ ...post, snapshot: { ...post.snapshot, text: '後の編集' } });
@@ -80,7 +81,7 @@ it('CLI で WAL の確定分を退避し、変更後も元の時点を別世代�
   }, () => copy.close());
   const recovered = new SqliteLibrary(target);
   await withCleanup(async () => {
-    expect(await recovered.account('sample_a').get('101')).toEqual(saved);
+    expect(await recovered.accountForHandle('@Sample_Port')?.get('101')).toEqual(saved);
     expect(await recovered.account('sample_a').folders()).toEqual([folder]);
     expect((await recovered.account('sample_b').get('101'))?.folderIds).toEqual(['inbox']);
     expect(recovered.apply('sample_a', 'first', command)).toEqual(saved);
@@ -89,7 +90,7 @@ it('CLI で WAL の確定分を退避し、変更後も元の時点を別世代�
 });
 
 it('既存の第 2 版 DB との照合に使う SQL は空白も含めて保持する', () => {
-  expect(createHash('sha256').update(SCHEMA).digest('hex'))
+  expect(createHash('sha256').update(SCHEMA_V2).digest('hex'))
     .toBe('d253a5e2ee4d7dac62ab070e96e00782e5c411f35c97261d0dcea891cac881cd');
 });
 
@@ -154,4 +155,36 @@ it.each([
   await expect(copyDatabase('backup', source, dir)).rejects.toThrow(message);
   expect(readFileSync(source).equals(before)).toBe(true);
   expect(readdirSync(dir)).toEqual(['original.sqlite']);
+});
+
+function accounts(mode: string, ...args: string[]) {
+  return JSON.parse(execFileSync(process.execPath, ['server/db.mjs', mode, source, ...args], {
+    encoding: 'utf8',
+    stdio: 'pipe',
+  }));
+}
+
+it('明示確認がない登録と重複登録ではアカウントが増えない', () => {
+  expect(() => accounts('register', 'sample_a')).toThrow();
+  expect(accounts('accounts')).toEqual([]);
+  const entry = accounts('register', '@Sample_A', '--confirm');
+  expect(entry.handle).toBe('sample_a');
+  expect(() => accounts('register', 'sample_A', '--confirm')).toThrow(/HANDLE_IN_USE/);
+  expect(accounts('accounts')).toEqual([entry]);
+});
+
+it('改名と解除には現在の対応を要求し、再利用したハンドルに旧ポストを渡さない', async () => {
+  await db.account('sample_a').save(post);
+  expect(db.accountForHandle('sample_a')).toBeUndefined();
+  const link = (before: string, after: string) => accounts('link', 'sample_a', before, after, '--confirm');
+  link('-', 'sample_a');
+  link('@SAMPLE_A', 'sample_b');
+  expect(() => link('sample_a', '-')).toThrow(/STALE_ACCOUNT_LINK/);
+  expect(await db.accountForHandle('sample_b')?.get('101')).toBeDefined();
+  link('sample_b', '-');
+  expect(db.accountForHandle('sample_b')).toBeUndefined();
+  const next = accounts('register', 'sample_b', '--confirm');
+  expect(next.id).not.toBe('sample_a');
+  expect(await db.accountForHandle('sample_b')!.get('101')).toBeUndefined();
+  expect(await db.account('sample_a').get('101')).toBeDefined();
 });

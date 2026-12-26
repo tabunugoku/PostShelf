@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import { temporaryDatabaseCleanup, withCleanup } from '../cleanup.mjs';
-import { APPLICATION_ID, SCHEMA, VERSION } from './schema.mjs';
+import { ADD_RELATIONS, APPLICATION_ID, SCHEMA, SCHEMA_V2, VERSION } from './schema.mjs';
 
 const SNAPSHOT = 'snapshot.sqlite';
 const CHECKSUM = 'snapshot.sha256';
@@ -24,18 +24,21 @@ function schema(db: DatabaseSync) {
 
 function checkVersion(db: DatabaseSync) {
   db.exec('PRAGMA trusted_schema = OFF');
+  const version = db.prepare('PRAGMA user_version').get()?.user_version;
   if (db.prepare('PRAGMA application_id').get()?.application_id !== APPLICATION_ID ||
-      db.prepare('PRAGMA user_version').get()?.user_version !== VERSION) {
+      (version !== 2 && version !== VERSION)) {
     throw new Error('UNSUPPORTED_DATABASE');
   }
+  return version;
 }
 
-function verify(db: DatabaseSync) {
-  checkVersion(db);
+/** 退避・復元・移行時にスキーマとアカウント境界を検査する。 */
+export function verifyDatabase(db: DatabaseSync) {
+  const version = checkVersion(db);
   // 同じ版を名乗る別の DB や、復元時の更新に反応する追加トリガーを拒否する。
   const reference = new DatabaseSync(':memory:');
   try {
-    reference.exec(SCHEMA);
+    reference.exec(version === 2 ? SCHEMA_V2 : SCHEMA);
     if (JSON.stringify(schema(db)) !== JSON.stringify(schema(reference))) throw new Error('SCHEMA_MISMATCH');
   } finally {
     reference.close();
@@ -75,6 +78,31 @@ function verify(db: DatabaseSync) {
       OR target IS NOT json_extract(result, CASE kind WHEN 'save' THEN '$.tweetId' ELSE '$.id' END)
     LIMIT 1
   `).get()) throw new Error('INVALID_RECORD');
+  if (version === VERSION) verifyMemberships(db);
+  return version;
+}
+
+function verifyMemberships(db: DatabaseSync) {
+  // 未分類は単独。ユーザーのフォルダには直上の親も必ず含めるため、祖先もすべて含まれる。
+  if (db.prepare(`
+    SELECT 1 FROM posts p WHERE json_type(data, '$.folderIds') IS NOT NULL
+      OR coalesce(json_type(data, '$.archived'), 'false') NOT IN ('true', 'false')
+      OR coalesce(json_extract(data, '$.archived'), 0) = EXISTS (
+        SELECT 1 FROM memberships m WHERE m.account = p.account AND m.tweet = p.tweet
+      )
+    UNION ALL
+    SELECT 1 FROM memberships GROUP BY account, tweet
+      HAVING max(position) <> count(*) - 1 OR (count(*) > 1 AND max(folder = 'inbox'))
+    UNION ALL
+    SELECT 1 FROM folders WHERE id IN ('', 'all') OR parent IN ('all', 'inbox')
+      OR (id = 'inbox' AND parent IS NOT NULL)
+    UNION ALL
+    SELECT 1 FROM memberships m JOIN folders f ON f.account = m.account AND f.id = m.folder
+      WHERE f.parent IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM memberships a WHERE a.account = m.account AND a.tweet = m.tweet AND a.folder = f.parent
+      )
+    LIMIT 1
+  `).get()) throw new Error('INVALID_MEMBERSHIP');
 }
 
 async function snapshot(input: string, stage: string) {
@@ -118,7 +146,7 @@ export async function copyDatabase(mode: 'backup' | 'restore', source: string, p
 
     const db = new DatabaseSync(stage);
     await withCleanup(() => {
-      verify(db);
+      verifyDatabase(db);
       // 単一ファイルとして移動できる状態にしてから、復旧時だけ世代を更新する。
       if (db.prepare('PRAGMA journal_mode = DELETE').get()?.journal_mode !== 'delete') {
         throw new Error('JOURNAL_MODE_FAILED');
@@ -139,4 +167,38 @@ export async function copyDatabase(mode: 'backup' | 'restore', source: string, p
     );
     throw error;
   }
+}
+
+/** 旧版の書き込みを止めて退避し、検査を通過した場合だけ同じファイルを第 3 版に切り替える。 */
+export async function migrateDatabase(source: string, parent: string): Promise<string | null> {
+  if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('NODE_24_REQUIRED');
+  const file = resolve(source);
+  if (!lstatSync(file).isFile()) throw new Error('INVALID_SOURCE');
+  const db = new DatabaseSync(file, { enableForeignKeyConstraints: true });
+  let snapshotPath: string | null = null;
+  await withCleanup(async () => {
+    db.exec('PRAGMA busy_timeout = 3000; BEGIN IMMEDIATE');
+    if (verifyDatabase(db) === VERSION) return;
+    // 同じ接続で backup すると書き込みトランザクションと競合する。別の読み取り接続で退避する。
+    snapshotPath = await copyDatabase('backup', file, parent);
+    if (db.prepare(`
+      SELECT 1 FROM posts WHERE json_type(data, '$.folderIds') IS NOT 'array'
+      UNION ALL
+      SELECT 1 FROM posts p, json_each(p.data, '$.folderIds') j WHERE j.type <> 'text' LIMIT 1
+    `).get()) throw new Error('INVALID_MEMBERSHIP');
+    db.exec(ADD_RELATIONS);
+    db.exec(`
+      INSERT INTO memberships(account, tweet, folder, position)
+        SELECT p.account, p.tweet, j.value, j.key FROM posts p, json_each(p.data, '$.folderIds') j;
+      UPDATE posts SET data = json_remove(data, '$.folderIds');
+    `);
+    verifyDatabase(db);
+    db.exec('COMMIT');
+  }, () => {
+    if (db.isTransaction) db.exec('ROLLBACK');
+  }, () => db.close()).catch((error: unknown) => {
+    if (!snapshotPath) throw error;
+    throw new Error(`${String(error)}\nBackup: ${snapshotPath}`, { cause: error });
+  });
+  return snapshotPath;
 }
