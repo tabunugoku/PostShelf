@@ -125,9 +125,9 @@ function create(db: DatabaseSync, account: string, input: NewFolder): Folder {
 
 function save(db: DatabaseSync, account: string, input: SavePost): Bookmark {
   const prev = readPost(db, account, input.tweetId);
-  if (prev?.archived) return prev;
   const folders = readFolders(db, account);
   const post = preparePost(account, folders, prev, input);
+  if (post.archived) return post;
   if (post.folderIds.includes(INBOX_ID) && !folders.some((f) => f.id === INBOX_ID)) {
     const inbox = withInboxFolder(folders, account).at(-1)!;
     insertFolder(db, account, inbox);

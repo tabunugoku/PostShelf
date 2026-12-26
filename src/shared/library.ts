@@ -23,13 +23,15 @@ export interface AccountLibrary {
 }
 
 /** 保存先ごとのトランザクション内で、同じアカウントの最新状態から保存内容を決める。 */
-export function preparePost(accountId: string, folders: Folder[], prev: Bookmark | undefined, input: SavePost): Bookmark {
-  if (prev?.archived) return prev;
+export function preparePost(accountId: string, all: Folder[], prev: Bookmark | undefined, input: SavePost): Bookmark {
+  const folders = all.filter((folder) => folder.accountId === accountId);
   const { tweetId, folderIds, snapshot, baseFolderIds } = input;
   const known = new Set(folders.map((folder) => folder.id));
   for (const id of folderIds) {
     if (id !== INBOX_ID && !known.has(id)) throw new Error('UNKNOWN_FOLDER');
   }
+  // アーカイブ済みでも無効な保存先は拒否し、有効な要求のときだけ保存を見送る。
+  if (prev?.archived) return prev;
   let targetIds = folderIds;
   // 編集開始後に別の端末や MCP が追加した所属を残す。
   if (baseFolderIds !== undefined && prev) {

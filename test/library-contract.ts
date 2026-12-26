@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import type { AccountLibrary } from '../src/shared/library';
+import { preparePost, type AccountLibrary } from '../src/shared/library';
 import type { Snapshot } from '../src/shared/models';
 
 const snapshot: Snapshot = {
@@ -12,7 +12,27 @@ const snapshot: Snapshot = {
 const post = { tweetId: '101', snapshot, folderIds: [] };
 
 /** ブラウザとサーバーで同じアカウント別の保存規則を検証する。 */
-export function libraryContract(open: (account: string) => AccountLibrary) {
+export function libraryContract(open: (account: string) => AccountLibrary, archive: () => Promise<unknown>) {
+  it('アーカイブ済みでも未知の保存先を拒否し、正常な再保存でも復帰させない', async () => {
+    const a = open('sample_a');
+    await a.save(post);
+    await archive();
+    const archived = await a.get('101');
+    expect(archived?.archived).toBe(true);
+    await expect(a.save({ ...post, folderIds: ['missing'] })).rejects.toThrow('UNKNOWN_FOLDER');
+    expect(await a.save(post)).toEqual(archived);
+    expect(await a.get('101')).toEqual(archived);
+  });
+
+  it('混在する一覧から他のアカウントのフォルダを所属先や祖先に使わない', async () => {
+    const foreign = await open('sample_b').createFolder({ name: '別の棚' });
+    const mine = await open('sample_a').createFolder({ name: '資料' });
+    const mixed = [foreign, { ...mine, parentId: foreign.id }];
+    const prepare = (id: string) => preparePost('sample_a', mixed, undefined, { ...post, folderIds: [id] });
+    expect(() => prepare(foreign.id)).toThrow('UNKNOWN_FOLDER');
+    expect(prepare(mine.id).folderIds).toEqual([mine.id]);
+  });
+
   it('存在しない保存先や他のアカウントのフォルダを拒否する', async () => {
     const foreign = await open('sample_b').createFolder({ name: '月' });
     const a = open('sample_a');

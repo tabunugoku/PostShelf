@@ -1226,13 +1226,11 @@ export function setBookmarkFoldersOf(
   snapshot: Bookmark['snapshot'],
   baseFolderIds?: string[],
 ): Promise<Bookmark> {
-  const isMine = mineOf(target);
   return serial(async () => {
     const { folders: all, map } = await readFoldersAndMap([bookmarkKey(target, tweetId)]);
-    const accountFolders = all.filter(isMine);
     const prev = map[bookmarkKey(target, tweetId)];
-    if (prev?.archived) return prev;
-    const b = preparePost(target, accountFolders, prev, { tweetId, folderIds, snapshot, baseFolderIds });
+    const b = preparePost(target, all, prev, { tweetId, folderIds, snapshot, baseFolderIds });
+    if (b.archived) return b;
     const nextFolders = b.folderIds.includes(INBOX_ID) ? withInboxFolder(all, target) : all;
     await chrome.storage.local.set({
       [storageKey(target, tweetId)]: b,

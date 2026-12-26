@@ -41,7 +41,9 @@ describe('SQLite の保存契約', () => {
     () => rmdirSync(dir),
   ));
 
-  libraryContract((id) => library.account(id));
+  libraryContract((id) => library.account(id), async () => {
+    inspect.exec("UPDATE posts SET data = json_set(data, '$.archived', json('true')) WHERE account = 'sample_a'");
+  });
 
   it('再起動後の再送では元の結果を返し、後の編集を上書きしない', async () => {
     const original = library.apply('sample_a', 'first', command);
