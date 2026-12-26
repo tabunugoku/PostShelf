@@ -56,6 +56,48 @@ it('外部リンク・いいねには置かず、同じリンクの再利用に�
   expect(launchers()).toHaveLength(0);
 });
 
+it('チャットで文字が枠外に残っても隠し、ホームで再表示する', async () => {
+  const link = document.querySelector<HTMLElement>('#history')!;
+  const label = link.querySelector('span')!;
+  const attach = vi.spyOn(HTMLElement.prototype, 'attachShadow');
+  const text = new DOMRect(48, 12, 36, 22);
+  vi.spyOn(document, 'createRange').mockReturnValue({
+    selectNodeContents: vi.fn(),
+    getBoundingClientRect: () => text,
+  } as unknown as Range);
+  label.getBoundingClientRect = () => text;
+  link.getBoundingClientRect = () => new DOMRect(0, 0, link.className ? 60 : 200, 50);
+  link.querySelector('svg')!.getBoundingClientRect = () => new DOMRect(12, 12, 26, 26);
+  stop = installManagerOverlay();
+  const root = attach.mock.results[0].value as ShadowRoot;
+  const button = root.querySelector('button')!;
+  expect(button.classList.contains('icon-only')).toBe(false);
+  link.className = 'chat';
+  await Promise.resolve();
+  expect(button.classList.contains('icon-only')).toBe(true);
+  link.className = '';
+  await Promise.resolve();
+  expect(button.classList.contains('icon-only')).toBe(false);
+});
+
+it('旧 UI の折りたたみ時はリンクが紫でも履歴の SVG の色と位置に合わせる', async () => {
+  document.querySelector('header')!.replaceWith(document.querySelector('template')!.content.cloneNode(true));
+  const link = document.querySelector<HTMLElement>('#bookmarks')!;
+  link.style.color = 'purple';
+  link.getBoundingClientRect = () => new DOMRect(0, 0, 50, 50);
+  const icon = link.querySelector('svg')!;
+  icon.style.fill = 'rgb(231, 233, 234)';
+  icon.getBoundingClientRect = () => new DOMRect(12, 12, 26, 26);
+  const attach = vi.spyOn(HTMLElement.prototype, 'attachShadow');
+  stop = installManagerOverlay();
+  const root = attach.mock.results[0].value as ShadowRoot;
+  expect(root.querySelector('button')!.style.color).toBe(icon.style.fill);
+  root.querySelector('svg')!.getBoundingClientRect = () => new DOMRect(15, 12, 26, 26);
+  link.className = 'chat';
+  await Promise.resolve();
+  expect(root.querySelector('button')!.style.translate).toBe('-3px');
+});
+
 it('ページからの合成クリックで管理画面を開かない', () => {
   const attach = vi.spyOn(HTMLElement.prototype, 'attachShadow');
   const send = vi.fn();

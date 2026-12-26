@@ -7,8 +7,8 @@ img{width:26px;height:26px;flex:none}
   border-radius:32px;font-size:19px;line-height:1.25;white-space:nowrap}
 .launch svg{width:var(--icon,26px);height:var(--icon,26px);flex:none;fill:none;stroke:currentColor;
   stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.launch.icon-only{padding-inline:12px}
 .launch.icon-only span{display:none}
-@media(max-width:1264px){.launch:not(.with-label) span{display:none}}
 dialog{box-sizing:border-box;position:fixed;inset:0;margin:auto 3vw auto auto;padding:0;
   width:min(1240px,calc(96vw - 245px));height:92dvh;max-width:none;max-height:none;
   border:0;border-radius:20px;overflow:hidden;background:light-dark(#fff,#111418);color:light-dark(#0f1419,#eff3f4);
