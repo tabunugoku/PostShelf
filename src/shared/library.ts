@@ -24,6 +24,8 @@ export interface AccountLibrary {
 
 /** 保存先ごとのトランザクション内で、同じアカウントの最新状態から保存内容を決める。 */
 export function preparePost(accountId: string, all: Folder[], prev: Bookmark | undefined, input: SavePost): Bookmark {
+  // 別アカウントの本文や引用を引き継いだり、アーカイブ済みの内容を返したりしない。
+  if (prev && prev.accountId !== accountId) throw new Error('ACCOUNT_MISMATCH');
   const folders = all.filter((folder) => folder.accountId === accountId);
   const { tweetId, folderIds, snapshot, baseFolderIds } = input;
   const known = new Set(folders.map((folder) => folder.id));

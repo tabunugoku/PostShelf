@@ -12,14 +12,60 @@ const snapshot: Snapshot = {
 const post = { tweetId: '101', snapshot, folderIds: [] };
 
 /** ブラウザとサーバーで同じアカウント別の保存規則を検証する。 */
-export function libraryContract(open: (account: string) => AccountLibrary, archive: () => Promise<unknown>) {
+export function libraryContract(
+  open: (account: string) => AccountLibrary,
+  archive: (account: string, tweet: string) => Promise<unknown>,
+) {
+  it('同じポスト ID でも別アカウントの保存内容は引き継がない', async () => {
+    const foreign = await open('sample_b').save(post);
+    for (const archived of [false, true]) {
+      expect(() => preparePost('sample_a', [], { ...foreign, archived }, post)).toThrow('ACCOUNT_MISMATCH');
+    }
+  });
+
+  it('別アカウントでアーカイブ済みの同じ ID を独立して保存できる', async () => {
+    const a = open('sample_a');
+    const b = open('sample_b');
+    await a.save(post);
+    await archive('sample_a', post.tweetId);
+    const archived = await a.get(post.tweetId);
+    expect(archived?.archived).toBe(true);
+    const input = { ...post, snapshot: { ...snapshot, text: '夕方', truncated: true } };
+    await b.save(input);
+    const saved = await b.get(post.tweetId);
+    expect(saved?.accountId).toBe('sample_b');
+    expect(saved?.snapshot).toEqual(input.snapshot);
+    expect(saved?.archived).toBeFalsy();
+    expect(await a.get(post.tweetId)).toEqual(archived);
+  });
+
+  it('指定したアカウントの対象ポストだけをアーカイブする', async () => {
+    const a = open('sample_a');
+    const b = open('sample_b');
+    await a.save(post);
+    const other = await a.save({
+      ...post,
+      tweetId: '102',
+      snapshot: { ...snapshot, url: 'https://x.com/sample_post/status/102' },
+    });
+    const foreign = await b.save(post);
+    await archive('sample_a', post.tweetId);
+    expect((await a.get(post.tweetId))?.archived).toBe(true);
+    expect(await a.get('102')).toEqual(other);
+    expect(await b.get(post.tweetId)).toEqual(foreign);
+  });
+
   it('アーカイブ済みでも未知の保存先を拒否し、正常な再保存でも復帰させない', async () => {
     const a = open('sample_a');
+    const mine = await a.createFolder({ name: '資料' });
+    const foreign = await open('sample_b').createFolder({ name: '別の棚' });
     await a.save(post);
-    await archive();
+    await archive('sample_a', post.tweetId);
     const archived = await a.get('101');
     expect(archived?.archived).toBe(true);
     await expect(a.save({ ...post, folderIds: ['missing'] })).rejects.toThrow('UNKNOWN_FOLDER');
+    await expect(a.save({ ...post, folderIds: [foreign.id] })).rejects.toThrow('UNKNOWN_FOLDER');
+    expect(await a.save({ ...post, folderIds: [mine.id] })).toEqual(archived);
     expect(await a.save(post)).toEqual(archived);
     expect(await a.get('101')).toEqual(archived);
   });

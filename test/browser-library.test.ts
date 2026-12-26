@@ -8,5 +8,5 @@ describe('ブラウザ内の保存先', () => {
   beforeEach(() => {
     installChromeMock();
   });
-  libraryContract(browserLibrary, () => changeArchiveOf('sample_a', ['101'], true));
+  libraryContract(browserLibrary, (account, tweet) => changeArchiveOf(account, [tweet], true));
 });

@@ -44,9 +44,15 @@ describe('SQLite の保存契約', () => {
     inspect = inspection;
   });
 
-  libraryContract((id) => library.account(id), async () => {
-    inspect.exec("UPDATE posts SET data = json_set(data, '$.archived', json('true')) WHERE account = 'sample_a'");
-  });
+  function archive(account: string, tweet: string) {
+    const result = inspect.prepare(`
+      UPDATE posts SET data = json_set(data, '$.archived', json('true'), '$.folderIds', json('[]'))
+      WHERE account = ? AND tweet = ?
+    `).run(account, tweet);
+    expect(result.changes).toBe(1);
+  }
+
+  libraryContract((id) => library.account(id), async (account, tweet) => archive(account, tweet));
 
   it('取り消しにも失敗したら元の書き込みエラーと両方を残す', () => {
     const exec = DatabaseSync.prototype.exec;
@@ -133,7 +139,7 @@ describe('SQLite の保存契約', () => {
 
   it('アーカイブ済みなら変更を配信せず再送用の結果だけを残す', () => {
     library.apply('sample_a', 'one', command);
-    inspect.exec("UPDATE posts SET data = json_set(data, '$.archived', json('true'))");
+    archive('sample_a', '101');
     const result = library.apply('sample_a', 'two', command);
     expect(result).toMatchObject({ archived: true });
     expect(library.changes('sample_a', 2)).toEqual([]);
