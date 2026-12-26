@@ -1,3 +1,5 @@
+import { libraryRequest } from './libraryApi.ts';
+import type { SqliteLibrary } from './sqlite';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { destination } from './destination.mjs';
 import type { Devices } from './devices';
@@ -14,12 +16,14 @@ function send(res: ServerResponse, status: number, body?: unknown) {
   res.end(JSON.stringify(body ?? {}));
 }
 
-async function handle(req: IncomingMessage, res: ServerResponse, devices: Devices, remote?: string) {
+async function handle(req: IncomingMessage, res: ServerResponse, devices: Devices, remote?: string, library?: SqliteLibrary) {
   const headers = req.headers;
   const pair = req.url === '/v1/pair';
+  const browse = req.url === '/v1/library';
+  const api = library && (browse || req.url === '/v1/operations');
   const origin = headers.origin;
   const endpoint = destination(req.socket.localPort!, remote);
-  if (req.rawHeaders.length > 128 || req.method !== 'POST' || (!pair && req.url !== '/v1/check') ||
+  if (req.rawHeaders.length > 128 || req.method !== 'POST' || (!api && !pair && req.url !== '/v1/check') ||
       headers.host !== new URL(endpoint).host ||
       (origin !== undefined && !/^chrome-extension:\/\/[a-p]{32}$/.test(origin)) ||
       Object.values(req.headersDistinct).some(values => values?.length !== 1) ||
@@ -28,7 +32,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, devices: Device
 
   if (headers['content-type'] !== 'application/json' || headers['transfer-encoding'] ||
       headers['content-encoding'] || !headers['content-length']) return send(res, 400);
-  if (Number(headers['content-length']) > 2048) return send(res, 413);
+  if (Number(headers['content-length']) > (api ? 256 * 1024 : 2048)) return send(res, 413);
   const credential = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(headers.authorization ?? '')?.[1];
   if (!credential) return send(res, 401);
   const chunks: Buffer[] = [];
@@ -39,7 +43,13 @@ async function handle(req: IncomingMessage, res: ServerResponse, devices: Device
   } catch {
     return send(res, 400);
   }
+  if (api && library) {
+    if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return send(res, 400);
+    const reply = libraryRequest(library, devices, credential, endpoint, origin ?? '-', browse, fields);
+    return send(res, reply.status, reply.body);
+  }
   const keys = pair ? ['name', 'endpoint'] : ['account', 'scope'];
+  if (pair && fields && Object.hasOwn(fields, 'account')) keys.push('account');
   if (!fields || Object.keys(fields).length !== keys.length ||
       keys.some(key => typeof fields[key] !== 'string' || !fields[key])) return send(res, 400);
   const result = devices.request(pair, credential, endpoint, origin ?? '-', fields);
@@ -47,10 +57,10 @@ async function handle(req: IncomingMessage, res: ServerResponse, devices: Device
 }
 
 /** 外向きのインターフェースには bind しない。認証済みの接続状態を保持しない。 */
-export function listen(devices: Devices, port: number, remote?: string) {
+export function listen(devices: Devices, port: number, remote?: string, library?: SqliteLibrary) {
   destination(port === 0 ? 17323 : port, remote);
   const server = createServer({ maxHeaderSize: 8192, headersTimeout: 5000, requestTimeout: 10000 }, (req, res) => {
-    handle(req, res, devices, remote).catch(() => {
+    handle(req, res, devices, remote, library).catch(() => {
       if (!res.headersSent) send(res, 500);
       else res.destroy();
     });

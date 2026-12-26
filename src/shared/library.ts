@@ -1,5 +1,5 @@
-import { withAncestors } from './folderRules';
-import { INBOX_ID, type Bookmark, type Folder, type Snapshot } from './libraryModels';
+import { withAncestors } from './folderRules.ts';
+import { INBOX_ID, type Bookmark, type Folder, type Snapshot } from './libraryModels.ts';
 
 /** 所属先を選んで保存するポスト。編集開始時の所属が分かる場合は差分だけを反映する。 */
 export interface SavePost {

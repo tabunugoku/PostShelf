@@ -5,6 +5,7 @@ const steps = [
   ['.', 'npm run lint'],
   ['.', 'npm run typecheck'],
   ['.', 'npm test'],
+  ['.', 'node server/build-chrome.mjs'],
   ['.', 'npm run build'],
   ['.', 'npm run check:dist'],
   ['mcp', 'npm run typecheck'],

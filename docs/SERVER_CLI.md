@@ -1,7 +1,7 @@
 # PostShelf Server の接続試験（Phase 1C）
 
 Node.js 24 以上を使う。架空データ専用。配布版 Chrome 拡張の保存先、権限、通信先は変更していない。
-ここで確認できるのは端末登録と個別の権限判定まで。ポストの送受信、移行、MCP は未接続。
+この接続試験では端末登録と個別の権限判定までを扱う。保存と分類の試験には [Phase 1D の手順](SERVER_CHROME.md) を使う。
 
 ## 初期化と手動起動
 
@@ -63,7 +63,7 @@ node server/cli.mjs audit
 
 - `POST /v1/pair` は Bearer 登録コードと JSON の `name`、`endpoint` を照合し、成功時にトークンを返す。
   `POST /v1/check` は Bearer トークンと JSON の `account`、`scope`（操作一つ）を毎回検査する。
-  リクエストは Content-Length 付きの application/json、最大 2,048 バイト。URL に秘密を付けない。
+  登録と確認は Content-Length 付きの application/json、最大 2,048 バイト。一覧と操作は最大 256 KiB。URL に秘密を付けない。
 - `devices.sqlite` は照合用ハッシュ、登録先、監査記録を保持する。ライブラリの退避対象に含めない。
   ディレクトリ丸ごとの共有は禁止。復元世代が変わると再登録が必要。監査表示は直近 100 件で保存期間の管理は未実装。
 - 既定は `http://127.0.0.1:17323`。試験拡張は [任意のホスト権限](https://developer.chrome.com/docs/extensions/reference/api/permissions)

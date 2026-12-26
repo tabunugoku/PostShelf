@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "version": "0.0.2",
+  "name": "PostShelf Server · 127.0.0.1",
+  "default_locale": "en",
+  "action": { "default_popup": "manager.html" },
+  "options_page": "pair.html",
+  "permissions": ["storage"],
+  "optional_host_permissions": ["http://127.0.0.1/*"],
+  "content_scripts": [{ "matches": ["https://x.com/*"], "js": ["capture.js"] }],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src http://127.0.0.1:17323; form-action 'none'"
+  }
+}
