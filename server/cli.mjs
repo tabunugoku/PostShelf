@@ -95,6 +95,13 @@ async function main() {
         process.once('SIGTERM', stop);
         console.log('READY', endpoint);
         await once(server, 'close');
+      } else if (action === 'mcp-token' || action === 'mcp-reissue') {
+        const replace = action === 'mcp-reissue' ? args.shift() : undefined;
+        const [name, account, scopes, days, confirm] = args;
+        check(args.length === 5 && confirm === '--confirm');
+        if (!process.stdout.isTTY) throw new Error('INTERACTIVE_TERMINAL_REQUIRED');
+        const grant = devices.agentToken(name, account, scopes, endpoint, Number(days), replace);
+        console.log(JSON.stringify({ url: endpoint + '/mcp', ...grant }));
       } else if (action === 'issue' || action === 'reissue') {
         const replace = action === 'reissue' ? args.shift() : undefined;
         const [name, role, account, scopes, origin, days, confirm] = args;

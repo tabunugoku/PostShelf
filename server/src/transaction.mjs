@@ -4,10 +4,11 @@
  * @template T
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {() => T} write
+ * @param {boolean} [readOnly] 読み取りでは最初から書き込み予約を取らない。
  * @returns {T}
  */
-export function transaction(db, write) {
-  db.exec('BEGIN IMMEDIATE');
+export function transaction(db, write, readOnly = false) {
+  db.exec(readOnly ? 'BEGIN' : 'BEGIN IMMEDIATE');
   try {
     const value = write();
     db.exec('COMMIT');
