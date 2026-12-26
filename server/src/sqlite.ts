@@ -21,7 +21,11 @@ function transaction<T>(db: DatabaseSync, write: () => T): T {
     db.exec('COMMIT');
     return value;
   } catch (error) {
-    if (db.isTransaction) db.exec('ROLLBACK');
+    try {
+      if (db.isTransaction) db.exec('ROLLBACK');
+    } catch (rollbackError) {
+      throw new AggregateError([error, rollbackError], String(error), { cause: error });
+    }
     throw error;
   }
 }

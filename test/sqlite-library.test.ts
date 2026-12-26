@@ -1,8 +1,8 @@
-import { mkdtempSync, rmdirSync, unlinkSync } from 'node:fs';
+import { mkdtempSync, rmdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SqliteLibrary } from '../server/src/sqlite';
 import { withCleanup } from '../server/cleanup.mjs';
 import { libraryContract } from './library-contract';
@@ -24,25 +24,51 @@ const command = {
 
 describe('SQLite の保存契約', () => {
   let path: string;
-  let dir: string;
   let library: SqliteLibrary;
   let inspect: DatabaseSync;
 
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'postshelf-'));
+  beforeEach(({ onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'postshelf-'));
     path = join(dir, 'test.sqlite');
+    // 初期化が途中で失敗しても、この試験で取得したものだけを解放する。
+    const cleanup = [() => rmSync(path, { force: true }), () => rmdirSync(dir)];
+    onTestFinished(() => withCleanup(...cleanup));
     library = new SqliteLibrary(path);
+    cleanup.unshift(() => library.close());
     inspect = new DatabaseSync(path);
+    cleanup.unshift(() => {
+      if (inspect.isOpen) inspect.close();
+    });
   });
-  afterEach(() => withCleanup(
-    () => inspect?.close(),
-    () => library?.close(),
-    () => unlinkSync(path),
-    () => rmdirSync(dir),
-  ));
 
   libraryContract((id) => library.account(id), async () => {
     inspect.exec("UPDATE posts SET data = json_set(data, '$.archived', json('true')) WHERE account = 'sample_a'");
+  });
+
+  it('取り消しにも失敗したら元の書き込みエラーと両方を残す', () => {
+    const exec = DatabaseSync.prototype.exec;
+    const failure = new Error('rollback failed');
+    const spy = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql) {
+      exec.call(this, sql);
+      if (sql === 'ROLLBACK') throw failure;
+    });
+    try {
+      const input = { ...command.input, folderIds: ['missing'] };
+      expect(() => library.apply('sample_a', 'one', { kind: 'save', input })).toThrow(
+        expect.objectContaining({
+          cause: expect.objectContaining({ message: 'UNKNOWN_FOLDER' }),
+          errors: [expect.objectContaining({ message: 'UNKNOWN_FOLDER' }), failure],
+        }),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('すでに閉じた接続や削除した一時 DB の後始末も成功する', () => {
+    inspect.close();
+    library.close();
+    rmSync(path);
   });
 
   it('再起動後の再送では元の結果を返し、後の編集を上書きしない', async () => {
