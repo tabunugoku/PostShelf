@@ -1,4 +1,22 @@
 {
+  "serverFreeze": {
+    "message": "Suspendre l’enregistrement local et recharger l’extension"
+  },
+  "serverReceipt": {
+    "message": "Sélectionnez mapping.json dans le dossier de migration"
+  },
+  "serverMismatch": {
+    "message": "Les données ne correspondent pas. Annulez et créez une nouvelle sauvegarde."
+  },
+  "serverSwitch": {
+    "message": "Passer à ce serveur"
+  },
+  "serverSwitchInfo": {
+    "message": "Vérifiez la migration de tous les comptes. Les données du navigateur seront conservées sans être mises à jour. Pour revenir en arrière, exportez une sauvegarde du serveur et restaurez-la."
+  },
+  "serverEndpoint": {
+    "message": "Adresse du serveur"
+  },
   "backupFormat": {
     "message": "Format de sauvegarde"
   },

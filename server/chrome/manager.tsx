@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { ancestors, folderDepth, leafMemberFolders } from '../../src/shared/folderRules';
 import { INBOX_ID, type Folder } from '../../src/shared/libraryModels';
 import { t } from '../../src/shared/strings';
-import { connection, current, type Page } from './session';
+import { beta, connection, current, type Page } from './session';
 
 type Client = ReturnType<typeof connection>;
 type Post = Page['posts'][number];
@@ -126,7 +126,7 @@ function Manager() {
       </div>
       <div class="row">
         {page && <strong>@{page.handle}</strong>}
-        <a href="manager.html" target="_blank" rel="noopener">{t('openManager')}</a>
+        <a href={beta ? 'server.html' : 'manager.html'} target="_blank" rel="noopener">{t('openManager')}</a>
       </div>
     </header>
     <output aria-live="polite">{busy ? '…' : error || notice}</output>

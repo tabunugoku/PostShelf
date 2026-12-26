@@ -147,6 +147,20 @@ export class SqliteLibrary {
     }
   }
 
+  /** 移行確認時だけ、許可されたアカウントのアーカイブを含む件数を集計する。 */
+  totals(account: string, handle: string) {
+    return transaction(this.db, () => {
+      if (resolveHandle(this.db, handle) !== account) throw new Error('ACCOUNT_MISMATCH');
+      const counts = this.db.prepare(`
+        SELECT count(*) AS posts, count(*) FILTER (WHERE json_extract(data, '$.archived') = 1) AS archived,
+          (SELECT count(*) FROM folders WHERE account = ?) AS folders
+        FROM posts WHERE account = ?
+      `).get(account, account);
+      const meta = this.db.prepare('SELECT server_id, epoch FROM metadata').get()!;
+      return { ...counts, serverId: meta.server_id, epoch: meta.epoch, api: 1 };
+    });
+  }
+
   /** ページごとにアカウント対応と版が一致するスナップショットを読み出す。 */
   page(account: string, handle: string, query: string, folder: string, offset: number) {
     return transaction(this.db, () => {

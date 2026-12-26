@@ -45,6 +45,7 @@ async function main() {
     return;
   }
   if (action === 'init' && !existsSync(file)) {
+    check(['mapping.json', 'source.postshelf', 'pending.sqlite'].every(name => !existsSync(join(dir, name))));
     const { SCHEMA } = await import('./src/schema.mjs');
     const { transaction } = await import('./src/transaction.mjs');
     writeFileSync(file, '', { flag: 'wx', mode: 0o600 });

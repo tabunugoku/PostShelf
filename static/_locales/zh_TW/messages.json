@@ -1,4 +1,22 @@
 {
+  "serverFreeze": {
+    "message": "暫停瀏覽器內儲存並重新載入擴充功能"
+  },
+  "serverReceipt": {
+    "message": "選取移轉資料夾中的 mapping.json"
+  },
+  "serverMismatch": {
+    "message": "移轉資料不一致。請取消並重新建立備份。"
+  },
+  "serverSwitch": {
+    "message": "切換到此伺服器"
+  },
+  "serverSwitchInfo": {
+    "message": "請確認所有帳號均已移轉。切換後，瀏覽器中的資料會保留，但不再更新。如需切回，請從伺服器匯出並還原備份。"
+  },
+  "serverEndpoint": {
+    "message": "伺服器位址"
+  },
   "backupFormat": {
     "message": "備份格式"
   },

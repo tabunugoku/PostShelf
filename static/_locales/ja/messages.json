@@ -1,4 +1,22 @@
 {
+  "serverFreeze": {
+    "message": "ブラウザ内の保存を一時停止して拡張を再読み込み"
+  },
+  "serverReceipt": {
+    "message": "移行先の mapping.json を選択"
+  },
+  "serverMismatch": {
+    "message": "移行内容が一致しません。キャンセルしてバックアップを作り直してください。"
+  },
+  "serverSwitch": {
+    "message": "このサーバーに切り替える"
+  },
+  "serverSwitchInfo": {
+    "message": "全アカウントの移行を確認してください。切り替えると、このブラウザのデータは残りますが更新されません。元に戻すにはサーバーから書き出して復元します。"
+  },
+  "serverEndpoint": {
+    "message": "接続先"
+  },
   "backupFormat": {
     "message": "バックアップ形式"
   },

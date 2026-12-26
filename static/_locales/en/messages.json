@@ -1,4 +1,22 @@
 {
+  "serverFreeze": {
+    "message": "Pause browser saves and reload the extension"
+  },
+  "serverReceipt": {
+    "message": "Select mapping.json from the migration folder"
+  },
+  "serverMismatch": {
+    "message": "Migration data differs. Cancel and create a new backup."
+  },
+  "serverSwitch": {
+    "message": "Switch to this server"
+  },
+  "serverSwitchInfo": {
+    "message": "Verify the migration for all accounts. Your browser data will stay on this device and stop updating. To switch back, export from the server and restore the backup."
+  },
+  "serverEndpoint": {
+    "message": "Server address"
+  },
   "backupFormat": {
     "message": "Backup format"
   },

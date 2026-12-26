@@ -49,13 +49,23 @@ const apply = () => {
     });
 };
 apply();
-chrome.runtime.onInstalled.addListener(apply);
-chrome.runtime.onInstalled.addListener(migrateStorage);
-// 旧版の裏のタブの記録は、更新のときだけ片付ける (service worker が起きるたびには書き込まない)
-chrome.runtime.onInstalled.addListener((details) => {
-  if (details.reason === 'update') void cleanupLegacyTabs().catch(() => {});
-});
-chrome.runtime.onStartup?.addListener(apply);
+
+const installHandlers = [
+  apply,
+  migrateStorage,
+  // 旧版の裏のタブの記録は更新時だけ片付ける。
+  (details: chrome.runtime.InstalledDetails) => {
+    if (details.reason === 'update') void cleanupLegacyTabs().catch(() => {});
+  },
+  startMcpBridge,
+];
+for (const handler of installHandlers) chrome.runtime.onInstalled.addListener(handler);
+
+/** ベータの保存先確認中に届いたインストール通知を同じ順で処理する。 */
+export function installed(details: chrome.runtime.InstalledDetails) {
+  for (const handler of installHandlers) handler(details);
+}
+
 onSettingsChanged((s) => {
   if (s.actionMode !== lastActionMode) void applyMode(s.actionMode);
   // 実行中に「長いポストの全文を取得する」をオフにされたら、即座にキューを止める
@@ -63,9 +73,12 @@ onSettingsChanged((s) => {
 });
 // 接続の開始は、起動・インストール・ブラウザの起動のたびに試す。設定の変更は、mcpBridge が自分で購読する
 startMcpBridge();
-chrome.runtime.onInstalled.addListener(startMcpBridge);
-chrome.runtime.onStartup?.addListener(startMcpBridge);
-
+/** 起動通知はブラウザ内保存を選択しているときだけ処理する。 */
+export function startup() {
+  apply();
+  startMcpBridge();
+}
+chrome.runtime.onStartup?.addListener(startup);
 
 /** 全文の取得の依頼 (設定がオフなら、キューが何もしない)。save: 保存した 1 件 / auto: 自動取り込みで取り込んだ分 (最大 30 件) / manual: 設定の「いま取得する」(最大 50 件) */
 function requestFullText(
@@ -111,7 +124,9 @@ async function handleMcpControl(type: string, force: boolean): Promise<Record<st
 }
 
 // x.com のポップオーバーからの「サイドパネルで開く」。content script からは直接開けないので、ユーザー操作の直後にここで開く
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+/** ベータ版の起動中に届いた要求も同じ検証を通す。 */
+export function handleMessage(...args: Parameters<Parameters<typeof chrome.runtime.onMessage.addListener>[0]>) {
+  const [msg, sender, sendResponse] = args;
   if (msg?.type === 'languageMessages' && isTrustedStorageSender(sender, chrome.runtime.id)) {
     void readMessages(msg.language).then(sendResponse, () => sendResponse(null));
     return true;
@@ -160,4 +175,5 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === 'openSidePanel' && sender.tab?.id !== undefined && chrome.sidePanel?.open) {
     void chrome.sidePanel.open({ tabId: sender.tab.id }).catch(() => {});
   }
-});
+}
+chrome.runtime.onMessage.addListener(handleMessage);

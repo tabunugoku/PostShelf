@@ -1,0 +1,24 @@
+import { activate, exportGeneration, preview, stage } from './migration.ts';
+
+async function run() {
+  const [action, path, value, confirm, ...extra] = process.argv.slice(2);
+  if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('NODE_24_REQUIRED');
+  if (path && value && !extra.length) {
+    if (action === 'activate' && confirm === '--confirm') return activate(path, value);
+    if (confirm === undefined) {
+      if (action === 'preview') return preview(path, value);
+      if (action === 'stage') return stage(path, value);
+      if (action === 'export') return exportGeneration(path, value);
+    }
+  }
+  throw new Error('INVALID_ARGUMENTS');
+}
+
+try {
+  console.log(JSON.stringify(await run(), null, 2));
+} catch (error) {
+  // ポストの本文やファイルのパスを含む例外を出力しない。
+  const message = String(error?.message);
+  console.error(/^[A-Z_]+$/.test(message) ? message : 'MIGRATION_FAILED');
+  process.exitCode = 1;
+}

@@ -187,3 +187,12 @@ it('アーカイブしたポストは現在の版を指定しても分類でき�
   expect(library.version('a', '100')).toEqual(base);
   expect((await library.account('a').get('100'))?.archived).toBe(true);
 });
+
+it('移行の件数は登録したアカウントに限定し、本文を返さない', async () => {
+  const response = await post('library', { account: 'a', totals: true });
+  expect(response.status).toBe(200);
+  const counts = await response.json();
+  expect(counts).toMatchObject({ handle: 'sample_a', posts: 0, archived: 0, folders: 0 });
+  expect(Object.keys(counts).sort()).toEqual(['api', 'archived', 'epoch', 'folders', 'handle', 'posts', 'serverId']);
+  expect((await post('library', { account: 'b', totals: true })).status).toBe(403);
+});

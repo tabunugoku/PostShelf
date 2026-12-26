@@ -34,13 +34,15 @@ function check(ok: unknown): asserts ok {
   if (!ok) throw new Error('Invalid backup');
 }
 
-async function sha256(blob: Blob): Promise<string> {
+/** バックアップ内の各ファイルを照合する。 */
+export async function sha256(blob: Blob): Promise<string> {
   const bytes = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
   return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 // 入力のファイル名や MIME 型を信用しない。HTML と SVG は受け付けない。
-async function raster(blob: Blob) {
+/** 復元とサーバー移行で同じ画像形式だけを許可する。 */
+export async function raster(blob: Blob) {
   check(blob.size > 0 && blob.size <= MAX_IMAGE);
   const header = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
   const signature = String.fromCharCode(...header);
@@ -56,7 +58,8 @@ async function raster(blob: Blob) {
 
 // 保存時に空文字や一時 URL が入った旧データもある。書き出し用のコピーだけを整え、
 // ファイルからの復元では従来どおり厳密に検証する。
-function prepareImages(data: ExportData) {
+/** ブラウザの旧データを移行時の照合にも同じ形で使う。 */
+export function prepareImages(data: ExportData) {
   const originals = new Map<string[], string[]>();
   for (const account of data.accounts) {
     if (!isXImageUrl(account.avatar)) delete account.avatar;
@@ -297,8 +300,8 @@ export async function writeBackup(
 }
 
 /** 復元前の確認用。画像の本体はその場で読み込まず、元ファイル上の範囲だけを保持する。 */
-export async function inspectBackup(file: Blob, checkpoint?: () => Promise<void>) {
-  const files = await readPortableZip(file, checkpoint);
+export async function inspectBackup(file: Blob, checkpoint?: () => Promise<void>, strict = false) {
+  const files = await readPortableZip(file, checkpoint, strict);
   const manifest = files.get('manifest.json');
   const posts = files.get('bookmarks.json');
   const settings = files.get('settings.json');

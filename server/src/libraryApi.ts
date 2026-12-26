@@ -95,6 +95,10 @@ export function libraryRequest(
     const { account, handle, scopes } = grant;
     try {
       if (read) {
+        if (fields.totals === true) {
+          shape(fields, 'account totals');
+          return { status: 200, body: { ...library.totals(account, handle), handle } };
+        }
         shape(fields, 'account query folder offset');
         const { offset } = fields;
         valid(typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0);
