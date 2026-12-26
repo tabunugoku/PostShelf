@@ -1,19 +1,24 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { IDBFactory } from 'fake-indexeddb';
+import { saveRegistration } from '../server/chrome/registration';
+
 const endpoint = 'http://127.0.0.1:17323';
 const identity = { serverId: 'sample', epoch: 'initial', endpoint };
-const device = { ...identity, account: 'sample_id', token: 'test-token' };
+const device = { ...identity, account: 'sample_id', token: 'x'.repeat(43) };
 const totals = { ...identity, handle: 'sample_a', posts: 1, archived: 0, folders: 1, api: 1 };
 const fetch = vi.fn<typeof globalThis.fetch>();
 const local = { get: vi.fn(), set: vi.fn(), remove: vi.fn() };
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  await saveRegistration({ ...device, expires: Date.now() + 60000 });
   vi.resetModules();
   vi.stubGlobal('__SERVER_ENDPOINT__', endpoint);
   vi.stubGlobal('navigator', { locks: { request: (_: string, run: () => Promise<void>) => run() } });
   vi.stubGlobal('chrome', {
-    permissions: { contains: async () => true, remove: vi.fn() },
-    storage: { local, session: { get: async () => ({ device }), remove: vi.fn() } },
+    permissions: { getAll: async () => ({}), contains: async () => true, remove: vi.fn() },
+    storage: { local, session: { set: vi.fn(), remove: vi.fn() } },
   });
   vi.stubGlobal('fetch', fetch);
   local.get.mockResolvedValue({ serverMode: 'pending' });

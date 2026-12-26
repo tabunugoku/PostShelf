@@ -1,4 +1,18 @@
 {
+  "serverRememberInfo": {
+    "message": "註冊資訊會儲存在這個 Chrome 設定檔中，有效期限內重新啟動 Chrome 後仍可使用。"
+  },
+  "serverForget": {
+    "message": "刪除此裝置上的註冊資訊"
+  },
+  "serverValidUntil": {
+    "message": "有效期限至 $DATE$。",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
   "serverFreeze": {
     "message": "暫停瀏覽器內儲存並重新載入擴充功能"
   },

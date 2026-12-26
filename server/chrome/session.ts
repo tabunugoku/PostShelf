@@ -1,16 +1,37 @@
 import { frozenLibrary } from '../../src/shared/storage';
 import { libraryProof } from '../proof';
 import type { Bookmark, Folder } from '../../src/shared/libraryModels';
+import { destination } from '../src/destination.mjs';
+import { clearRegistration, readRegistration, saveRegistration } from './registration';
 
-/** 試験版は CSP と接続先の両方でポートを固定する。 */
 declare const __SERVER_ENDPOINT__: string;
-/** ビルド時に検査した単一の接続先。 */
+/** 通常版と保存先を切り替えるベータのみ、端末登録を保持する。 */
 export const beta = typeof __SERVER_ENDPOINT__ !== 'undefined';
-/** 接続先は拡張の CSP と一致させる。 */
-export const endpoint = beta ? __SERVER_ENDPOINT__ : 'http://127.0.0.1:17323';
-const permission = { origins: [new URL(endpoint).protocol + '//' + new URL(endpoint).hostname + '/*'] };
+const loopback = destination(17323);
+/** 接続先を初めて入力するときの既定値。 */
+export const defaultEndpoint = beta ? __SERVER_ENDPOINT__ : loopback;
 
-type Session = { endpoint?: string; account: string; token: string; serverId: string; epoch: string };
+/** ローカルの固定ポートか、サーバーと同じ形式の Tailscale Serve 名だけを許す。 */
+export function normalizeEndpoint(input: string) {
+  const value = input.trim().replace(/\/$/, '');
+  if (value === loopback) return loopback;
+  if (!beta) throw new Error('403');
+  return destination(17323, value);
+}
+
+function permissionFor(endpoint: string) {
+  const url = new URL(normalizeEndpoint(endpoint));
+  return { origins: [url.protocol + '//' + url.hostname + '/*'] };
+}
+
+type Session = {
+  endpoint?: string;
+  account: string;
+  token: string;
+  serverId: string;
+  epoch: string;
+  expires?: number;
+};
 
 /** 所属の編集時に照合する版を含む一覧。 */
 export type Page = {
@@ -25,15 +46,42 @@ export type Page = {
   more: boolean;
 };
 
-/** 短命な端末情報は既定でコンテンツスクリプトから読めない session だけに保存する。 */
-export async function current(): Promise<Session | undefined> {
-  const session = (await chrome.storage.session.get<{ device?: Session }>('device')).device;
-  if (beta && session?.endpoint !== endpoint) return;
-  return session;
+function validExpiry(value: number) {
+  const now = Date.now();
+  // 90 日登録でホストの時計が少し進んでいても拒否しない。発行済みの期限自体は延ばさない。
+  const clockSkew = 5 * 60000;
+  return Number.isSafeInteger(value) && value > now && value <= now + 90 * 86400000 + clockSkew;
 }
 
-async function post(path: 'pair' | 'library' | 'operations', credential: string, body: unknown) {
-  if (!await chrome.permissions.contains(permission)) throw new Error('403');
+function nonEmpty(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function validDevice(saved: Session | null | undefined): saved is Session & { endpoint: string } {
+  if (!saved || !nonEmpty(saved.account) || !nonEmpty(saved.serverId) || !nonEmpty(saved.epoch) ||
+      !nonEmpty(saved.token) || !/^[\w-]{43}$/.test(saved.token) || !validExpiry(saved.expires ?? 0) ||
+      !nonEmpty(saved.endpoint)) return false;
+  try {
+    return normalizeEndpoint(saved.endpoint) === saved.endpoint;
+  } catch {
+    return false;
+  }
+}
+
+/** 期限外の登録は再利用しない。従来の単独試験版は一時保存のままにする。 */
+export async function current(): Promise<Session | undefined> {
+  if (!beta) return (await chrome.storage.session.get<{ device?: Session }>('device')).device;
+  const saved = await readRegistration();
+  return validDevice(saved) ? saved : undefined;
+}
+
+async function checkTarget(endpoint: string) {
+  const selected = await mode();
+  if (!selected || (selected !== 'pending' && selected.endpoint !== endpoint)) throw new Error('409');
+}
+
+async function post(endpoint: string, path: 'pair' | 'library' | 'operations', credential: string, body: unknown) {
+  if (!await chrome.permissions.contains(permissionFor(endpoint))) throw new Error('403');
   const response = await fetch(endpoint + '/v1/' + path, {
     method: 'POST',
     redirect: 'error',
@@ -48,47 +96,118 @@ async function post(path: 'pair' | 'library' | 'operations', credential: string,
 }
 
 /** 管理用の登録画面からだけ呼ぶ。別端末への切り替えには明示的な解除を要求する。 */
-export async function pair(name: string, account: string, code: string) {
-  if (!await chrome.permissions.request(permission)) throw new Error('403');
+export async function pair(name: string, account: string, code: string, input = defaultEndpoint) {
+  const endpoint = normalizeEndpoint(input);
+  const permission = permissionFor(endpoint);
+  // 権限の付与直後に別タブが未登録と判断して解除しないよう、要求から保存まで直列化する。
   await navigator.locks.request('device', async () => {
-    if (await current()) throw new Error('409');
+    if (beta) await checkTarget(endpoint);
+    if (!await chrome.permissions.request(permission)) throw new Error('403');
+    const existing = await current();
+    if (existing) {
+      if (beta && existing.endpoint !== endpoint) await chrome.permissions.remove(permission);
+      throw new Error('409');
+    }
+    let changed = false;
     try {
       if (beta) {
-        const selected = await mode();
-        if (!selected || (selected !== 'pending' && selected.endpoint !== endpoint)) throw new Error('409');
+        await checkTarget(endpoint);
+        changed = await cleanupRegistration(endpoint);
       }
-      const { token } = await post('pair', code, { name, endpoint, account });
+      const { token, expires } = await post(endpoint, 'pair', code, { name, endpoint, account });
       if (typeof token !== 'string' || !/^[\w-]{43}$/.test(token)) throw new Error('401');
-      const { serverId, epoch, api } = await post('library', token, { account, query: '', folder: '', offset: 0 });
-      if (api !== 1 || !serverId || !epoch) throw new Error('409');
+      if (beta && !validExpiry(expires)) throw new Error('401');
+      const { serverId, epoch, api } = await post(endpoint, 'library', token, {
+        account, query: '', folder: '', offset: 0,
+      });
+      if (api !== 1 || !nonEmpty(serverId) || !nonEmpty(epoch)) throw new Error('409');
+      const device = { token, account, serverId, epoch, endpoint };
       if (beta) {
+        if (!validExpiry(expires)) throw new Error('401');
         const selected = await mode();
         if (!selected || (selected !== 'pending' &&
           (selected.serverId !== serverId || selected.epoch !== epoch || selected.endpoint !== endpoint))) {
           throw new Error('409');
         }
+        await saveRegistration({ ...device, expires });
+        changed = true;
+      } else {
+        await chrome.storage.session.set({ device });
       }
-      await chrome.storage.session.set({ device: { token, account, serverId, epoch, endpoint } });
     } catch (error) {
       await chrome.permissions.remove(permission);
       throw error;
+    } finally {
+      if (changed) await notifyChange();
     }
   });
 }
 
+// 管理画面に変更だけを通知し、資格情報を別のストレージに複製しない。
+async function notifyChange() {
+  await chrome.storage.session.set({ registrationChanged: crypto.randomUUID() });
+}
+
+// 旧版や破損した登録は接続先を復元できないため、実際に許可されたサーバー権限から選ぶ。
+async function removeOtherOrigins(keep?: string) {
+  const allowed = keep && permissionFor(keep).origins[0];
+  const { origins = [] } = await chrome.permissions.getAll();
+  const stale = origins.filter(origin => origin !== allowed &&
+    (origin === 'http://127.0.0.1/*' || /^https:\/\/(?:[a-z0-9*-]+\.)+ts\.net\/\*$/.test(origin)));
+  if (stale.length) await chrome.permissions.remove({ origins: stale });
+}
+
+async function cleanupRegistration(keep?: string) {
+  const stored = await readRegistration();
+  if (stored !== undefined) await clearRegistration();
+  await chrome.storage.session.remove('device');
+  await removeOtherOrigins(keep);
+  return stored !== undefined;
+}
+
+async function forget() {
+  if (beta) {
+    if (await cleanupRegistration()) await notifyChange();
+    return;
+  }
+  await chrome.storage.session.remove('device');
+  await chrome.permissions.remove(permissionFor(loopback));
+}
+
+/** オプションを開いた際、期限や権限を失った登録を残さない。 */
+export async function registrationForOptions() {
+  if (!beta) return current();
+  return navigator.locks.request('device', async () => {
+    const saved = await current();
+    if (saved?.endpoint) {
+      await chrome.storage.session.remove('device');
+      await removeOtherOrigins(saved.endpoint);
+      // ワイルドカードだけで許可されていた場合、整理後は個別の権限がない。
+      if (await chrome.permissions.contains(permissionFor(saved.endpoint))) return saved;
+    }
+    await forget();
+    return undefined;
+  });
+}
+
 /** サーバー側の失効とは別にブラウザ内の資格情報を破棄する。 */
-export async function disconnect() {
+export async function disconnect(expected?: Session) {
   await navigator.locks.request('device', async () => {
-    await chrome.storage.session.remove('device');
-    await chrome.permissions.remove(permission);
+    if (beta && expected) {
+      const saved = await current();
+      if (saved && saved.token !== expected.token) throw new Error('409');
+    }
+    await forget();
   });
 }
 
 /** 開いた時点の登録先と同じ場合だけ読み書きする。 */
 export function connection(session: Session) {
-  const { account, serverId, epoch, token } = session;
+  const { account, serverId, epoch, token, endpoint = loopback } = session;
   async function check() {
-    if ((await current())?.token !== token) throw new Error('401');
+    const saved = await current();
+    if (!saved || saved.token !== token || saved.account !== account || saved.endpoint !== session.endpoint ||
+        saved.serverId !== serverId || saved.epoch !== epoch) throw new Error('401');
     if (beta) {
       const selected = await mode();
       if (!selected || selected === 'pending' || selected.serverId !== serverId ||
@@ -98,7 +217,7 @@ export function connection(session: Session) {
   return {
     async list(query: string, folder: string, offset: number): Promise<Page> {
       await check();
-      const page = await post('library', token, { account, query, folder, offset });
+      const page = await post(endpoint, 'library', token, { account, query, folder, offset });
       if (page.serverId !== serverId || page.epoch !== epoch || page.api !== 1) throw new Error('409');
       return { ...page, account };
     },
@@ -106,12 +225,12 @@ export function connection(session: Session) {
       const fields = { account, serverId, epoch, operation: crypto.randomUUID(), kind, input, base };
       await check();
       try {
-        await post('operations', token, fields);
+        await post(endpoint, 'operations', token, fields);
       } catch (error) {
         // 応答の消失時だけ同じ要求を一度再送する。認可や版の拒否は再送しない。
         if (!(error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError'))) throw error;
         await check();
-        await post('operations', token, fields);
+        await post(endpoint, 'operations', token, fields);
       }
     },
   };
@@ -128,8 +247,8 @@ export async function mode() {
 export async function totals() {
   const device = await current();
   if (!device) throw new Error('401');
-  const { account, token, serverId, epoch } = device;
-  const result = await post('library', token, { account, totals: true });
+  const { account, token, serverId, epoch, endpoint = loopback } = device;
+  const result = await post(endpoint, 'library', token, { account, totals: true });
   if (result.api !== 1 || result.serverId !== serverId || result.epoch !== epoch ||
       !/^[a-z0-9_]{1,15}$/.test(result.handle) ||
       ![result.posts, result.archived, result.folders].every(n => Number.isSafeInteger(n) && n >= 0)) {
@@ -173,11 +292,10 @@ export async function choose(expected?: Awaited<ReturnType<typeof totals>>, proo
       if (!local.matches || local.proof !== proof) throw new Error('409');
       const result = await totals();
       if (JSON.stringify(result) !== JSON.stringify(expected)) throw new Error('409');
-      const { serverId, epoch } = result;
+      const { serverId, epoch, endpoint } = result;
       await chrome.storage.local.set({ serverMode: { serverId, epoch, endpoint } });
     } else {
-      await chrome.storage.session.remove('device');
-      await chrome.permissions.remove(permission);
+      await forget();
       await chrome.storage.local.remove('serverMode');
     }
   });
