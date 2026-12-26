@@ -48,7 +48,9 @@ export type Page = {
 
 function validExpiry(value: number) {
   const now = Date.now();
-  return Number.isSafeInteger(value) && value > now && value <= now + 90 * 86400000;
+  // 90 日登録でホストの時計が少し進んでいても拒否しない。発行済みの期限自体は延ばさない。
+  const clockSkew = 5 * 60000;
+  return Number.isSafeInteger(value) && value > now && value <= now + 90 * 86400000 + clockSkew;
 }
 
 function nonEmpty(value: unknown): value is string {
@@ -97,19 +99,20 @@ async function post(endpoint: string, path: 'pair' | 'library' | 'operations', c
 export async function pair(name: string, account: string, code: string, input = defaultEndpoint) {
   const endpoint = normalizeEndpoint(input);
   const permission = permissionFor(endpoint);
-  if (beta) await checkTarget(endpoint);
-  // ユーザー操作中に要求し、別画面で先に登録された場合はその権限を残す。
-  if (!await chrome.permissions.request(permission)) throw new Error('403');
+  // 権限の付与直後に別タブが未登録と判断して解除しないよう、要求から保存まで直列化する。
   await navigator.locks.request('device', async () => {
+    if (beta) await checkTarget(endpoint);
+    if (!await chrome.permissions.request(permission)) throw new Error('403');
     const existing = await current();
     if (existing) {
       if (beta && existing.endpoint !== endpoint) await chrome.permissions.remove(permission);
       throw new Error('409');
     }
+    let changed = false;
     try {
       if (beta) {
         await checkTarget(endpoint);
-        await cleanupRegistration(endpoint);
+        changed = await cleanupRegistration(endpoint);
       }
       const { token, expires } = await post(endpoint, 'pair', code, { name, endpoint, account });
       if (typeof token !== 'string' || !/^[\w-]{43}$/.test(token)) throw new Error('401');
@@ -127,14 +130,16 @@ export async function pair(name: string, account: string, code: string, input = 
           throw new Error('409');
         }
         await saveRegistration({ ...device, expires });
+        changed = true;
       } else {
         await chrome.storage.session.set({ device });
       }
     } catch (error) {
       await chrome.permissions.remove(permission);
       throw error;
+    } finally {
+      if (changed) await notifyChange();
     }
-    if (beta) await notifyChange();
   });
 }
 
@@ -157,11 +162,14 @@ async function cleanupRegistration(keep?: string) {
   if (stored !== undefined) await clearRegistration();
   await chrome.storage.session.remove('device');
   await removeOtherOrigins(keep);
-  if (stored !== undefined) await notifyChange();
+  return stored !== undefined;
 }
 
 async function forget() {
-  if (beta) return cleanupRegistration();
+  if (beta) {
+    if (await cleanupRegistration()) await notifyChange();
+    return;
+  }
   await chrome.storage.session.remove('device');
   await chrome.permissions.remove(permissionFor(loopback));
 }
@@ -171,10 +179,11 @@ export async function registrationForOptions() {
   if (!beta) return current();
   return navigator.locks.request('device', async () => {
     const saved = await current();
-    if (saved?.endpoint && await chrome.permissions.contains(permissionFor(saved.endpoint))) {
+    if (saved?.endpoint) {
       await chrome.storage.session.remove('device');
       await removeOtherOrigins(saved.endpoint);
-      return saved;
+      // ワイルドカードだけで許可されていた場合、整理後は個別の権限がない。
+      if (await chrome.permissions.contains(permissionFor(saved.endpoint))) return saved;
     }
     await forget();
     return undefined;
@@ -184,7 +193,10 @@ export async function registrationForOptions() {
 /** サーバー側の失効とは別にブラウザ内の資格情報を破棄する。 */
 export async function disconnect(expected?: Session) {
   await navigator.locks.request('device', async () => {
-    if (beta && expected && (await readRegistration())?.token !== expected.token) throw new Error('409');
+    if (beta && expected) {
+      const saved = await current();
+      if (saved && saved.token !== expected.token) throw new Error('409');
+    }
     await forget();
   });
 }

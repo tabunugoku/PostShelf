@@ -14,6 +14,7 @@ function Pair() {
   const [failed, setFailed] = useState(false);
   const [revision, setRevision] = useState(0);
   const [status, setStatus] = useState('');
+  const [submitError, setSubmitError] = useState('');
   useEffect(() => {
     if (!beta) return;
     const changed = (changes: Record<string, chrome.storage.StorageChange>) => {
@@ -27,6 +28,14 @@ function Pair() {
     };
   }, []);
   useEffect(() => {
+    if (!beta || !active) return;
+    const removed = (permissions: chrome.permissions.Permissions) => {
+      if (permissions.origins?.length) setRevision(value => value + 1);
+    };
+    chrome.permissions.onRemoved.addListener(removed);
+    return () => chrome.permissions.onRemoved.removeListener(removed);
+  }, [active]);
+  useEffect(() => {
     let disposed = false;
     setLoading(true);
     setFailed(false);
@@ -34,7 +43,9 @@ function Pair() {
       if (disposed) return;
       setTarget(selected);
       setSession(session);
-      setAddress(session?.endpoint ?? (selected && selected !== 'pending' ? selected.endpoint : defaultEndpoint));
+      if (session?.endpoint) setAddress(session.endpoint);
+      else if (selected && selected !== 'pending') setAddress(selected.endpoint);
+      if (session) setSubmitError('');
       setStatus('');
     }).catch(error => {
       if (disposed) return;
@@ -55,7 +66,7 @@ function Pair() {
   return <main class="pair">
     <h1>PostShelf Server</h1>
     <code>{location.origin}</code>
-    <output>{status}</output>
+    <output>{submitError}</output>
     {beta && !active && target === 'pending' ? <label>
       {t('serverEndpoint')}
       <input
@@ -84,9 +95,9 @@ function Pair() {
           setAddress(endpoint);
           setSession(await current());
         }
-        setStatus('');
+        setSubmitError('');
       } catch (error) {
-        setStatus(t('mcpStatusError', String(error)));
+        setSubmitError(t('mcpStatusError', String(error)));
       } finally {
         form.reset();
         setBusy(false);
