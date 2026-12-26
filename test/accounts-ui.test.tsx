@@ -205,7 +205,8 @@ describe('E-4: deleting an account\'s data / assigning data', () => {
   it('shows a banner for leftover "unknown" data and assigns it to the logged-in account (merging a duplicate tweet)', async () => {
     await seed();
     setAccountScope('unknown');
-    await setBookmarkFolders('1', ['f_old'], snap(1)); // me にもある tweetId 1 → 統合
+    const old = await createFolder({ name: '以前の資料' });
+    await setBookmarkFolders('1', [old.id], snap(1)); // me にもある tweetId 1 → 統合
     await addCollected([{ tweetId: '9', snapshot: snap(9) }]);
     await mount();
     expect($('.banner[aria-label="アカウント未設定"]').textContent).toContain('2 件');

@@ -9,7 +9,7 @@
     "check:dist": "node scripts/dist-check.mjs",
     "lint": "biome lint .",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p server",
     "verify": "node scripts/verify.mjs",
     "package": "node scripts/package.mjs",
     "release:check": "node scripts/release-check.mjs"

@@ -55,6 +55,6 @@ it('保存済みの引用の空の画像とアイコンは補い本文と URL �
 });
 
 it('新規保存時には引用を引き続き保存する', async () => {
-  await setBookmarkFolders('1', ['sample_folder'], incoming.snapshot);
+  await setBookmarkFolders('1', [], incoming.snapshot);
   expect(storedBookmarks(data)['me:1'].snapshot.quote).toEqual(incoming.snapshot.quote);
 });

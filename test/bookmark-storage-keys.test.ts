@@ -119,9 +119,10 @@ it('別々の実行環境の同時保存は別のポストを消さない', asyn
   const other = await import('../src/shared/storage');
   other.setAccountScope('sample_b');
   await other.listFolders();
+  const folder = await other.createFolder({ name: '別の棚' });
   await Promise.all([
     storage.setBookmarkFolders('3', ['sample_folder'], snapshot),
-    other.setBookmarkFolders('4', ['sample_folder'], snapshot),
+    other.setBookmarkFolders('4', [folder.id], snapshot),
   ]);
   expect(Object.keys(storedBookmarks(data)).sort()).toEqual([
     'sample_a:1', 'sample_a:2', 'sample_a:3', 'sample_b:1', 'sample_b:4',

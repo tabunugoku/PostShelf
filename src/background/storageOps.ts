@@ -4,19 +4,18 @@
  * MCP からの書き込みと content script からの保存・削除・フォルダ作成が並行しても、読み出しと書き込みが重ならない。
  */
 import type { Bookmark } from '../shared/models';
+import { browserLibrary } from '../shared/browserLibrary';
 import { isValidMcpId } from '../shared/mcpprotocol';
 import {
   addCollected,
   repairCollected,
   cleanQuote,
   cleanSnapshot,
-  createFolderOf,
   fillMissing,
   noteAccount,
   patchBookmarkFoldersOf,
   refreshFullText,
   removeBookmarkOf,
-  setBookmarkFoldersOf,
   StorageError,
   updateFolderOf,
   type FillItem,
@@ -162,7 +161,7 @@ async function dispatchStorageOp(op: StorageOpName, p: Record<string, unknown>):
       ) {
         throw new Error('invalid createFolder');
       }
-      return createFolderOf(p.accountId, {
+      return browserLibrary(p.accountId).createFolder({
         name: p.input.name,
         ...(p.input.icon !== undefined ? { icon: p.input.icon } : {}),
         ...(p.input.color !== undefined ? { color: p.input.color } : {}),
@@ -192,7 +191,7 @@ async function dispatchStorageOp(op: StorageOpName, p: Record<string, unknown>):
       if (!isValidMcpId(p.accountId) || !isValidMcpId(p.tweetId) || !isStrArray(p.folderIds) || !snapshot) {
         throw new Error('invalid setBookmarkFolders');
       }
-      return setBookmarkFoldersOf(p.accountId, p.tweetId, p.folderIds, snapshot);
+      return browserLibrary(p.accountId).save({ tweetId: p.tweetId, folderIds: p.folderIds, snapshot });
     }
     case 'patchBookmarkFolders': {
       const snapshot = parseValidSnapshot(p.snapshot);
