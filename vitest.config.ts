@@ -56,7 +56,7 @@ export default defineConfig({
           exclude: [
             ...configDefaults.exclude,
             ...jsdomTests,
-            ...(Number(process.versions.node.split('.')[0]) < 24 ? ['test/sqlite-library.test.ts'] : []),
+            ...(Number(process.versions.node.split('.')[0]) < 24 ? ['test/sqlite-*.test.ts'] : []),
           ],
         },
       },

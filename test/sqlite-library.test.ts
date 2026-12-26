@@ -1,3 +1,4 @@
+import { confirmAccount } from '../server/src/accounts';
 import { mkdtempSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -44,12 +45,23 @@ describe('SQLite の保存契約', () => {
     inspect = inspection;
   });
 
+  it.each(['unknown', '@', 'sample-a', '＠sample', 'a'.repeat(16)])('不正なハンドル %s は登録しない', (handle) => {
+    expect(() => confirmAccount(inspect, { kind: 'register', handle })).toThrow('INVALID_HANDLE');
+  });
+
+  it('未特定の固定 ID と存在しない固定 ID を対応付けない', () => {
+    const link = (id: string) => confirmAccount(inspect, { kind: 'link', id, expected: null, handle: 'sample_a' });
+    expect(() => link('unknown')).toThrow('INVALID_ACCOUNT');
+    expect(() => link('missing')).toThrow('UNKNOWN_ACCOUNT');
+  });
+
   function archive(account: string, tweet: string) {
     const result = inspect.prepare(`
-      UPDATE posts SET data = json_set(data, '$.archived', json('true'), '$.folderIds', json('[]'))
+      UPDATE posts SET data = json_set(data, '$.archived', json('true'))
       WHERE account = ? AND tweet = ?
     `).run(account, tweet);
     expect(result.changes).toBe(1);
+    inspect.prepare('DELETE FROM memberships WHERE account = ? AND tweet = ?').run(account, tweet);
   }
 
   libraryContract((id) => library.account(id), async (account, tweet) => archive(account, tweet));
@@ -193,7 +205,7 @@ describe('SQLite の保存契約', () => {
   it('結果の書き込み失敗なら履歴と未分類とポストを含め全体を取り消す', () => {
     inspect.exec("CREATE TRIGGER fail BEFORE INSERT ON receipts BEGIN SELECT RAISE(ABORT, 'failed'); END");
     expect(() => library.apply('sample_a', 'one', command)).toThrow('failed');
-    for (const table of ['accounts', 'folders', 'posts', 'operations', 'changes']) {
+    for (const table of ['accounts', 'folders', 'posts', 'memberships', 'operations', 'changes']) {
       expect(inspect.prepare('SELECT 1 FROM ' + table).get()).toBeUndefined();
     }
     inspect.exec('DROP TRIGGER fail');

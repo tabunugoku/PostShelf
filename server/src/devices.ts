@@ -1,0 +1,159 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { destination } from './destination.mjs';
+import { transaction } from './transaction.mjs';
+
+const secret = () => randomBytes(32).toString('base64url');
+const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+const minute = 60_000;
+
+type Grant = {
+  id: string;
+  name: string;
+  role: 'browser' | 'agent';
+  account: string;
+  handle: string;
+  scopes: string;
+  endpoint: string;
+  origin: string;
+  expires: number;
+  lifetime: number;
+  state: string;
+};
+
+/** 認証情報は退避対象のライブラリに書かず、復元世代・確認済みの対応に結び付ける。 */
+export class Devices {
+  private db: DatabaseSync;
+  private library: DatabaseSync;
+  private get key() {
+    const meta = this.library.prepare('SELECT server_id, epoch FROM metadata').get()!;
+    return JSON.stringify([meta.server_id, meta.epoch]);
+  }
+
+  constructor(file: string, library: DatabaseSync) {
+    this.library = library;
+    this.db = new DatabaseSync(file);
+    try {
+      this.db.exec(`
+        PRAGMA busy_timeout = 3000;
+        PRAGMA trusted_schema = OFF;
+        CREATE TABLE IF NOT EXISTS devices (
+          id TEXT PRIMARY KEY, realm TEXT NOT NULL, name TEXT NOT NULL,
+          role TEXT NOT NULL, account TEXT NOT NULL, handle TEXT NOT NULL, scopes TEXT NOT NULL,
+          endpoint TEXT NOT NULL, origin TEXT NOT NULL, state TEXT NOT NULL,
+          hash TEXT UNIQUE, expires INTEGER NOT NULL, lifetime INTEGER NOT NULL
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS audit (
+          time INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, result TEXT NOT NULL
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS audit_failed ON audit(actor, action, time);
+        CREATE TABLE IF NOT EXISTS attempts (time INTEGER NOT NULL) STRICT;
+      `);
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+  }
+
+  private record(actor: string, action: string, target: string, result: string) {
+    this.db.prepare('INSERT INTO audit VALUES (?, ?, ?, ?, ?)').run(Date.now(), actor, action, target, result);
+  }
+
+  private handle(account: string) {
+    return this.library.prepare('SELECT handle FROM account_links WHERE account = ?').get(account)?.handle;
+  }
+
+  /** 所有者が確認した 1 アカウント、接続先、呼び出し元に限って 5 分間有効なコードを発行する。 */
+  issue(name: string, role: string, account: string, scopes: string, endpoint: string, origin: string, days: number,
+    replace?: string) {
+    const local = /^http:\/\/127\.0\.0\.1:(\d+)$/.exec(endpoint);
+    const expected = local ? destination(Number(local[1])) : destination(17323, endpoint);
+    if (expected !== endpoint ||
+        !/^[\p{L}\p{N}_. -]{1,64}$/u.test(name) || !name.trim() ||
+        !['browser', 'agent'].includes(role) || !Number.isInteger(days) || days < 1 || days > 90 ||
+        !/^read(?:,classify)?(?:,archive)?$/.test(scopes) ||
+        (role === 'browser' ? !/^chrome-extension:\/\/[a-p]{32}$/.test(origin) : origin !== '-')) {
+      throw new Error('INVALID_GRANT');
+    }
+    const handle = this.handle(account);
+    if (!handle) throw new Error('UNLINKED_ACCOUNT');
+    return transaction(this.db, () => {
+      if (replace !== undefined) this.remove(replace);
+      const id = randomUUID();
+      const code = secret();
+      const expires = Date.now() + 5 * minute;
+      this.db.prepare(`INSERT INTO devices VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`)
+        .run(id, this.key, name, role, account, handle, scopes, endpoint, origin, digest(code), expires, days * 1440 * minute);
+      this.record('owner', 'issue', id, 'ok');
+      return { id, name, endpoint, expires, code };
+    });
+  }
+
+  private remove(id: string) {
+    const result = this.db.prepare(`UPDATE devices SET state = 'revoked', hash = NULL
+      WHERE id = ? AND realm = ? AND state <> 'revoked'`).run(id, this.key);
+    if (!result.changes) throw new Error('UNKNOWN_DEVICE');
+    this.record('owner', 'revoke', id, 'ok');
+  }
+
+  /** 登録前のコードも即時に無効にする。 */
+  revoke(id: string) {
+    transaction(this.db, () => this.remove(id));
+  }
+
+  /** 秘密や照合用ハッシュは返さない。 */
+  list() {
+    return this.db.prepare(`SELECT id, name, role, account, handle, scopes, endpoint, origin, expires,
+      CASE WHEN expires <= ? AND state != 'revoked' THEN 'expired' ELSE state END AS state
+      FROM devices WHERE realm = ?`).all(Date.now(), this.key);
+  }
+
+  /** 直近の記録。認証に失敗した要求の任意文字列は保存しない。 */
+  audit() {
+    return this.db.prepare('SELECT * FROM audit ORDER BY rowid DESC LIMIT 100').all();
+  }
+
+  /** コード消費とトークン発行を一括で確定し、以後も要求ごとに権限を引き直す。 */
+  request(pair: boolean, credential: string, endpoint: string, origin: string, fields: Record<string, unknown>) {
+    return transaction(this.db, () => {
+      const now = Date.now();
+      if (pair) {
+        this.db.prepare('DELETE FROM attempts WHERE time <= ?').run(now - minute);
+        if (this.db.prepare('SELECT 1 FROM attempts LIMIT 1 OFFSET 9').get()) return { status: 429 };
+        this.db.prepare('INSERT INTO attempts VALUES (?)').run(now);
+      }
+      const grant = this.db.prepare(`SELECT * FROM devices
+        WHERE realm = ? AND state = ? AND hash = ? AND expires > ? AND endpoint = ? AND origin = ?`)
+        .get(this.key, pair ? 'pending' : 'active', digest(credential), now, endpoint, origin) as Grant | undefined;
+      if (!grant || this.handle(grant.account) !== grant.handle) {
+        // 無認証の連続要求で監査 DB を埋めないよう、匿名の確認失敗は 1 分に 1 件に集約する。
+        if (pair) this.record('anonymous', 'pair', '-', 'denied');
+        else if (!this.db.prepare(`SELECT 1 FROM audit WHERE actor = 'anonymous' AND action = 'check'
+          AND time > ? LIMIT 1`).get(now - minute)) {
+          this.record('anonymous', 'check', '-', 'denied');
+        }
+        return { status: 401 };
+      }
+      if (pair) {
+        if (fields.name !== grant.name || fields.endpoint !== endpoint) {
+          this.record(grant.id, 'pair', grant.id, 'denied');
+          return { status: 403 };
+        }
+        const token = secret();
+        const expires = now + grant.lifetime;
+        this.db.prepare("UPDATE devices SET hash = ?, state = 'active', expires = ? WHERE id = ?")
+          .run(digest(token), expires, grant.id);
+        this.record(grant.id, 'pair', grant.id, 'ok');
+        return { status: 200, body: { id: grant.id, token, expires } };
+      }
+      const allowed = fields.account === grant.account && grant.scopes.split(',').includes(String(fields.scope));
+      this.record(grant.id, 'check', grant.account, allowed ? 'ok' : 'denied');
+      return allowed ? { status: 200, body: { id: grant.id, role: grant.role } } : { status: 403 };
+    });
+  }
+
+  /** CLI と待ち受けの終了時に認証 DB を閉じる。 */
+  close() {
+    this.db.close();
+  }
+}
