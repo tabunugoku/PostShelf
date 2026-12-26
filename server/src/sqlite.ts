@@ -9,10 +9,7 @@ import {
   type SavePost,
 } from '../../src/shared/library';
 import { COLORS, FOLDER_ICON, ICONS, INBOX_ID, type Bookmark, type Folder } from '../../src/shared/libraryModels';
-
-// 未知の SQLite ファイルを PostShelf 用として初期化しない。
-const APPLICATION_ID = 0x50534846;
-const VERSION = 2;
+import { APPLICATION_ID, SCHEMA, VERSION } from './schema.mjs';
 
 function transaction<T>(db: DatabaseSync, write: () => T): T {
   db.exec('BEGIN IMMEDIATE');
@@ -35,47 +32,11 @@ function initialize(db: DatabaseSync) {
     const id = db.prepare('PRAGMA application_id').get()?.application_id;
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
     if (id === APPLICATION_ID && version === VERSION) return;
-    // 既存版の移行はバックアップ・復旧手順を実装するまで拒否する。
+    // 移行手順がない版や他のアプリの DB を初期化しない。
     if (id !== 0 || version !== 0 || db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get()) {
       throw new Error('UNSUPPORTED_DATABASE');
     }
-    db.exec(`
-      CREATE TABLE metadata (
-        server_id TEXT PRIMARY KEY, epoch TEXT NOT NULL
-      ) STRICT;
-      CREATE TABLE accounts (id TEXT PRIMARY KEY) STRICT;
-      CREATE TABLE folders (
-        account TEXT NOT NULL REFERENCES accounts(id), id TEXT NOT NULL, parent TEXT,
-        data TEXT NOT NULL CHECK(json_valid(data)),
-        PRIMARY KEY(account, id),
-        FOREIGN KEY(account, parent) REFERENCES folders(account, id)
-      ) STRICT;
-      CREATE TABLE posts (
-        account TEXT NOT NULL REFERENCES accounts(id), tweet TEXT NOT NULL,
-        generation TEXT NOT NULL, revision INTEGER NOT NULL,
-        data TEXT NOT NULL CHECK(json_valid(data)),
-        PRIMARY KEY(account, tweet)
-      ) STRICT;
-      CREATE TABLE operations (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        account TEXT NOT NULL REFERENCES accounts(id),
-        operation TEXT NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL,
-        committed_at INTEGER NOT NULL, request TEXT NOT NULL,
-        UNIQUE(account, operation)
-      ) STRICT;
-      CREATE TABLE changes (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        account TEXT NOT NULL REFERENCES accounts(id),
-        kind TEXT NOT NULL, target TEXT NOT NULL
-      ) STRICT;
-      CREATE INDEX account_changes ON changes(account, seq);
-      CREATE TABLE receipts (
-        seq INTEGER PRIMARY KEY REFERENCES operations(seq),
-        result TEXT NOT NULL CHECK(json_valid(result))
-      ) STRICT;
-      PRAGMA application_id = ${APPLICATION_ID};
-      PRAGMA user_version = ${VERSION};
-    `);
+    db.exec(SCHEMA);
     db.prepare('INSERT INTO metadata VALUES (?, ?)').run(randomUUID(), randomUUID());
   });
 }
