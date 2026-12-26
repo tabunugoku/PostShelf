@@ -1,4 +1,18 @@
 {
+  "serverRememberInfo": {
+    "message": "このChromeプロファイルに登録情報を保存します。期限内はChromeを再起動しても登録が続きます。"
+  },
+  "serverForget": {
+    "message": "この端末の登録情報を削除"
+  },
+  "serverValidUntil": {
+    "message": "有効期限は $DATE$ です。",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
   "serverFreeze": {
     "message": "ブラウザ内の保存を一時停止して拡張を再読み込み"
   },

@@ -1,4 +1,18 @@
 {
+  "serverRememberInfo": {
+    "message": "Registration is saved in this Chrome profile and survives restarts until it expires."
+  },
+  "serverForget": {
+    "message": "Remove registration from this device"
+  },
+  "serverValidUntil": {
+    "message": "Valid until $DATE$.",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
   "serverFreeze": {
     "message": "Pause browser saves and reload the extension"
   },

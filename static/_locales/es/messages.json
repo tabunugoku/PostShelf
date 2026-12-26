@@ -1,4 +1,18 @@
 {
+  "serverRememberInfo": {
+    "message": "El registro se guarda en este perfil de Chrome y se conserva al reiniciar hasta que caduque."
+  },
+  "serverForget": {
+    "message": "Eliminar el registro de este dispositivo"
+  },
+  "serverValidUntil": {
+    "message": "Válido hasta el $DATE$.",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
   "serverFreeze": {
     "message": "Pausar el guardado en el navegador y recargar la extensión"
   },

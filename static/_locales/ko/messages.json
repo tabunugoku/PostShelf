@@ -1,4 +1,18 @@
 {
+  "serverRememberInfo": {
+    "message": "이 Chrome 프로필에 등록 정보가 저장됩니다. 만료 전에는 Chrome을 다시 시작해도 등록이 유지됩니다."
+  },
+  "serverForget": {
+    "message": "이 기기에서 등록 정보 삭제"
+  },
+  "serverValidUntil": {
+    "message": "만료일은 $DATE$입니다.",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
   "serverFreeze": {
     "message": "브라우저 저장을 일시 중지하고 확장 프로그램 새로고침"
   },

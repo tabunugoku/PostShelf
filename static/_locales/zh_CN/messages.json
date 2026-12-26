@@ -1,4 +1,18 @@
 {
+  "serverRememberInfo": {
+    "message": "注册信息将保存在此 Chrome 个人资料中，有效期内重启 Chrome 后仍可使用。"
+  },
+  "serverForget": {
+    "message": "删除此设备上的注册信息"
+  },
+  "serverValidUntil": {
+    "message": "有效期至 $DATE$。",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
   "serverFreeze": {
     "message": "暂停浏览器内保存并重新加载扩展"
   },

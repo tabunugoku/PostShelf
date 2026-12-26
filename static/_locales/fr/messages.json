@@ -1,4 +1,18 @@
 {
+  "serverRememberInfo": {
+    "message": "L’enregistrement est conservé dans ce profil Chrome après chaque redémarrage jusqu’à son expiration."
+  },
+  "serverForget": {
+    "message": "Supprimer l’enregistrement de cet appareil"
+  },
+  "serverValidUntil": {
+    "message": "Valable jusqu’au $DATE$.",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
   "serverFreeze": {
     "message": "Suspendre l’enregistrement local et recharger l’extension"
   },

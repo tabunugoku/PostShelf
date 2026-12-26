@@ -18,7 +18,8 @@ const manifest = JSON.parse(readFileSync(file, 'utf8'));
 manifest.version = BETA_VERSION.split('-')[0];
 manifest.version_name = BETA_VERSION;
 manifest.options_page = 'pair.html';
-manifest.optional_host_permissions.push(new URL(endpoint).protocol + '//' + new URL(endpoint).hostname + '/*');
+// 宣言は候補の範囲。実際の許可は登録時に選んだホストだけに求める。
+manifest.optional_host_permissions.push('http://127.0.0.1/*', 'https://*.ts.net/*');
 manifest.content_security_policy = {
   extension_pages: "script-src 'self'; object-src 'none'; form-action 'none'",
 };
@@ -27,7 +28,7 @@ cpSync('server/chrome/library.css', join(outdir, 'library.css'));
 for (const name of ['server', 'pair']) {
   writeFileSync(join(outdir, name + '.html'), `<!doctype html>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="connect-src 'self' ${endpoint}">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' http://127.0.0.1:17323 https://*.ts.net">
 <title>PostShelf Server</title>
 <link rel="stylesheet" href="library.css">
 <body><script defer src="${name}.js"></script></body>`);
