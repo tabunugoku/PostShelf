@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { canParent } from '../../src/shared/folderRules.ts';
+import { canParent, withoutDescendants } from '../../src/shared/folderRules.ts';
 import {
   preparePost,
   withInboxFolder,
@@ -92,6 +92,10 @@ function save(db: DatabaseSync, account: string, input: SavePost): Bookmark {
   const folders = readFolders(db, account);
   const post = preparePost(account, folders, prev, input);
   if (post.archived) return post;
+  return storePost(db, account, post, folders);
+}
+
+function storePost(db: DatabaseSync, account: string, post: Bookmark, folders = readFolders(db, account)): Bookmark {
   if (post.folderIds.includes(INBOX_ID) && !folders.some((f) => f.id === INBOX_ID)) {
     const inbox = withInboxFolder(folders, account).at(-1)!;
     insertFolder(db, account, inbox);
@@ -110,9 +114,34 @@ function save(db: DatabaseSync, account: string, input: SavePost): Bookmark {
 
 type Version = { generation: string; revision: number };
 type Operation =
+  | { kind: 'archive' | 'unarchive'; input: { tweetId: string }; base: Version }
+  | { kind: 'add' | 'remove'; input: { tweetId: string; folderIds: string[] }; base: Version }
   | { kind: 'create'; input: NewFolder }
   | { kind: 'save'; input: SavePost; base?: Version | null }
   | { kind: 'classify'; input: Pick<SavePost, 'tweetId' | 'folderIds'>; base: Version };
+
+function editPost(db: DatabaseSync, account: string, command: Exclude<Operation, { kind: 'save' | 'create' | 'classify' }>) {
+  const { tweetId } = command.input;
+  const post = readPost(db, account, tweetId);
+  if (!post) throw new Error('STALE_POST');
+  if ('folderIds' in command.input) {
+    if (post.archived) throw new Error('STALE_POST');
+    const folders = readFolders(db, account);
+    const ids = command.input.folderIds;
+    if (ids.some(id => id === INBOX_ID || !folders.some(f => f.id === id))) throw new Error('UNKNOWN_FOLDER');
+    const add = command.kind === 'add';
+    if (ids.every(id => post.folderIds.includes(id) === add)) return post;
+    const folderIds = add
+      ? [...post.folderIds, ...ids]
+      : withoutDescendants(post.folderIds, ids, folders);
+    return classify(db, account, { tweetId, folderIds });
+  }
+  const archive = command.kind === 'archive';
+  if (archive === !!post.archived) return post;
+  if (archive) return storePost(db, account, { ...post, archived: true, archivedAt: Date.now(), folderIds: [] });
+  const { archived, archivedAt, ...active } = post;
+  return storePost(db, account, { ...active, folderIds: [INBOX_ID] });
+}
 
 function classify(db: DatabaseSync, account: string, input: Pick<SavePost, 'tweetId' | 'folderIds'>) {
   const post = readPost(db, account, input.tweetId);
@@ -157,24 +186,27 @@ export class SqliteLibrary {
         FROM posts WHERE account = ?
       `).get(account, account);
       const meta = this.db.prepare('SELECT server_id, epoch FROM metadata').get()!;
-      return { ...counts, serverId: meta.server_id, epoch: meta.epoch, api: 1 };
-    });
+      return {
+        posts: Number(counts!.posts), folders: Number(counts!.folders), archived: Number(counts!.archived),
+        serverId: meta.server_id, epoch: meta.epoch, api: 1,
+      };
+    }, true);
   }
 
   /** ページごとにアカウント対応と版が一致するスナップショットを読み出す。 */
-  page(account: string, handle: string, query: string, folder: string, offset: number) {
+  page(account: string, handle: string, query: string, folder: string, offset: number, archived = false) {
     return transaction(this.db, () => {
       if (resolveHandle(this.db, handle) !== account) throw new Error('ACCOUNT_MISMATCH');
       const meta = this.db.prepare('SELECT server_id, epoch FROM metadata').get()!;
       const terms = query.normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
       const posts = [];
       const sql = SELECT_POSTS + `
-        AND coalesce(json_extract(p.data, '$.archived'), 0) = 0
+        AND coalesce(json_extract(p.data, '$.archived'), 0) = ?
         AND (? = '' OR EXISTS (
           SELECT 1 FROM memberships f WHERE f.account = p.account AND f.tweet = p.tweet AND f.folder = ?
         )) ORDER BY json_extract(p.data, '$.savedAt') DESC, p.rowid DESC
       `;
-      for (const row of this.db.prepare(sql).iterate(account, folder, folder)) {
+      for (const row of this.db.prepare(sql).iterate(account, Number(archived), folder, folder)) {
         const post = toPost(row);
         const { text, handle: authorHandle, author, quote } = post.snapshot;
         const haystack = [text, authorHandle, author, quote?.text, quote?.author, quote?.handle]
@@ -191,7 +223,7 @@ export class SqliteLibrary {
         serverId: meta.server_id, epoch: meta.epoch, api: 1,
         folders: readFolders(this.db, account), posts: posts.slice(0, 25), more: posts.length > 25,
       };
-    });
+    }, true);
   }
 
   /** 同じ操作 ID は同じ要求に限って確定済みの結果を返す。 */
@@ -232,13 +264,32 @@ export class SqliteLibrary {
       let result: Bookmark | Folder;
       if (command.kind === 'create') result = create(db, account, command.input);
       else if (command.kind === 'classify') result = classify(db, account, command.input);
-      else result = save(db, account, command.input);
+      else if (command.kind === 'save') result = save(db, account, command.input);
+      else result = editPost(db, account, command);
       const target = 'tweetId' in result ? result.tweetId : result.id;
       const row = db.prepare('INSERT INTO operations(account, operation, kind, target, committed_at, request) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(account, operation, command.kind === 'classify' ? 'save' : command.kind, target, Date.now(), request);
+        .run(account, operation, command.kind === 'create' ? 'create' : 'save', target, Date.now(), request);
       db.prepare('INSERT INTO receipts VALUES (?, ?)').run(row.lastInsertRowid, JSON.stringify(result));
       return result;
     });
+  }
+
+  /** ポスト本文を読み込まず、認可されたフォルダだけを取得する。 */
+  folderList(account: string, handle: string) {
+    return transaction(this.db, () => {
+      if (resolveHandle(this.db, handle) !== account) throw new Error('ACCOUNT_MISMATCH');
+      return readFolders(this.db, account);
+    }, true);
+  }
+
+  /** MCP 用の単件読み取り。表示内容と編集の基準版は同じ時点のものを返す。 */
+  detail(account: string, handle: string, tweet: string) {
+    return transaction(this.db, () => {
+      if (resolveHandle(this.db, handle) !== account) throw new Error('ACCOUNT_MISMATCH');
+      const post = readPost(this.db, account, tweet);
+      if (!post) throw new Error('UNKNOWN_POST');
+      return { ...post, version: this.version(account, tweet) };
+    }, true);
   }
 
   /** ポストの世代と版を返す。存在しなければ新規限定の基準とする。 */

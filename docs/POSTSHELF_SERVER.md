@@ -1,6 +1,10 @@
 # PostShelf Server 実装計画
 
-2026-12-26 · Phase 1 着手 · v3.0 候補。現行版の保存先や通信先は変わらない。
+2026-12-26 · Phase 5 試験中 · v3.0 候補。現行版の保存先や通信先は変わらない。
+
+### Phase 5 の常駐 MCP 試験
+
+[接続・権限・監査と確認状況](SERVER_MCP.md)。SDK と Chromium のローカル試験を実施。Muse 本体での確認は未完了。
 
 ### Phase 2 の移行試験
 
@@ -96,7 +100,7 @@ node server/db.mjs restore ./backups/postshelf-backup-XXXXXX ./restored
 
 Node.js 24 でルートの `npm ci` を済ませ、`node server/check.mjs` を実行する。
 一時 DB に架空のフォルダとポストを保存し、別プロセスで読み戻してから試験ファイルを削除する。
-Windows ARM64、Node.js 24.22.3 で確認した。[手動起動と登録試験](SERVER_CLI.md)は別の試験用拡張で行う。Chrome からの移行は未実装。
+Windows ARM64、Node.js 24.22.3 で確認した。[手動起動と登録試験](SERVER_CLI.md)は別の試験用拡張で行う。Chrome からの移行は別プロファイルで試験する。
 `npm test -- browser-library sqlite-library` で両方の保存先を検査できる。Node.js 24 未満では SQLite の試験を除外する。
 
 | 段階 | 実装済みの範囲 | 残る作業 |
@@ -104,7 +108,9 @@ Windows ARM64、Node.js 24.22.3 で確認した。[手動起動と登録試験](
 | 1A | [アカウント別の保存契約](../src/shared/library.ts)でポストの保存・取得・一覧・保存済み ID とフォルダの作成・一覧を共通化。拡張では X 上の保存とフォルダ作成に適用 | 管理画面の一括読み込みと件数、変更通知、世代付き編集、アーカイブなどはブラウザ内の処理を継続 |
 | 1B | [SQLite](../server/src/sqlite.ts) の変更番号、再送、世代・版の照合、所属の正規化、[対応表](../server/src/accounts.ts)、[退避・復元と第 3 版への移行](../server/src/recovery.ts) | OS 間の復旧と強制終了の実機確認 |
 | 1C | [CLI と端末認証](SERVER_CLI.md)、[ユーザー単位の常駐](SERVER_SERVICE.md)、ローカル接続の権限試作 | 3 OS での再起動・解除、遠隔転送、配布権限審査。Windows はログオンタスクで試作 |
-| 1D | [Chrome 試験版から新規保存、一覧、検索、フォルダ作成・分類](SERVER_CHROME.md) | X 実機と Chrome の権限確認。配布版での切り替えは Phase 2 |
+| 1D | [Chrome 試験版から新規保存、一覧、検索、フォルダ作成・分類](SERVER_CHROME.md) | X 実機と Chrome の権限確認。通常配布版の切り替えは未対応 |
+| 2 | [バックアップ移行とベータ版の切り替え](SERVER_MIGRATION.md) | 実機での移行・復元試験 |
+| 5 | [常駐 MCP、エージェント別の認可、監査、Chrome の再取得](SERVER_MCP.md) | Mac mini と Muse を使った接続・再起動試験 |
 
 試作 DB は第 3 版。第 1 版と未知の版は自動変換せず、開く前の検査で拒否する。試験には新しい一時 DB を使う。
 サーバーの実行には Node.js 24 以上を要求し、CI は Node.js 24 で検査する。

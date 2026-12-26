@@ -1,3 +1,4 @@
+import { mcpRequest } from './mcp.ts';
 import { libraryRequest } from './libraryApi.ts';
 import type { SqliteLibrary } from './sqlite';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -8,40 +9,65 @@ const loopback = '127.0.0.1';
 
 function send(res: ServerResponse, status: number, body?: unknown) {
   res.writeHead(status, {
-    'Content-Type': 'application/json',
+    ...(status === 202 ? { 'Content-Length': '0' } : { 'Content-Type': 'application/json' }),
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
     Connection: 'close',
   });
-  res.end(JSON.stringify(body ?? {}));
+  res.end(status === 202 ? undefined : JSON.stringify(body ?? {}));
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, devices: Devices, remote?: string, library?: SqliteLibrary) {
   const headers = req.headers;
+  const mcp = library && req.url === '/mcp';
+  if (mcp && headers.origin !== undefined) return send(res, 403);
+  const unsupported = mcp && (req.method === 'GET' || req.method === 'DELETE');
   const pair = req.url === '/v1/pair';
   const browse = req.url === '/v1/library';
   const api = library && (browse || req.url === '/v1/operations');
   const origin = headers.origin;
   const endpoint = destination(req.socket.localPort!, remote);
-  if (req.rawHeaders.length > 128 || req.method !== 'POST' || (!api && !pair && req.url !== '/v1/check') ||
+  if (req.rawHeaders.length > 128 || (!unsupported && req.method !== 'POST') || (!mcp && !api && !pair && req.url !== '/v1/check') ||
       headers.host !== new URL(endpoint).host ||
       (origin !== undefined && !/^chrome-extension:\/\/[a-p]{32}$/.test(origin)) ||
-      Object.values(req.headersDistinct).some(values => values?.length !== 1) ||
+      Object.entries(req.headersDistinct).some(([name, values]) => values?.length !== 1 && !(mcp && name === 'accept')) ||
       Object.keys(headers).some(key => key === 'forwarded' || key.startsWith('x-forwarded-') && !remote) ||
       (remote && headers['x-forwarded-proto'] !== 'https')) return send(res, 403);
 
-  if (headers['content-type'] !== 'application/json' || headers['transfer-encoding'] ||
-      headers['content-encoding'] || !headers['content-length']) return send(res, 400);
-  if (Number(headers['content-length']) > (api ? 256 * 1024 : 2048)) return send(res, 413);
   const credential = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(headers.authorization ?? '')?.[1];
+  if (unsupported) {
+    if (!credential) return send(res, 401);
+    const reply = devices.agent(credential, endpoint, () => ({ status: 405, action: 'mcp', result: 'unsupported' }));
+    if (reply.status === 405) res.setHeader('Allow', 'POST');
+    return send(res, reply.status);
+  }
+  const json = mcp
+    ? /^application\/json(?:;\s*charset=utf-8)?$/i.test(headers['content-type'] ?? '')
+    : headers['content-type'] === 'application/json';
+  const streaming = mcp && headers['transfer-encoding'] === 'chunked' && !headers['content-length'];
+  if (!json || headers['content-encoding'] ||
+      (!streaming && (headers['transfer-encoding'] || !headers['content-length']))) return send(res, 400);
+  const limit = api || mcp ? 256 * 1024 : 2048;
+  if (Number(headers['content-length']) > limit) return send(res, 413);
   if (!credential) return send(res, 401);
   const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk);
+  let size = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > limit) return send(res, 413);
+    chunks.push(chunk);
+  }
   let fields;
   try {
     fields = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
   } catch {
     return send(res, 400);
+  }
+  if (mcp && library) {
+    const protocol = headers['mcp-protocol-version'];
+    if (Array.isArray(protocol)) return send(res, 400);
+    const reply = mcpRequest(library, devices, credential, endpoint, fields, protocol);
+    return send(res, reply.status, reply.body);
   }
   if (api && library) {
     if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return send(res, 400);

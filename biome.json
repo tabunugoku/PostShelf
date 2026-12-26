@@ -12,6 +12,7 @@
       "mcp/build.mjs",
       "mcp/build-options.mjs",
       "mcp/check-notices.mjs",
+      "mcp/check-server.mjs",
       "mcp/notices.mjs",
       "vitest.config.ts",
       "mcp/vitest.config.ts"

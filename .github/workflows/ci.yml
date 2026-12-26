@@ -43,6 +43,8 @@ jobs:
       - name: mcp/ test
         working-directory: mcp
         run: npm test
+      - name: PostShelf Server MCP SDK
+        run: node mcp/check-server.mjs
       - name: mcp/ build
         working-directory: mcp
         run: npm run build

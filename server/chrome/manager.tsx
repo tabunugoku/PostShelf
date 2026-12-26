@@ -63,11 +63,12 @@ function Manager() {
     next = filters,
     write?: (client: Client) => Promise<void | false>,
     success = '',
+    refreshOnly = false,
   ) {
     if (loading.current) return;
     loading.current = true;
     setBusy(true);
-    setNotice('');
+    if (!refreshOnly) setNotice('');
     setError('');
     try {
       const session = await current();
@@ -82,11 +83,16 @@ function Manager() {
         if (!(err instanceof Error) || err.message !== '409') throw err;
         conflict = true;
       }
-      const result = await client.list(next.query, next.folder, next.offset);
+      let result = await client.list(next.query, next.folder, next.offset);
+      if (next.offset && !result.posts.length) {
+        next = { ...next, offset: 0 };
+        result = await client.list(next.query, next.folder, 0);
+      }
+      if (refreshOnly && document.querySelector('article form, details[open]')) return;
       setFilters(next);
       setPage(result);
       setRevision(value => value + 1);
-      setNotice(conflict ? t('mcpStatusError', '409') : success);
+      if (!refreshOnly) setNotice(conflict ? t('mcpStatusError', '409') : success);
     } catch (err) {
       setPage(undefined);
       setError(t('mcpStatusError', String(err)));
@@ -103,6 +109,24 @@ function Manager() {
     chrome.storage.session.onChanged.addListener(changed);
     return () => chrome.storage.session.onChanged.removeListener(changed);
   }, []);
+
+  useEffect(() => {
+    // 編集中のチェックを消さない。保存時の版が古ければ競合として再取得する。
+    const refresh = () => {
+      if (document.visibilityState !== 'visible' || document.querySelector('article form, details[open]')) return;
+      void load(filters, undefined, '', true);
+    };
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('online', refresh);
+    window.addEventListener('pageshow', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('online', refresh);
+      window.removeEventListener('pageshow', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [filters]);
 
   function capture() {
     // タブの応答を待つ間も操作をロックして、連打で別の操作 ID を発行しない。

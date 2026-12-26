@@ -66,6 +66,17 @@ export class Devices {
   /** 所有者が確認した 1 アカウント、接続先、呼び出し元に限って 5 分間有効なコードを発行する。 */
   issue(name: string, role: string, account: string, scopes: string, endpoint: string, origin: string, days: number,
     replace?: string) {
+    return this.register(name, role, account, scopes, endpoint, origin, days, false, replace);
+  }
+
+  /** 所有者の対話端末専用。外部の登録試行枠を使わず、再発行と失効を同時に確定する。 */
+  agentToken(name: string, account: string, scopes: string, endpoint: string, days: number, replace?: string) {
+    const grant = this.register(name, 'agent', account, scopes, endpoint, '-', days, true, replace);
+    return { token: grant.code, id: grant.id, expires: grant.expires };
+  }
+
+  private register(name: string, role: string, account: string, scopes: string, endpoint: string, origin: string,
+    days: number, active: boolean, replace?: string) {
     const local = /^http:\/\/127\.0\.0\.1:(\d+)$/.exec(endpoint);
     const expected = local ? destination(Number(local[1])) : destination(17323, endpoint);
     if (expected !== endpoint ||
@@ -79,13 +90,19 @@ export class Devices {
     const handle = this.handle(account);
     if (!handle) throw new Error('UNLINKED_ACCOUNT');
     return transaction(this.db, () => {
-      if (replace !== undefined) this.remove(replace);
+      if (replace !== undefined) {
+        if (active && !this.db.prepare("SELECT 1 FROM devices WHERE id = ? AND role = 'agent' AND account = ?")
+          .get(replace, account)) throw new Error('UNKNOWN_DEVICE');
+        this.remove(replace);
+      }
       const id = randomUUID();
       const code = secret();
-      const expires = Date.now() + 5 * minute;
-      this.db.prepare(`INSERT INTO devices VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`)
-        .run(id, this.key, name, role, account, handle, scopes, endpoint, origin, digest(code), expires, days * 1440 * minute);
-      this.record('owner', 'issue', id, 'ok');
+      const lifetime = days * 1440 * minute;
+      const expires = Date.now() + (active ? lifetime : 5 * minute);
+      this.db.prepare('INSERT INTO devices VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, this.key, name, role, account, handle, scopes, endpoint, origin,
+          active ? 'active' : 'pending', digest(code), expires, lifetime);
+      this.record('owner', active ? 'mcp-token' : 'issue', id, 'ok');
       return { id, name, endpoint, expires, code };
     });
   }
@@ -132,6 +149,29 @@ export class Devices {
       const result = allowed ? run(grant) : { status: 403 };
       this.record(grant.id, action, grant.account, String(result.status));
       return result;
+    });
+  }
+
+  /** Origin のないエージェント専用。失効処理と排他し、本文や任意の入力を監査に記録しない。 */
+  agent(
+    credential: string, endpoint: string,
+    run: (grant: Pick<Grant, 'id' | 'account' | 'handle' | 'scopes'> & { serverId: string; epoch: string }) =>
+      { status: number; body?: unknown; action: string; target?: string; result: string },
+  ) {
+    return transaction(this.db, () => {
+      const realm = this.key;
+      const grant = this.db.prepare(`SELECT id, account, handle, scopes FROM devices
+        WHERE realm = ? AND role = 'agent' AND state = 'active' AND hash = ? AND expires > ?
+          AND endpoint = ? AND origin = '-'`)
+        .get(realm, digest(credential), Date.now(), endpoint) as Grant | undefined;
+      if (!grant || this.handle(grant.account) !== grant.handle) {
+        this.anonymousFailure();
+        return { status: 401 };
+      }
+      const [serverId, epoch] = JSON.parse(realm);
+      const reply = run({ ...grant, serverId, epoch });
+      this.record(grant.id, reply.action, reply.target ?? grant.account, reply.result);
+      return { status: reply.status, body: reply.body };
     });
   }
 

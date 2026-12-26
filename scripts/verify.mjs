@@ -12,6 +12,7 @@ const steps = [
   ['.', 'npm run check:dist'],
   ['mcp', 'npm run typecheck'],
   ['mcp', 'npm test'],
+  ['.', 'node mcp/check-server.mjs'],
   ['mcp', 'npm run build'],
   ['mcp', 'npm run check:notices'],
 ];
