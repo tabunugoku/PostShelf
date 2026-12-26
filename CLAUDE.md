@@ -5,7 +5,7 @@ Chrome 拡張 (Manifest V3)。x.com (旧 Twitter) のブックマークを独自
 詳細な計画は `docs/PLAN.md`。最初に読むこと。
 
 ## 現在のタスク
-v2〜v93 は実装済み。バージョン 2.2.0 の変更点と更新手順は `docs/releases/v2.2.0.md` を参照。公開状況は GitHub Releases で確認する。それ以降の作業は、進行中のブランチ (`codex/*`・`tabunugoku/*`) と PR を見る。実機での確認は `docs/MANUAL_TEST.md` のチェックリストを使う (各節の見出しに、実機で確かめたかどうかを書く)。
+v2〜v93 は実装済み。バージョン 2.2.1 の変更点と更新手順は `docs/releases/v2.2.1.md` を参照。公開状況は GitHub Releases で確認する。それ以降の作業は、進行中のブランチ (`codex/*`・`tabunugoku/*`) と PR を見る。実機での確認は `docs/MANUAL_TEST.md` のチェックリストを使う (各節の見出しに、実機で確かめたかどうかを書く)。
 
 ## 機能要件
 1. ポスト (tweet) のブックマーク先をフォルダ分けできる (1 ポストが複数フォルダ可)

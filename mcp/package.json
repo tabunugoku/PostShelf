@@ -1,6 +1,6 @@
 {
   "name": "postshelf-mcp",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Native Messaging MCP host for the PostShelf Chrome extension",
   "license": "MIT",
   "type": "module",
