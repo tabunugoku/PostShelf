@@ -9,16 +9,49 @@ function Pair() {
   const [session, setSession] = useState<Awaited<ReturnType<typeof current>>>();
   const active = !!session;
   const [address, setAddress] = useState(defaultEndpoint);
-  const [busy, setBusy] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
   const [status, setStatus] = useState('');
   useEffect(() => {
+    if (!beta) return;
+    const changed = (changes: Record<string, chrome.storage.StorageChange>) => {
+      if (changes.registrationChanged || changes.serverMode) setRevision(value => value + 1);
+    };
+    chrome.storage.session.onChanged.addListener(changed);
+    chrome.storage.local.onChanged.addListener(changed);
+    return () => {
+      chrome.storage.session.onChanged.removeListener(changed);
+      chrome.storage.local.onChanged.removeListener(changed);
+    };
+  }, []);
+  useEffect(() => {
+    let disposed = false;
+    setLoading(true);
+    setFailed(false);
     void Promise.all([registrationForOptions(), beta ? mode() : undefined]).then(([session, selected]) => {
+      if (disposed) return;
       setTarget(selected);
       setSession(session);
       setAddress(session?.endpoint ?? (selected && selected !== 'pending' ? selected.endpoint : defaultEndpoint));
-      setBusy(false);
-    }).catch(error => setStatus(t('mcpStatusError', String(error))));
-  }, []);
+      setStatus('');
+    }).catch(error => {
+      if (disposed) return;
+      setFailed(true);
+      setStatus(t('mcpStatusError', String(error)));
+    }).finally(() => {
+      if (!disposed) setLoading(false);
+    });
+    return () => {
+      disposed = true;
+    };
+  }, [revision]);
+  if (loading) return null;
+  if (failed) return <main class="pair">
+    <output>{status}</output>
+    <button onClick={() => setRevision(value => value + 1)}>↻</button>
+  </main>;
   return <main class="pair">
     <h1>PostShelf Server</h1>
     <code>{location.origin}</code>
@@ -43,7 +76,7 @@ function Pair() {
       setBusy(true);
       try {
         if (active) {
-          await disconnect();
+          await disconnect(session);
           setSession(undefined);
         } else {
           const endpoint = normalizeEndpoint(address);
@@ -78,7 +111,7 @@ function Pair() {
         {active ? <button>{beta ? t('serverForget') : '⏏'}</button> : <button class="primary">{t('save')}</button>}
       </fieldset>
     </form>
-    {target === 'pending' ? <Compare key={String(active)} active={active} /> :
+    {target === 'pending' ? <Compare key={revision + String(active)} active={active} /> :
       active && <a href={beta ? 'server.html' : 'manager.html'}>{t('openManager')}</a>}
     </>}
   </main>;

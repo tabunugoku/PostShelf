@@ -39,12 +39,13 @@ export async function saveRegistration(value: object) {
 /** 破損した登録から接続先や資格情報を部分的に取り出さない。 */
 export async function readRegistration() {
   const saved = await record();
-  if (!saved) return;
+  if (saved === undefined) return;
   try {
     const data = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: saved.iv }, saved.key, saved.ciphertext);
     return JSON.parse(new TextDecoder().decode(data));
   } catch {
-    return;
+    // 未登録と区別し、端末ロックの下で破損したレコードを取り除く。
+    return null;
   }
 }
 

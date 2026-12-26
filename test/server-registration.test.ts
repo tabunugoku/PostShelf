@@ -1,4 +1,5 @@
 // 版: v97
+import { readRegistration, saveRegistration } from '../server/chrome/registration';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -6,7 +7,7 @@ const endpoint = 'https://sample.demo.ts.net';
 const identity = { serverId: 'sample', epoch: 'initial', endpoint };
 const token = 'x'.repeat(43);
 const fetch = vi.fn<typeof globalThis.fetch>();
-const permissions = { contains: vi.fn(), request: vi.fn(), remove: vi.fn() };
+const permissions = { getAll: vi.fn(), contains: vi.fn(), request: vi.fn(), remove: vi.fn() };
 const local = { get: vi.fn(), set: vi.fn() };
 const session = { set: vi.fn(), remove: vi.fn() };
 
@@ -17,6 +18,7 @@ beforeEach(() => {
   vi.stubGlobal('navigator', { locks: { request: (_: string, run: () => Promise<void>) => run() } });
   vi.stubGlobal('chrome', { permissions, storage: { local, session } });
   vi.stubGlobal('fetch', fetch);
+  permissions.getAll.mockResolvedValue({ origins: [] });
   permissions.contains.mockResolvedValue(true);
   permissions.request.mockResolvedValue(true);
   local.get.mockResolvedValue({ serverMode: 'pending' });
@@ -32,6 +34,7 @@ async function register() {
   fetch.mockResolvedValueOnce(Response.json({ token, expires: Date.now() + 60000 }));
   fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1 }));
   await api.pair('sample', 'account', 'code', endpoint + '/');
+  permissions.getAll.mockResolvedValue({ origins: [endpoint + '/*'] });
   return api;
 }
 
@@ -67,6 +70,7 @@ it('保存先が確定していると別ホストに登録コードを送らな�
   local.get.mockResolvedValue({ serverMode: identity });
   const api = await import('../server/chrome/session');
   await expect(api.pair('sample', 'account', 'code', 'https://other.demo.ts.net')).rejects.toThrow('409');
+  expect(permissions.request).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -99,4 +103,80 @@ it('ホスト権限を失った端末は再登録できる状態にする', asyn
   permissions.contains.mockResolvedValue(false);
   expect(await api.registrationForOptions()).toBeUndefined();
   expect(await api.current()).toBeUndefined();
+});
+
+it('許可ダイアログ中に保存先が確定したら登録を中止して権限を返す', async () => {
+  const api = await import('../server/chrome/session');
+  permissions.request.mockImplementation(async () => {
+    local.get.mockResolvedValue({ serverMode: { ...identity, endpoint: 'https://other.demo.ts.net' } });
+    return true;
+  });
+  await expect(api.pair('sample', 'account', 'code', endpoint)).rejects.toThrow('409');
+  expect(fetch).not.toHaveBeenCalled();
+  expect(permissions.remove).toHaveBeenCalledWith({ origins: [endpoint + '/*'] });
+});
+
+it('登録情報がなくても旧版の一時登録とサーバー権限だけを消す', async () => {
+  const api = await import('../server/chrome/session');
+  const origins = ['http://127.0.0.1/*', endpoint + '/*', 'https://*.ts.net/*'];
+  permissions.getAll.mockResolvedValue({
+    origins: [...origins, 'https://x.com/*', 'https://twitter.com/*', 'https://pbs.twimg.com/*'],
+  });
+  expect(await api.registrationForOptions()).toBeUndefined();
+  expect(session.remove).toHaveBeenCalledWith('device');
+  expect(permissions.remove).toHaveBeenCalledWith({ origins });
+});
+
+it('復号できないレコードも解除時に残さない', async () => {
+  const api = await register();
+  const decrypt = vi.spyOn(crypto.subtle, 'decrypt').mockRejectedValue(new Error('invalid'));
+  try {
+    expect(await api.registrationForOptions()).toBeUndefined();
+  } finally {
+    decrypt.mockRestore();
+  }
+  expect(await readRegistration()).toBeUndefined();
+  expect(permissions.remove).toHaveBeenCalledWith({ origins: [endpoint + '/*'] });
+});
+
+it.each([{ endpoint: 'https://example.com' }, { epoch: 2 }, { serverId: {} }, { token: '' }, { account: null }])(
+  '保存済みの不正な登録 %o を破棄して再登録に戻す',
+  async invalid => {
+    const api = await register();
+    await saveRegistration({ ...await api.current(), ...invalid });
+    expect(await api.current()).toBeUndefined();
+    expect(await api.registrationForOptions()).toBeUndefined();
+    expect(await readRegistration()).toBeUndefined();
+  },
+);
+
+it('期限切れ後の再登録に失敗しても古い鍵と暗号文を残さない', async () => {
+  const api = await register();
+  await saveRegistration({ ...await api.current(), expires: Date.now() - 1 });
+  fetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  await expect(api.pair('sample', 'account', 'code', endpoint)).rejects.toThrow('401');
+  expect(await readRegistration()).toBeUndefined();
+});
+
+it('90日を超える期限を受け取ったらトークンを使わない', async () => {
+  const api = await import('../server/chrome/session');
+  fetch.mockResolvedValueOnce(Response.json({ token, expires: Date.now() + 91 * 86400000 }));
+  await expect(api.pair('sample', 'account', 'code', endpoint)).rejects.toThrow('401');
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+it('サーバーの世代が文字列でなければ保存しない', async () => {
+  const api = await import('../server/chrome/session');
+  fetch.mockResolvedValueOnce(Response.json({ token, expires: Date.now() + 60000 }));
+  fetch.mockResolvedValueOnce(Response.json({ ...identity, epoch: {}, api: 1 }));
+  await expect(api.pair('sample', 'account', 'code', endpoint)).rejects.toThrow('409');
+  expect(await readRegistration()).toBeUndefined();
+});
+
+it('古い設定画面から別タブの新しい登録を削除できない', async () => {
+  const api = await register();
+  const original = await api.current();
+  await saveRegistration({ ...original, token: 'a'.repeat(43) });
+  await expect(api.disconnect(original)).rejects.toThrow('409');
+  expect(await api.current()).toMatchObject({ token: 'a'.repeat(43) });
 });

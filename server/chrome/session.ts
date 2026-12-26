@@ -46,13 +46,36 @@ export type Page = {
   more: boolean;
 };
 
+function validExpiry(value: number) {
+  const now = Date.now();
+  return Number.isSafeInteger(value) && value > now && value <= now + 90 * 86400000;
+}
+
+function nonEmpty(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function validDevice(saved: Session | null | undefined): saved is Session & { endpoint: string } {
+  if (!saved || !nonEmpty(saved.account) || !nonEmpty(saved.serverId) || !nonEmpty(saved.epoch) ||
+      !nonEmpty(saved.token) || !/^[\w-]{43}$/.test(saved.token) || !validExpiry(saved.expires ?? 0) ||
+      !nonEmpty(saved.endpoint)) return false;
+  try {
+    return normalizeEndpoint(saved.endpoint) === saved.endpoint;
+  } catch {
+    return false;
+  }
+}
+
 /** 期限外の登録は再利用しない。従来の単独試験版は一時保存のままにする。 */
 export async function current(): Promise<Session | undefined> {
   if (!beta) return (await chrome.storage.session.get<{ device?: Session }>('device')).device;
   const saved = await readRegistration();
-  if (!saved || !Number.isSafeInteger(saved.expires) || saved.expires <= Date.now() ||
-      typeof saved.endpoint !== 'string' || normalizeEndpoint(saved.endpoint) !== saved.endpoint) return;
-  return saved;
+  return validDevice(saved) ? saved : undefined;
+}
+
+async function checkTarget(endpoint: string) {
+  const selected = await mode();
+  if (!selected || (selected !== 'pending' && selected.endpoint !== endpoint)) throw new Error('409');
 }
 
 async function post(endpoint: string, path: 'pair' | 'library' | 'operations', credential: string, body: unknown) {
@@ -74,6 +97,7 @@ async function post(endpoint: string, path: 'pair' | 'library' | 'operations', c
 export async function pair(name: string, account: string, code: string, input = defaultEndpoint) {
   const endpoint = normalizeEndpoint(input);
   const permission = permissionFor(endpoint);
+  if (beta) await checkTarget(endpoint);
   // ユーザー操作中に要求し、別画面で先に登録された場合はその権限を残す。
   if (!await chrome.permissions.request(permission)) throw new Error('403');
   await navigator.locks.request('device', async () => {
@@ -84,20 +108,19 @@ export async function pair(name: string, account: string, code: string, input = 
     }
     try {
       if (beta) {
-        const selected = await mode();
-        if (!selected || (selected !== 'pending' && selected.endpoint !== endpoint)) throw new Error('409');
-        const old = await readRegistration();
-        if (old && old.endpoint !== endpoint) await chrome.permissions.remove(permissionFor(old.endpoint));
+        await checkTarget(endpoint);
+        await cleanupRegistration(endpoint);
       }
       const { token, expires } = await post(endpoint, 'pair', code, { name, endpoint, account });
       if (typeof token !== 'string' || !/^[\w-]{43}$/.test(token)) throw new Error('401');
+      if (beta && !validExpiry(expires)) throw new Error('401');
       const { serverId, epoch, api } = await post(endpoint, 'library', token, {
         account, query: '', folder: '', offset: 0,
       });
-      if (api !== 1 || !serverId || !epoch) throw new Error('409');
+      if (api !== 1 || !nonEmpty(serverId) || !nonEmpty(epoch)) throw new Error('409');
       const device = { token, account, serverId, epoch, endpoint };
       if (beta) {
-        if (!Number.isSafeInteger(expires) || expires <= Date.now()) throw new Error('401');
+        if (!validExpiry(expires)) throw new Error('401');
         const selected = await mode();
         if (!selected || (selected !== 'pending' &&
           (selected.serverId !== serverId || selected.epoch !== epoch || selected.endpoint !== endpoint))) {
@@ -120,14 +143,27 @@ async function notifyChange() {
   await chrome.storage.session.set({ registrationChanged: crypto.randomUUID() });
 }
 
-async function forget() {
-  const saved = beta ? await readRegistration() : undefined;
-  if (beta) {
-    await clearRegistration();
-    await notifyChange();
-  }
+// 旧版や破損した登録は接続先を復元できないため、実際に許可されたサーバー権限から選ぶ。
+async function removeOtherOrigins(keep?: string) {
+  const allowed = keep && permissionFor(keep).origins[0];
+  const { origins = [] } = await chrome.permissions.getAll();
+  const stale = origins.filter(origin => origin !== allowed &&
+    (origin === 'http://127.0.0.1/*' || /^https:\/\/(?:[a-z0-9*-]+\.)+ts\.net\/\*$/.test(origin)));
+  if (stale.length) await chrome.permissions.remove({ origins: stale });
+}
+
+async function cleanupRegistration(keep?: string) {
+  const stored = await readRegistration();
+  if (stored !== undefined) await clearRegistration();
   await chrome.storage.session.remove('device');
-  if (!beta || saved) await chrome.permissions.remove(permissionFor(saved?.endpoint ?? loopback));
+  await removeOtherOrigins(keep);
+  if (stored !== undefined) await notifyChange();
+}
+
+async function forget() {
+  if (beta) return cleanupRegistration();
+  await chrome.storage.session.remove('device');
+  await chrome.permissions.remove(permissionFor(loopback));
 }
 
 /** オプションを開いた際、期限や権限を失った登録を残さない。 */
@@ -135,15 +171,22 @@ export async function registrationForOptions() {
   if (!beta) return current();
   return navigator.locks.request('device', async () => {
     const saved = await current();
-    if (saved?.endpoint && await chrome.permissions.contains(permissionFor(saved.endpoint))) return saved;
-    if (await readRegistration()) await forget();
+    if (saved?.endpoint && await chrome.permissions.contains(permissionFor(saved.endpoint))) {
+      await chrome.storage.session.remove('device');
+      await removeOtherOrigins(saved.endpoint);
+      return saved;
+    }
+    await forget();
     return undefined;
   });
 }
 
 /** サーバー側の失効とは別にブラウザ内の資格情報を破棄する。 */
-export async function disconnect() {
-  await navigator.locks.request('device', forget);
+export async function disconnect(expected?: Session) {
+  await navigator.locks.request('device', async () => {
+    if (beta && expected && (await readRegistration())?.token !== expected.token) throw new Error('409');
+    await forget();
+  });
 }
 
 /** 開いた時点の登録先と同じ場合だけ読み書きする。 */
