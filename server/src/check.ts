@@ -1,10 +1,11 @@
 import { strict as assert } from 'node:assert';
 import { fileURLToPath } from 'node:url';
 import { SqliteLibrary } from './sqlite';
+import { withCleanup } from '../cleanup.mjs';
 
 // check.mjs が生成した一時ディレクトリ内でのみ実行する。
 const db = new SqliteLibrary(fileURLToPath(new URL('./check.sqlite', import.meta.url)));
-try {
+await withCleanup(async () => {
   const account = db.account('sample_a');
   if (process.argv[2] === 'save') {
     const folder = await account.createFolder({ name: '旅行' });
@@ -28,6 +29,4 @@ try {
     assert.equal(await db.account('sample_b').get('101'), undefined);
     assert.equal(db.changes('sample_a', 0).length, 2);
   }
-} finally {
-  db.close();
-}
+}, () => db.close());

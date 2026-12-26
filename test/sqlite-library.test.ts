@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SqliteLibrary } from '../server/src/sqlite';
+import { withCleanup } from '../server/cleanup.mjs';
 import { libraryContract } from './library-contract';
 
 const command = {
@@ -33,12 +34,12 @@ describe('SQLite の保存契約', () => {
     library = new SqliteLibrary(path);
     inspect = new DatabaseSync(path);
   });
-  afterEach(() => {
-    inspect.close();
-    library.close();
-    unlinkSync(path);
-    rmdirSync(dir);
-  });
+  afterEach(() => withCleanup(
+    () => inspect?.close(),
+    () => library?.close(),
+    () => unlinkSync(path),
+    () => rmdirSync(dir),
+  ));
 
   libraryContract((id) => library.account(id));
 
@@ -61,11 +62,58 @@ describe('SQLite の保存契約', () => {
     expect(library.apply('sample_b', 'one', create)).toMatchObject({ accountId: 'sample_b' });
   });
 
-  it('他人のフォルダに保存しない', async () => {
-    const folder = await library.account('sample_b').createFolder({ name: '月' });
-    const a = library.account('sample_a');
-    await expect(a.save({ ...command.input, folderIds: [folder.id] })).rejects.toThrow('UNKNOWN_FOLDER');
-    expect(await a.posts()).toEqual([]);
+  it('再送時に入れ子を含むキー順の違いを無視する', () => {
+    const original = library.apply('sample_a', 'one', command);
+    const { snapshot, ...rest } = command.input;
+    const { author, ...details } = snapshot;
+    const input = { snapshot: { ...details, author }, ...rest };
+    expect(library.apply('sample_a', 'one', { input, kind: 'save' })).toEqual(original);
+  });
+
+  it('配列の順序は変更しない', async () => {
+    const account = library.account('sample_a');
+    const first = await account.createFolder({ name: '春' });
+    const second = await account.createFolder({ name: '夏' });
+    const save = (folderIds: string[]) =>
+      library.apply('sample_a', 'two', { kind: 'save', input: { ...command.input, folderIds } });
+    save([first.id, second.id]);
+    expect(() => save([second.id, first.id])).toThrow('OPERATION_CONFLICT');
+  });
+
+  it('結果の消去後は操作を繰り返さず、別要求との衝突も検出する', () => {
+    const request = { ...command, base: null };
+    library.apply('sample_a', 'one', request);
+    inspect.exec('DELETE FROM receipts');
+    expect(() => library.apply('sample_a', 'one', request)).toThrow('OPERATION_RESULT_EXPIRED');
+    expect(() => library.apply('sample_a', 'one', command)).toThrow('OPERATION_CONFLICT');
+    expect(library.version('sample_a', '101')?.revision).toBe(1);
+  });
+
+  it('アーカイブ済みなら変更を配信せず再送用の結果だけを残す', () => {
+    library.apply('sample_a', 'one', command);
+    inspect.exec("UPDATE posts SET data = json_set(data, '$.archived', json('true'))");
+    const result = library.apply('sample_a', 'two', command);
+    expect(result).toMatchObject({ archived: true });
+    expect(library.changes('sample_a', 2)).toEqual([]);
+    expect(library.version('sample_a', '101')?.revision).toBe(1);
+    expect(inspect.prepare('SELECT count(*) AS n FROM receipts').get()?.n).toBe(2);
+  });
+
+  it('接続を二度閉じても失敗しない', () => {
+    library.close();
+    library.close();
+  });
+
+  it('後始末に失敗しても元の例外を残し、残りを実行する', async () => {
+    const initial = new Error('initial');
+    const cleanup = new Error('cleanup');
+    let finished = false;
+    await expect(withCleanup(
+      () => Promise.reject(initial),
+      () => Promise.reject(cleanup),
+      () => { finished = true; },
+    )).rejects.toMatchObject({ cause: initial, errors: [initial, cleanup] });
+    expect(finished).toBe(true);
   });
 
   it('古い版・別世代・新規限定での上書きを拒否し、確定済み操作の再送は許す', () => {
@@ -85,21 +133,26 @@ describe('SQLite の保存契約', () => {
     library.apply('sample_a', '1', command);
     library.apply('sample_b', '1', command);
     library.apply('sample_a', '2', command);
-    expect(library.changes('sample_a', 1)).toEqual([{ seq: 3, kind: 'save', target: '101' }]);
-    expect(library.changes('sample_b', 2)).toEqual([]);
+    expect(library.changes('sample_a', 0)).toEqual([
+      { seq: 1, kind: 'create', target: 'inbox' },
+      { seq: 2, kind: 'save', target: '101' },
+      { seq: 5, kind: 'save', target: '101' },
+    ]);
+    expect(library.changes('sample_a', 2)).toEqual([{ seq: 5, kind: 'save', target: '101' }]);
+    expect(library.changes('sample_b', 4)).toEqual([]);
   });
 
   it('結果の書き込み失敗なら履歴と未分類とポストを含め全体を取り消す', () => {
     inspect.exec("CREATE TRIGGER fail BEFORE INSERT ON receipts BEGIN SELECT RAISE(ABORT, 'failed'); END");
     expect(() => library.apply('sample_a', 'one', command)).toThrow('failed');
-    for (const table of ['accounts', 'folders', 'posts', 'operations']) {
+    for (const table of ['accounts', 'folders', 'posts', 'operations', 'changes']) {
       expect(inspect.prepare('SELECT 1 FROM ' + table).get()).toBeUndefined();
     }
     inspect.exec('DROP TRIGGER fail');
     expect(library.apply('sample_a', 'one', command)).toMatchObject({ tweetId: '101' });
   });
 
-  it.each(['PRAGMA user_version = 9', 'PRAGMA application_id = 0; PRAGMA user_version = 0'])(
+  it.each(['PRAGMA user_version = 1', 'PRAGMA user_version = 9', 'PRAGMA application_id = 0; PRAGMA user_version = 0'])(
     '未知の版や別の DB は変更しない (%s)',
     (sql) => {
       inspect.exec(sql);

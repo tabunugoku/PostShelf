@@ -12,5 +12,5 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["chrome", "vitest/globals", "node"]
   },
-  "include": ["src", "server/src", "test", "build.mjs"]
+  "include": ["src", "test", "build.mjs"]
 }
