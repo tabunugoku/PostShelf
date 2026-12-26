@@ -35,6 +35,9 @@ function followLayout(link: HTMLAnchorElement, button: HTMLButtonElement): () =>
     if (!layout) return;
     const { style } = button;
     style.setProperty('--icon', layout.size + 'px');
+    style.setProperty('--diameter', layout.diameter + 'px');
+    style.setProperty('--end-padding', layout.endPadding + 'px');
+    style.setProperty('--hover-strength', layout.diameter < layout.height ? '10%' : '8%');
     style.height = layout.height + 'px';
     style.gap = layout.gap + 'px';
     style.fontSize = layout.fontSize;

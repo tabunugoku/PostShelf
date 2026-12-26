@@ -450,6 +450,7 @@ export function managerNavLayout(link: HTMLAnchorElement) {
   const range = link.ownerDocument.createRange();
   let label: Element | null = null;
   let gap = 0;
+  let labelRight = 0;
   for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
     if (!node.textContent?.trim() || icon?.contains(node)) continue;
     range.selectNodeContents(node);
@@ -462,14 +463,31 @@ export function managerNavLayout(link: HTMLAnchorElement) {
     if (parent.checkVisibility && !parent.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
     label = parent;
     gap = text.left - image.right;
+    labelRight = text.right;
     break;
   }
   const style = getComputedStyle(label ?? icon);
   // 旧 UI のリンク色はアイコンの塗り色と異なることがある。
   const iconStyle = getComputedStyle(icon);
   const paint = iconStyle.fill === 'none' ? iconStyle.stroke : iconStyle.fill;
+  // 旧 UI では履歴の行の内側に丸い背景がある想定 (実機未確認)。見つからなければ左右各 12px を上限にする。
+  let diameter = Math.min(rect.height, image.width + 24);
+  let right = rect.right;
+  for (let box = icon.parentElement; box && box !== link; box = box.parentElement) {
+    if (label && !box.contains(label)) continue;
+    const bounds = box.getBoundingClientRect();
+    if (bounds.height <= image.width || bounds.height > rect.height) continue;
+    if (!(parseFloat(getComputedStyle(box).borderTopLeftRadius) >= bounds.height / 2)) continue;
+    diameter = bounds.height;
+    right = bounds.right;
+    break;
+  }
+  const trailing = right - labelRight;
+  const fallbackPadding = diameter < rect.height ? 28 : 22;
+  const endPadding = trailing > 0 && trailing <= image.width * 1.5 ? trailing : fallbackPadding;
   return {
     size: image.width, height: rect.height, left: image.left, gap,
+    diameter, endPadding,
     color: !label && paint?.startsWith('rgb') ? paint : style.color,
     family: style.fontFamily, fontSize: style.fontSize, showText: !!label,
   };

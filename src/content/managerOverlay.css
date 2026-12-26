@@ -1,13 +1,19 @@
 :host{color-scheme:light dark;font-family:system-ui,"Yu Gothic UI",sans-serif}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 button:focus-visible{outline:2px solid #1d9bf0;outline-offset:-2px}
-button:hover{background:color-mix(in srgb,currentColor 9%,transparent)}
+button:not(.launch):hover{background:color-mix(in srgb,currentColor 9%,transparent)}
 img{width:26px;height:26px;flex:none}
-.launch{display:flex;align-items:center;gap:18px;padding:0 16px 0 12px;height:50px;box-sizing:border-box;
-  border-radius:32px;font-size:19px;line-height:1.25;white-space:nowrap}
-.launch svg{width:var(--icon,26px);height:var(--icon,26px);flex:none;fill:none;stroke:currentColor;
+.launch{--diameter:50px;--icon:26px;--inset:calc((var(--diameter) - var(--icon))/2);
+  position:relative;isolation:isolate;display:flex;align-items:center;gap:18px;
+  padding:0 var(--end-padding,16px) 0 var(--inset);height:50px;box-sizing:border-box;
+  border-radius:999px;font-size:19px;line-height:1.25;white-space:nowrap}
+/* 行全体でクリックを受け、背景だけを履歴の丸い領域に合わせる。 */
+.launch::before{content:"";position:absolute;inset:0;margin:auto 0;height:var(--diameter);
+  border-radius:inherit;z-index:-1;transition:background-color .2s}
+.launch:hover::before{background-color:color-mix(in srgb,currentColor var(--hover-strength,10%),transparent)}
+.launch svg{width:var(--icon);height:var(--icon);flex:none;fill:none;stroke:currentColor;
   stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.launch.icon-only{padding-inline:12px}
+.launch.icon-only{padding-inline:0;width:var(--diameter);justify-content:center}
 .launch.icon-only span{display:none}
 dialog{box-sizing:border-box;position:fixed;inset:0;margin:auto 3vw auto auto;padding:0;
   width:min(1240px,calc(96vw - 245px));height:92dvh;max-width:none;max-height:none;

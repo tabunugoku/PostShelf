@@ -80,6 +80,36 @@ it('チャットで文字が枠外に残っても隠し、ホームで再表示�
   expect(button.classList.contains('icon-only')).toBe(false);
 });
 
+it('新 UI で行がアイコンと左右の余白より狭いときは行の高さを直径にする', () => {
+  const link = document.querySelector<HTMLElement>('#history')!;
+  link.querySelector('span')!.remove();
+  link.getBoundingClientRect = () => new DOMRect(0, 0, 48, 48);
+  link.querySelector('svg')!.getBoundingClientRect = () => new DOMRect(10, 10, 28, 28);
+  const attach = vi.spyOn(HTMLElement.prototype, 'attachShadow');
+  stop = installManagerOverlay();
+  const root = attach.mock.results[0].value as ShadowRoot;
+  expect(root.querySelector('button')!.style.getPropertyValue('--diameter')).toBe('48px');
+});
+
+it('旧 UI の行の高さを保ち、内側の丸い領域に背景を合わせる', () => {
+  document.querySelector('header')!.replaceWith(document.querySelector('template')!.content.cloneNode(true));
+  const link = document.querySelector<HTMLElement>('#bookmarks')!;
+  const icon = link.querySelector('svg')!;
+  const pill = document.createElement('div');
+  pill.style.borderTopLeftRadius = '999px';
+  link.append(pill);
+  pill.append(icon);
+  link.getBoundingClientRect = () => new DOMRect(0, 0, 60, 58);
+  pill.getBoundingClientRect = () => new DOMRect(6, 5, 48, 48);
+  icon.getBoundingClientRect = () => new DOMRect(17, 16, 26, 26);
+  const attach = vi.spyOn(HTMLElement.prototype, 'attachShadow');
+  stop = installManagerOverlay();
+  const root = attach.mock.results[0].value as ShadowRoot;
+  const style = root.querySelector('button')!.style;
+  expect(style.height).toBe('58px');
+  expect(style.getPropertyValue('--diameter')).toBe('48px');
+});
+
 it('旧 UI の折りたたみ時はリンクが紫でも履歴の SVG の色と位置に合わせる', async () => {
   document.querySelector('header')!.replaceWith(document.querySelector('template')!.content.cloneNode(true));
   const link = document.querySelector<HTMLElement>('#bookmarks')!;
