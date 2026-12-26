@@ -44,6 +44,8 @@ import {
   withoutDeletedFolders,
   withoutDescendantsResolver,
 } from './folderTree';
+import { keepFullText, preparePost, withInboxFolder } from './library';
+export { keepFullText } from './library';
 import { isXImageUrl } from './media';
 import { assignOrder, COLLECT_BATCH_SIZE } from './ordering';
 import { sanitizeSegments, type Segment } from './segments';
@@ -1105,7 +1107,12 @@ export function deleteFolder(id: string): Promise<void> {
 // ---- Bookmarks ----
 
 export async function listBookmarks(): Promise<Bookmark[]> {
-  return Object.values(await readMap(scope));
+  return listBookmarksOf(scope);
+}
+
+/** 指定したアカウントのポストだけを読む。 */
+export async function listBookmarksOf(accountId: string): Promise<Bookmark[]> {
+  return Object.values(await readMap(accountId));
 }
 
 /** 全アカウントの保存済みポストの tweetId (画像キャッシュの掃除用: どのアカウントにも無いポストの画像は消してよい) */
@@ -1187,17 +1194,6 @@ function collectWithDescendants(folders: readonly Folder[], ids: readonly string
   return out;
 }
 
-/** 受け皿の作成を同期で計画し、ポストと同じ set にもまとめられるようにする。 */
-function withInboxFolder(all: Folder[], accountId: string): Folder[] {
-  const folders = all.filter((f) => f.accountId === accountId);
-  if (folders.some((f) => f.id === INBOX_ID)) return all;
-  const others = all.filter((f) => f.accountId !== accountId);
-  return [...others, ...folders, {
-    id: INBOX_ID, name: '', icon: 'ti-star',
-    order: folders.reduce((m, f) => Math.max(m, f.order), -1) + 1, accountId,
-  }];
-}
-
 /**
  * ポストの所属フォルダを設定する (保存)。INBOX_ID だけなら「未分類」として保存する。
  * 空配列も「未分類」として保存する (保存の解除は、明示的な removeBookmark だけ)。
@@ -1236,25 +1232,8 @@ export function setBookmarkFoldersOf(
     const accountFolders = all.filter(isMine);
     const prev = map[bookmarkKey(target, tweetId)];
     if (prev?.archived) return prev;
-    // baseFolderIds が渡された既存ポストは差分適用とし、編集中に MCP 等が別フォルダへ追加した所属を消さない
-    let targetIds = folderIds;
-    if (baseFolderIds !== undefined && prev) {
-      const baseSet = new Set(baseFolderIds.filter((id) => id !== INBOX_ID));
-      const nextSet = new Set(folderIds.filter((id) => id !== INBOX_ID));
-      const added = [...nextSet].filter((id) => !baseSet.has(id));
-      const removed = new Set([...baseSet].filter((id) => !nextSet.has(id)));
-      const kept = prev.folderIds.filter((id) => id !== INBOX_ID && !removed.has(id));
-      targetIds = [...kept, ...added];
-    }
-    const ids = withAncestors(targetIds, accountFolders); // 「未分類」は他のフォルダと同時には持たない
-    const nextFolders = ids.includes(INBOX_ID) ? withInboxFolder(all, target) : all;
-    const b: Bookmark = {
-      accountId: target,
-      tweetId,
-      folderIds: ids,
-      savedAt: prev?.savedAt ?? Date.now(),
-      snapshot: keepFullText(prev?.snapshot, snapshot),
-    };
+    const b = preparePost(target, accountFolders, prev, { tweetId, folderIds, snapshot, baseFolderIds });
+    const nextFolders = b.folderIds.includes(INBOX_ID) ? withInboxFolder(all, target) : all;
     await chrome.storage.local.set({
       [storageKey(target, tweetId)]: b,
       ...(nextFolders !== all ? { [KEY_FOLDERS]: nextFolders } : {}),
@@ -1352,17 +1331,6 @@ export function patchBookmarkFoldersOf(
     });
     return { status: 'ok', bookmark: b, gen: formatBookmarkGen(epoch, keyGen, b.savedAt) };
   });
-}
-
-/**
- * たたまれた状態の snapshot で保存し直すとき、すでに全文を取れている (truncated が偽で、本文が長い) 保存分の本文を、
- * たたまれた短い本文で上書きしない (v24)。引用は新しい snapshot に無ければ保存分を残す。翻訳の印は採用した本文に合わせる。
- */
-export function keepFullText(prev: Bookmark['snapshot'] | undefined, next: Bookmark['snapshot']): Bookmark['snapshot'] {
-  const merged = next.quote || !prev?.quote ? next : { ...next, quote: prev.quote };
-  if (!prev || next.truncated !== true || prev.truncated === true || prev.text.length < next.text.length) return merged;
-  const { truncated: _t, segments: _s, translated: _tr, ...rest } = merged;
-  return { ...rest, text: prev.text, ...(prev.segments ? { segments: prev.segments } : {}), ...(prev.translated ? { translated: true } : {}), truncated: false };
 }
 
 /** 全文を取れていない (truncated が真の) 現在のアカウントのポスト */
