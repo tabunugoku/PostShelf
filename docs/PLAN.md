@@ -2,7 +2,7 @@
 
 ## PostShelf Server（計画中）
 
-[実装計画と公開条件](POSTSHELF_SERVER.md)。Mac mini を保存先に選び、Chrome を終了しても MCP から整理できる構成を検証する。既定はブラウザ内保存を維持する。
+[実装計画と公開条件](POSTSHELF_SERVER.md)。ブラウザ内保存を既定とし、任意で自分の PC やサーバーに保存できるようにする。Node.js の共通サーバーと OS 別の常駐処理を分け、まず Mac mini で Chrome 終了後の MCP 操作を検証する。
 
 ## v90 アーカイブ
 
