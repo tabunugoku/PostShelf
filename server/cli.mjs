@@ -78,11 +78,14 @@ async function main() {
     const { Devices } = await import('./src/devices.ts');
     if (!existsSync(auth)) writeFileSync(auth, '', { flag: 'wx', mode: 0o600 });
     check(lstatSync(auth).isFile());
+    let store;
     const devices = new Devices(auth, library);
     await withCleanup(async () => {
       if (action === 'serve') {
         check(args.length === 0);
-        const server = await listen(devices, settings.port, settings.proxy);
+        const { SqliteLibrary } = await import('./src/sqlite.ts');
+        store = new SqliteLibrary(file);
+        const server = await listen(devices, settings.port, settings.proxy, store);
         const stop = () => {
           server.close();
           server.closeAllConnections();
@@ -105,7 +108,7 @@ async function main() {
         check(['devices', 'audit'].includes(action) && !args.length);
         console.log(JSON.stringify(action === 'audit' ? devices.audit() : devices.list()));
       }
-    }, () => devices.close());
+    }, () => store?.close(), () => devices.close());
   }, () => library.close());
 }
 

@@ -48,9 +48,9 @@ it('常駐用の一式をコピーし、再登録で上書きしない', async (
   await service('install', data);
   const runtime = join(data, 'runtime');
   for (const file of ['cli.mjs', 'cleanup.mjs']) {
-    expect(readFileSync(join(runtime, file))).toEqual(readFileSync(join('server', file)));
+    expect(readFileSync(join(runtime, 'server', file))).toEqual(readFileSync(join('server', file)));
   }
-  expect(existsSync(join(runtime, 'src', 'service.mjs'))).toBe(true);
+  expect(existsSync(join(runtime, 'server', 'src', 'service.mjs'))).toBe(true);
   await expect(service('install', data)).rejects.toThrow(/EEXIST/);
 });
 
@@ -113,7 +113,7 @@ it('Windows は固定スクリプトで本人のログオン時に限定し、�
   expect(script).toContain('-AtLogOn -User $sid');
   expect(script).not.toContain('-Force');
   expect(script).not.toContain(data);
-  expect(options.env.PSHELF_ARGS).toBe('"' + join(data, 'runtime', 'cli.mjs') + '" serve "' + data + '"');
+  expect(options.env.PSHELF_ARGS).toBe('"' + join(data, 'runtime', 'server', 'cli.mjs') + '" serve "' + data + '"');
   expect(options.shell).toBe(false);
 });
 

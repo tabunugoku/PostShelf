@@ -159,7 +159,7 @@ export async function service(action, dataDir) {
   const marker = join(runtime, 'service.json');
   let record;
   if (action === 'install') {
-    record = { os, data, node: process.execPath, id: randomUUID() };
+    record = { layout: 2, os, data, node: process.execPath, id: randomUUID() };
   } else {
     try {
       record = JSON.parse(readFileSync(marker, 'utf8'));
@@ -182,14 +182,22 @@ export async function service(action, dataDir) {
     throw new Error('UNSUPPORTED_TASK_PATH');
   }
   const name = 'com.tabunugoku.postshelf.server.' + record.id;
-  const argv = [record.node, join(runtime, 'cli.mjs'), 'serve', data];
+  // 旧版の登録を解除できるよう、従来の平坦な配置も読み取る。
+  const app = action === 'install' || record.layout === 2 ? join(runtime, 'server') : runtime;
+  const argv = [record.node, join(app, 'cli.mjs'), 'serve', data];
   if (action === 'install') {
     mkdirSync(data, { recursive: true, mode: 0o700 });
     mkdirSync(runtime, { mode: 0o700 });
-    for (const file of ['cli.mjs', 'cleanup.mjs']) {
-      copyFileSync(join(source, file), join(runtime, file));
+    mkdirSync(app, { mode: 0o700 });
+    const shared = join(runtime, 'src', 'shared');
+    mkdirSync(shared, { recursive: true, mode: 0o700 });
+    for (const file of ['library.ts', 'libraryModels.ts', 'folderRules.ts']) {
+      copyFileSync(join(source, '..', 'src', 'shared', file), join(shared, file));
     }
-    cpSync(join(source, 'src'), join(runtime, 'src'), { recursive: true, dereference: true });
+    for (const file of ['cli.mjs', 'cleanup.mjs']) {
+      copyFileSync(join(source, file), join(app, file));
+    }
+    cpSync(join(source, 'src'), join(app, 'src'), { recursive: true, dereference: true });
     writeFileSync(marker, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
   }
   const result = manage(action, name, argv);

@@ -71,7 +71,8 @@ export class Devices {
     if (expected !== endpoint ||
         !/^[\p{L}\p{N}_. -]{1,64}$/u.test(name) || !name.trim() ||
         !['browser', 'agent'].includes(role) || !Number.isInteger(days) || days < 1 || days > 90 ||
-        !/^read(?:,classify)?(?:,archive)?$/.test(scopes) ||
+        (role !== 'browser' && scopes.includes('save')) ||
+        !/^read(?:,save)?(?:,classify)?(?:,archive)?$/.test(scopes) ||
         (role === 'browser' ? !/^chrome-extension:\/\/[a-p]{32}$/.test(origin) : origin !== '-')) {
       throw new Error('INVALID_GRANT');
     }
@@ -113,6 +114,34 @@ export class Devices {
     return this.db.prepare('SELECT * FROM audit ORDER BY rowid DESC LIMIT 100').all();
   }
 
+  /** 認証したブラウザの権限内で同期処理を実行する。失効操作と同時に進めない。 */
+  browser(
+    credential: string, endpoint: string, origin: string, account: unknown, action: string, scope: string,
+    run: (grant: Pick<Grant, 'id' | 'account' | 'handle' | 'scopes'>) => { status: number; body?: unknown },
+  ) {
+    return transaction(this.db, () => {
+      const grant = this.db.prepare(`SELECT id, account, handle, scopes FROM devices
+        WHERE realm = ? AND role = 'browser' AND state = 'active' AND hash = ? AND expires > ?
+          AND endpoint = ? AND origin = ?`)
+        .get(this.key, digest(credential), Date.now(), endpoint, origin) as Grant | undefined;
+      if (!grant || origin === '-' || this.handle(grant.account) !== grant.handle) {
+        this.anonymousFailure();
+        return { status: 401 };
+      }
+      const allowed = grant.account === account && grant.scopes.split(',').includes(scope);
+      const result = allowed ? run(grant) : { status: 403 };
+      this.record(grant.id, action, grant.account, String(result.status));
+      return result;
+    });
+  }
+
+  private anonymousFailure() {
+    if (!this.db.prepare(`SELECT 1 FROM audit WHERE actor = 'anonymous' AND action = 'check'
+      AND time > ? LIMIT 1`).get(Date.now() - minute)) {
+      this.record('anonymous', 'check', '-', 'denied');
+    }
+  }
+
   /** コード消費とトークン発行を一括で確定し、以後も要求ごとに権限を引き直す。 */
   request(pair: boolean, credential: string, endpoint: string, origin: string, fields: Record<string, unknown>) {
     return transaction(this.db, () => {
@@ -128,14 +157,12 @@ export class Devices {
       if (!grant || this.handle(grant.account) !== grant.handle) {
         // 無認証の連続要求で監査 DB を埋めないよう、匿名の確認失敗は 1 分に 1 件に集約する。
         if (pair) this.record('anonymous', 'pair', '-', 'denied');
-        else if (!this.db.prepare(`SELECT 1 FROM audit WHERE actor = 'anonymous' AND action = 'check'
-          AND time > ? LIMIT 1`).get(now - minute)) {
-          this.record('anonymous', 'check', '-', 'denied');
-        }
+        else this.anonymousFailure();
         return { status: 401 };
       }
       if (pair) {
-        if (fields.name !== grant.name || fields.endpoint !== endpoint) {
+        if (fields.name !== grant.name || fields.endpoint !== endpoint ||
+            (fields.account !== undefined && fields.account !== grant.account)) {
           this.record(grant.id, 'pair', grant.id, 'denied');
           return { status: 403 };
         }

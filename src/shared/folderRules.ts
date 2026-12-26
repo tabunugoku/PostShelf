@@ -1,4 +1,4 @@
-import { ALL_FOLDER_ID, INBOX_ID, type Folder } from './libraryModels';
+import { ALL_FOLDER_ID, INBOX_ID, type Folder } from './libraryModels.ts';
 
 /** フォルダの段数の上限 (1 段目 → 子 → 孫) */
 export const MAX_FOLDER_DEPTH = 3;

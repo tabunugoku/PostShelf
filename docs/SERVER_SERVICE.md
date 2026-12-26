@@ -22,9 +22,9 @@ Windows は [計画](POSTSHELF_SERVER.md) の Windows サービスに先立ち�
 各操作は失敗時に例外を返す。登録名は `com.tabunugoku.postshelf.server.<UUID>`。
 保存先ごとに固有の名前を割り当てる。ポートは既定の 17323 を使うため、同じ端末で複数起動しない。
 
-1. `install` で保存先の下に `runtime` を新規作成し、`cli.mjs`、`cleanup.mjs`、`src/` をコピーする。
+1. `install` で保存先の下に `runtime` を新規作成し、`server/` の CLI と実行用コード、`src/shared/` の共通処理をコピーする。
    `runtime/service.json` に OS、保存先、Node.js の絶対パスと UUID を記録する。
-   OS には `"<Node.js>" "<保存先>/runtime/cli.mjs" serve "<保存先>"` を登録し、起動を要求する。
+   OS には `"<Node.js>" "<保存先>/runtime/server/cli.mjs" serve "<保存先>"` を登録し、起動を要求する。
    npm キャッシュ、対話シェル、追加パッケージには依存しない。Node.js 自体はコピーしない。
 2. `status` は OS の状態名（例 `running`、`active`、`Running`）を返す。
    登録記録がない場合は `not-installed`。接続の可否は別途確認する。

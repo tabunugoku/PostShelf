@@ -5,6 +5,7 @@
     "moduleResolution": "Bundler",
     "strict": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "allowJs": true,
     "skipLibCheck": true,
     "jsx": "react-jsx",
@@ -12,5 +13,5 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["chrome", "vitest/globals", "node"]
   },
-  "include": ["src", "test", "build.mjs"]
+  "include": ["src", "server/chrome", "test", "build.mjs"]
 }

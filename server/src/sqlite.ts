@@ -1,15 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { canParent } from '../../src/shared/folderRules';
+import { canParent } from '../../src/shared/folderRules.ts';
 import {
   preparePost,
   withInboxFolder,
   type AccountLibrary,
   type NewFolder,
   type SavePost,
-} from '../../src/shared/library';
-import { COLORS, FOLDER_ICON, ICONS, INBOX_ID, type Bookmark, type Folder } from '../../src/shared/libraryModels';
-import { resolveHandle } from './accounts';
+} from '../../src/shared/library.ts';
+import { COLORS, FOLDER_ICON, ICONS, INBOX_ID, type Bookmark, type Folder } from '../../src/shared/libraryModels.ts';
+import { resolveHandle } from './accounts.ts';
 import { transaction } from './transaction.mjs';
 import { APPLICATION_ID, SCHEMA, VERSION } from './schema.mjs';
 
@@ -109,7 +109,17 @@ function save(db: DatabaseSync, account: string, input: SavePost): Bookmark {
 }
 
 type Version = { generation: string; revision: number };
-type Operation = { kind: 'create'; input: NewFolder } | { kind: 'save'; input: SavePost; base?: Version | null };
+type Operation =
+  | { kind: 'create'; input: NewFolder }
+  | { kind: 'save'; input: SavePost; base?: Version | null }
+  | { kind: 'classify'; input: Pick<SavePost, 'tweetId' | 'folderIds'>; base: Version };
+
+function classify(db: DatabaseSync, account: string, input: Pick<SavePost, 'tweetId' | 'folderIds'>) {
+  const post = readPost(db, account, input.tweetId);
+  if (!post || post.archived) throw new Error('STALE_POST');
+  // 所属だけを編集するときは、端末に渡していない本文や引用を既存レコードから引き継ぐ。
+  return save(db, account, { ...input, snapshot: post.snapshot });
+}
 
 // 端末で再シリアライズしても同じ要求になるように、配列の順は保ち、オブジェクトのキーだけを並べる。
 function requestHash(command: Operation): string {
@@ -137,13 +147,56 @@ export class SqliteLibrary {
     }
   }
 
+  /** ページごとにアカウント対応と版が一致するスナップショットを読み出す。 */
+  page(account: string, handle: string, query: string, folder: string, offset: number) {
+    return transaction(this.db, () => {
+      if (resolveHandle(this.db, handle) !== account) throw new Error('ACCOUNT_MISMATCH');
+      const meta = this.db.prepare('SELECT server_id, epoch FROM metadata').get()!;
+      const terms = query.normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
+      const posts = [];
+      const sql = SELECT_POSTS + `
+        AND coalesce(json_extract(p.data, '$.archived'), 0) = 0
+        AND (? = '' OR EXISTS (
+          SELECT 1 FROM memberships f WHERE f.account = p.account AND f.tweet = p.tweet AND f.folder = ?
+        )) ORDER BY json_extract(p.data, '$.savedAt') DESC, p.rowid DESC
+      `;
+      for (const row of this.db.prepare(sql).iterate(account, folder, folder)) {
+        const post = toPost(row);
+        const { text, handle: authorHandle, author, quote } = post.snapshot;
+        const haystack = [text, authorHandle, author, quote?.text, quote?.author, quote?.handle]
+          .join(' ').normalize('NFKC').toLowerCase();
+        if (!terms.every(term => haystack.includes(term))) continue;
+        if (offset > 0) {
+          offset--;
+          continue;
+        }
+        posts.push({ ...post, version: this.version(account, post.tweetId) });
+        if (posts.length > 25) break;
+      }
+      return {
+        serverId: meta.server_id, epoch: meta.epoch, api: 1,
+        folders: readFolders(this.db, account), posts: posts.slice(0, 25), more: posts.length > 25,
+      };
+    });
+  }
+
   /** 同じ操作 ID は同じ要求に限って確定済みの結果を返す。 */
-  apply(account: string, operation: string, command: Operation): Bookmark | Folder {
+  apply(
+    account: string,
+    operation: string,
+    command: Operation,
+    binding?: { handle: string; serverId: string; epoch: string },
+  ): Bookmark | Folder {
     checkId(account);
     checkId(operation);
     const db = this.db;
     const request = requestHash(command);
     return transaction(db, () => {
+      if (binding) {
+        const meta = db.prepare('SELECT server_id, epoch FROM metadata').get()!;
+        if (meta.server_id !== binding.serverId || meta.epoch !== binding.epoch ||
+            resolveHandle(db, binding.handle) !== account) throw new Error('ACCOUNT_MISMATCH');
+      }
       const prior = db.prepare(`
         SELECT request, result FROM operations LEFT JOIN receipts USING(seq)
         WHERE account = ? AND operation = ?
@@ -155,17 +208,20 @@ export class SqliteLibrary {
         return JSON.parse(String(prior.result));
       }
       // null は新規限定。省略できるのは同一プロセス内で最新状態に適用するときだけ。
-      if (command.kind === 'save' && command.base !== undefined) {
+      if (command.kind !== 'create' && command.base !== undefined) {
         const current = this.version(account, command.input.tweetId);
         if (current?.generation !== command.base?.generation || current?.revision !== command.base?.revision) {
           throw new Error('STALE_POST');
         }
       }
       db.prepare('INSERT INTO accounts VALUES (?) ON CONFLICT DO NOTHING').run(account);
-      const result = command.kind === 'create' ? create(db, account, command.input) : save(db, account, command.input);
+      let result: Bookmark | Folder;
+      if (command.kind === 'create') result = create(db, account, command.input);
+      else if (command.kind === 'classify') result = classify(db, account, command.input);
+      else result = save(db, account, command.input);
       const target = 'tweetId' in result ? result.tweetId : result.id;
       const row = db.prepare('INSERT INTO operations(account, operation, kind, target, committed_at, request) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(account, operation, command.kind, target, Date.now(), request);
+        .run(account, operation, command.kind === 'classify' ? 'save' : command.kind, target, Date.now(), request);
       db.prepare('INSERT INTO receipts VALUES (?, ?)').run(row.lastInsertRowid, JSON.stringify(result));
       return result;
     });
