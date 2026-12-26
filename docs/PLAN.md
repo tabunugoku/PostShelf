@@ -1,8 +1,9 @@
 # PostShelf 開発計画
 
-## PostShelf Server（計画中）
+## PostShelf Server（v3.0.0-beta.3 試用中）
 
-[実装計画と公開条件](POSTSHELF_SERVER.md)。ブラウザ内保存を既定とし、任意で自分の PC やサーバーに保存できるようにする。Node.js の共通サーバーと OS 別の常駐処理を分け、まず Mac mini で Chrome 終了後の MCP 操作を検証する。
+[実装計画と公開条件](POSTSHELF_SERVER.md)。ブラウザ内保存を既定とし、任意で自分の PC やサーバーに保存できるようにする。Node.js の共通サーバーと OS 別の常駐処理を分ける。
+beta.2 で Chrome 終了後の MCP 操作、beta.3 で[同期と復元](SERVER_SYNC.md)を実機確認した。
 
 ## v90 アーカイブ
 
