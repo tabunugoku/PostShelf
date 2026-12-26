@@ -3,6 +3,7 @@
   "files": {
     "includes": [
       "src/**/*.{ts,tsx}",
+      "server/**/*.{ts,mjs}",
       "test/**/*.{ts,tsx}",
       "scripts/**/*.mjs",
       "mcp/src/**/*.ts",

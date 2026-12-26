@@ -24,6 +24,8 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      - name: PostShelf Server SQLite restart check
+        run: node server/check.mjs
       - run: npm run build
       - name: Check built dist/ and src/
         run: npm run check:dist

@@ -52,7 +52,12 @@ export default defineConfig({
           name: 'node',
           environment: 'node',
           include: ['test/**/*.test.ts'],
-          exclude: [...configDefaults.exclude, ...jsdomTests],
+          // 既存の拡張と MCP の開発環境では node:sqlite がなくても検査できるようにする。
+          exclude: [
+            ...configDefaults.exclude,
+            ...jsdomTests,
+            ...(Number(process.versions.node.split('.')[0]) < 24 ? ['test/sqlite-library.test.ts'] : []),
+          ],
         },
       },
       {
