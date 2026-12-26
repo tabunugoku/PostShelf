@@ -1,5 +1,9 @@
 # PostShelf 開発計画
 
+## PostShelf Server（計画中）
+
+[実装計画と公開条件](POSTSHELF_SERVER.md)。Mac mini を保存先に選び、Chrome を終了しても MCP から整理できる構成を検証する。既定はブラウザ内保存を維持する。
+
 ## v90 アーカイブ
 
 [アーカイブの仕様と脅威モデル](ARCHIVE.md) に従い、専用ビュー、未分類への解除、直後の取り消し、MCP での独立した許可を実装する。
