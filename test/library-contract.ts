@@ -13,6 +13,16 @@ const post = { tweetId: '101', snapshot, folderIds: [] };
 
 /** ブラウザとサーバーで同じアカウント別の保存規則を検証する。 */
 export function libraryContract(open: (account: string) => AccountLibrary) {
+  it('存在しない保存先や他のアカウントのフォルダを拒否する', async () => {
+    const foreign = await open('sample_b').createFolder({ name: '月' });
+    const a = open('sample_a');
+    for (const id of [foreign.id, 'missing']) {
+      await expect(a.save({ ...post, folderIds: [id] })).rejects.toThrow('UNKNOWN_FOLDER');
+    }
+    expect(await a.posts()).toEqual([]);
+    expect(await a.folders()).toEqual([]);
+  });
+
   it('同一 ID のポストと件数をアカウント別に保持する', async () => {
     const a = open('sample_a');
     const b = open('sample_b');

@@ -173,7 +173,7 @@ it('30 秒の時間切れのあとの操作では、裏方へもう一度頼む'
 it('空の保存領域なら裏方を待たずに保存できる', async () => {
   data = installChromeMock();
   storage.setAccountScope('sample_a');
-  await expect(storage.setBookmarkFolders('1', ['sample_folder'], bookmark().snapshot)).resolves.toMatchObject({ tweetId: '1' });
+  await expect(storage.setBookmarkFolders('1', [], bookmark().snapshot)).resolves.toMatchObject({ tweetId: '1' });
   expect(data.schemaVersion).toBe(3);
   expect(data['bm:sample_a:1']).toBeDefined();
 });

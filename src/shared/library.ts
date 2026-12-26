@@ -1,5 +1,5 @@
-import { withAncestors } from './folderTree';
-import { INBOX_ID, type Bookmark, type Folder, type Snapshot } from './models';
+import { withAncestors } from './folderRules';
+import { INBOX_ID, type Bookmark, type Folder, type Snapshot } from './libraryModels';
 
 /** 所属先を選んで保存するポスト。編集開始時の所属が分かる場合は差分だけを反映する。 */
 export interface SavePost {
@@ -26,6 +26,10 @@ export interface AccountLibrary {
 export function preparePost(accountId: string, folders: Folder[], prev: Bookmark | undefined, input: SavePost): Bookmark {
   if (prev?.archived) return prev;
   const { tweetId, folderIds, snapshot, baseFolderIds } = input;
+  const known = new Set(folders.map((folder) => folder.id));
+  for (const id of folderIds) {
+    if (id !== INBOX_ID && !known.has(id)) throw new Error('UNKNOWN_FOLDER');
+  }
   let targetIds = folderIds;
   // 編集開始後に別の端末や MCP が追加した所属を残す。
   if (baseFolderIds !== undefined && prev) {

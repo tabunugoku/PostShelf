@@ -67,7 +67,7 @@ it('アカウント切替ボタンで絵文字の後ろに本物があれば本�
 
 it('保存済みの本体と引用の絵文字アイコンを画面の本物で補う', async () => {
   const snapshot = read().snapshot;
-  await setBookmarkFolders('701', ['sample-folder'], {
+  await setBookmarkFolders('701', [], {
     ...snapshot, avatar: emoji, quote: { ...snapshot.quote!, avatar: emoji },
   });
   const before = (await getBookmark('701'))!;
