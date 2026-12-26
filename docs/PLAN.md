@@ -1,5 +1,9 @@
 # PostShelf 開発計画
 
+## PostShelf Server（計画中）
+
+[実装計画と公開条件](POSTSHELF_SERVER.md)。ブラウザ内保存を既定とし、任意で自分の PC やサーバーに保存できるようにする。Node.js の共通サーバーと OS 別の常駐処理を分け、まず Mac mini で Chrome 終了後の MCP 操作を検証する。
+
 ## v90 アーカイブ
 
 [アーカイブの仕様と脅威モデル](ARCHIVE.md) に従い、専用ビュー、未分類への解除、直後の取り消し、MCP での独立した許可を実装する。
