@@ -34,22 +34,28 @@ function followLayout(link: HTMLAnchorElement, button: HTMLButtonElement): () =>
     const layout = managerNavLayout(link);
     if (!layout) return;
     const { style } = button;
-    const inset = Math.max(0, layout.left - button.getBoundingClientRect().left);
     style.setProperty('--icon', layout.size + 'px');
     style.height = layout.height + 'px';
-    style.paddingInlineStart = inset + 'px';
     style.gap = layout.gap + 'px';
     style.fontSize = layout.fontSize;
     style.fontFamily = layout.family;
     style.color = layout.color;
     button.classList.toggle('icon-only', !layout.showText);
-    button.classList.toggle('with-label', layout.showText);
+    // 中央寄せの列ではラベルを切り替えるとボタン自体も移動する。切り替え後の差だけ補正する。
+    style.translate = '';
+    const iconLeft = button.querySelector('svg')!.getBoundingClientRect().left;
+    style.translate = (layout.left - iconLeft) + 'px';
   };
   update();
   const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null;
   resize?.observe(link);
+  if (link.parentElement) resize?.observe(link.parentElement);
   const theme = new MutationObserver(update);
-  for (const element of [document.documentElement, document.body, link]) {
+  theme.observe(link, {
+    subtree: true, childList: true, attributes: true,
+    attributeFilter: ['style', 'class', 'hidden', 'fill', 'color'],
+  });
+  for (let element = link.parentElement; element; element = element.parentElement) {
     theme.observe(element, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] });
   }
   return () => {
@@ -205,7 +211,7 @@ export function installManagerOverlay(): () => void {
     button.onpointerenter = button.onfocus = () => {
       button.title = t('openManager');
     };
-    button.className = 'launch';
+    button.className = 'launch icon-only';
     button.setAttribute('aria-haspopup', 'dialog');
     button.setAttribute('aria-label', t('appTitle'));
     const text = document.createElement('span');

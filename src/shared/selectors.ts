@@ -445,7 +445,7 @@ export function managerNavLayout(link: HTMLAnchorElement) {
   const icon = link.querySelector('svg');
   const rect = link.getBoundingClientRect();
   const image = icon?.getBoundingClientRect();
-  if (!image?.width || !rect.height) return null;
+  if (!icon || !image?.width || !rect.height) return null;
   const nodes = link.ownerDocument.createTreeWalker(link, NodeFilter.SHOW_TEXT);
   const range = link.ownerDocument.createRange();
   let label: Element | null = null;
@@ -454,15 +454,24 @@ export function managerNavLayout(link: HTMLAnchorElement) {
     if (!node.textContent?.trim() || icon?.contains(node)) continue;
     range.selectNodeContents(node);
     const text = range.getBoundingClientRect();
-    if (text.width < 2 || text.left < image.right) continue;
-    label = node.parentElement;
+    // チャットでは読み上げ用の文字が残る場合がある。Range はクリップ前の幅を返す。
+    if (text.width < 2 || text.left < image.right || text.left + image.width > rect.right) continue;
+    if (text.bottom <= rect.top || text.top >= rect.bottom) continue;
+    const parent = node.parentElement;
+    if (!parent || (parent !== link && parent.getBoundingClientRect().width < 2)) continue;
+    if (parent.checkVisibility && !parent.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    label = parent;
     gap = text.left - image.right;
     break;
   }
-  const style = getComputedStyle(label ?? link);
+  const style = getComputedStyle(label ?? icon);
+  // 旧 UI のリンク色はアイコンの塗り色と異なることがある。
+  const iconStyle = getComputedStyle(icon);
+  const paint = iconStyle.fill === 'none' ? iconStyle.stroke : iconStyle.fill;
   return {
     size: image.width, height: rect.height, left: image.left, gap,
-    color: style.color, family: style.fontFamily, fontSize: style.fontSize, showText: !!label,
+    color: !label && paint?.startsWith('rgb') ? paint : style.color,
+    family: style.fontFamily, fontSize: style.fontSize, showText: !!label,
   };
 }
 
