@@ -44,3 +44,7 @@ nav { margin-top: 16px; justify-content: center; }
 .pair input { max-width: 76%; margin-left: auto; }
 details { margin: 6px 0; }
 summary { padding-bottom: 8px; }
+section { padding: 12px 16px; margin: 12px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+section h2 { margin: 0; font-size: 1rem; }
+section article:last-child { border-bottom: 0; }
+section .row { flex-wrap: wrap; }

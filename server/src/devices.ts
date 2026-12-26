@@ -82,8 +82,8 @@ export class Devices {
     if (expected !== endpoint ||
         !/^[\p{L}\p{N}_. -]{1,64}$/u.test(name) || !name.trim() ||
         !['browser', 'agent'].includes(role) || !Number.isInteger(days) || days < 1 || days > 90 ||
-        (role !== 'browser' && scopes.includes('save')) ||
-        !/^read(?:,save)?(?:,classify)?(?:,archive)?$/.test(scopes) ||
+        (role !== 'browser' && (scopes.includes('save') || scopes.includes('delete'))) ||
+        !/^read(?:,save)?(?:,classify)?(?:,archive)?(?:,delete)?$/.test(scopes) ||
         (role === 'browser' ? !/^chrome-extension:\/\/[a-p]{32}$/.test(origin) : origin !== '-')) {
       throw new Error('INVALID_GRANT');
     }

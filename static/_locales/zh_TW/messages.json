@@ -1,4 +1,25 @@
 {
+  "serverPending": {
+    "message": "待傳送的操作"
+  },
+  "serverConflict": {
+    "message": "變更發生衝突"
+  },
+  "serverKeep": {
+    "message": "保留伺服器版本"
+  },
+  "serverApply": {
+    "message": "套用此裝置的變更"
+  },
+  "serverOffline": {
+    "message": "目前離線。正在顯示上次同步的資料。"
+  },
+  "serverJoin": {
+    "message": "加入但不上傳此裝置的資料"
+  },
+  "serverDelete": {
+    "message": "要從伺服器刪除這則貼文嗎？"
+  },
   "serverRememberInfo": {
     "message": "註冊資訊會儲存在這個 Chrome 設定檔中，有效期限內重新啟動 Chrome 後仍可使用。"
   },

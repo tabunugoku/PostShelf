@@ -1,10 +1,14 @@
 # PostShelf Server 実装計画
 
-2026-12-26 · Phase 5 試験中 · v3.0 候補。現行版の保存先や通信先は変わらない。
+2026-12-26 · Phase 3 開発中 · v3.0 候補。現行版の保存先や通信先は変わらない。
+
+### Phase 3 の複数端末試験
+
+[同期の仕様と試し方](SERVER_SYNC.md)。2 台の実機での検証は未実施。
 
 ### Phase 5 の常駐 MCP 試験
 
-[接続・権限・監査と確認状況](SERVER_MCP.md)。SDK と Chromium のローカル試験を実施。Muse 本体での確認は未完了。
+[接続・権限・監査と確認状況](SERVER_MCP.md)。SDK と Chromium のローカル試験を実施。beta.2 で Muse 本体からの接続・分類・失効を確認済み。
 
 ### Phase 2 の移行試験
 
@@ -110,7 +114,8 @@ Windows ARM64、Node.js 24.22.3 で確認した。[手動起動と登録試験](
 | 1C | [CLI と端末認証](SERVER_CLI.md)、[ユーザー単位の常駐](SERVER_SERVICE.md)、ローカル接続の権限試作 | 3 OS での再起動・解除、遠隔転送、配布権限審査。Windows はログオンタスクで試作 |
 | 1D | [Chrome 試験版から新規保存、一覧、検索、フォルダ作成・分類](SERVER_CHROME.md) | X 実機と Chrome の権限確認。通常配布版の切り替えは未対応 |
 | 2 | [バックアップ移行とベータ版の切り替え](SERVER_MIGRATION.md) | 実機での移行・復元試験 |
-| 5 | [常駐 MCP、エージェント別の認可、監査、Chrome の再取得](SERVER_MCP.md) | Mac mini と Muse を使った接続・再起動試験 |
+| 5 | [常駐 MCP、エージェント別の認可、監査、Chrome の再取得](SERVER_MCP.md) | beta.2 で実機確認済み |
+| 3 | [差分同期、未送信操作、競合解消、取り込みと合流](SERVER_SYNC.md) | 複数端末での実機試験 |
 
 試作 DB は第 3 版。第 1 版と未知の版は自動変換せず、開く前の検査で拒否する。試験には新しい一時 DB を使う。
 サーバーの実行には Node.js 24 以上を要求し、CI は Node.js 24 で検査する。

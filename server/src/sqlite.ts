@@ -57,7 +57,7 @@ function readPost(db: DatabaseSync, account: string, tweet: string): Bookmark | 
   return row && toPost(row);
 }
 
-function recordChange(db: DatabaseSync, account: string, kind: 'create' | 'save', target: string) {
+function recordChange(db: DatabaseSync, account: string, kind: 'create' | 'save' | 'delete', target: string) {
   db.prepare('INSERT INTO changes(account, kind, target) VALUES (?, ?, ?)').run(account, kind, target);
 }
 
@@ -116,11 +116,14 @@ type Version = { generation: string; revision: number };
 type Operation =
   | { kind: 'archive' | 'unarchive'; input: { tweetId: string }; base: Version }
   | { kind: 'add' | 'remove'; input: { tweetId: string; folderIds: string[] }; base: Version }
+  | { kind: 'delete'; input: { tweetId: string }; base: Version }
+  | { kind: 'restore'; input: SavePost; base: null; deletion: number }
+  | { kind: 'enrich'; input: SavePost; base: Version }
   | { kind: 'create'; input: NewFolder }
   | { kind: 'save'; input: SavePost; base?: Version | null }
   | { kind: 'classify'; input: Pick<SavePost, 'tweetId' | 'folderIds'>; base: Version };
 
-function editPost(db: DatabaseSync, account: string, command: Exclude<Operation, { kind: 'save' | 'create' | 'classify' }>) {
+function editPost(db: DatabaseSync, account: string, command: Extract<Operation, { kind: 'add' | 'remove' | 'archive' | 'unarchive' }>) {
   const { tweetId } = command.input;
   const post = readPost(db, account, tweetId);
   if (!post) throw new Error('STALE_POST');
@@ -264,12 +267,41 @@ export class SqliteLibrary {
       let result: Bookmark | Folder;
       if (command.kind === 'create') result = create(db, account, command.input);
       else if (command.kind === 'classify') result = classify(db, account, command.input);
-      else if (command.kind === 'save') result = save(db, account, command.input);
-      else result = editPost(db, account, command);
+      else if (command.kind === 'delete') {
+        const { tweetId } = command.input;
+        result = readPost(db, account, tweetId)!;
+        db.prepare('DELETE FROM memberships WHERE account = ? AND tweet = ?').run(account, tweetId);
+        db.prepare('DELETE FROM posts WHERE account = ? AND tweet = ?').run(account, tweetId);
+        recordChange(db, account, 'delete', tweetId);
+      } else if (command.kind === 'enrich') {
+        const prev = readPost(db, account, command.input.tweetId)!;
+        const next = command.input.snapshot;
+        if (prev.snapshot.handle !== next.handle || !!prev.snapshot.translated !== !!next.translated) {
+          throw new Error('STALE_POST');
+        }
+        const snapshot = { ...prev.snapshot };
+        if ((!snapshot.text || snapshot.truncated) && !next.truncated && next.text.length >= snapshot.text.length) {
+          snapshot.text = next.text;
+          delete snapshot.truncated;
+        }
+        if (!snapshot.quote && next.quote) snapshot.quote = next.quote;
+        if (!snapshot.media.length) snapshot.media = next.media;
+        result = prev.archived || JSON.stringify(snapshot) === JSON.stringify(prev.snapshot)
+          ? prev : storePost(db, account, { ...prev, snapshot });
+      } else if (command.kind === 'save' || command.kind === 'restore') {
+        if (command.base === null) {
+          const deletion = this.deletion(account, command.input.tweetId);
+          if (command.kind === 'restore' ? deletion !== command.deletion : deletion !== null) {
+            throw new Error('STALE_POST');
+          }
+        }
+        result = save(db, account, command.input);
+      } else result = editPost(db, account, command);
       const target = 'tweetId' in result ? result.tweetId : result.id;
       const row = db.prepare('INSERT INTO operations(account, operation, kind, target, committed_at, request) VALUES (?, ?, ?, ?, ?, ?)')
         .run(account, operation, command.kind === 'create' ? 'create' : 'save', target, Date.now(), request);
-      db.prepare('INSERT INTO receipts VALUES (?, ?)').run(row.lastInsertRowid, JSON.stringify(result));
+      const receipt = command.kind === 'delete' ? { accountId: account, tweetId: command.input.tweetId } : result;
+      db.prepare('INSERT INTO receipts VALUES (?, ?)').run(row.lastInsertRowid, JSON.stringify(receipt));
       return result;
     });
   }
@@ -290,6 +322,51 @@ export class SqliteLibrary {
       if (!post) throw new Error('UNKNOWN_POST');
       return { ...post, version: this.version(account, tweet) };
     }, true);
+  }
+
+  /** 明示的な再保存の確認時だけ使う削除位置。 */
+  deletion(account: string, tweet: string) {
+    return this.db.prepare("SELECT max(seq) AS n FROM changes WHERE account = ? AND kind = 'delete' AND target = ?")
+      .get(account, tweet)!.n;
+  }
+
+  /** 初回は履歴のない移行分も読む。途中の更新は初回開始時の位置から差分で回収する。 */
+  sync(account: string, handle: string, after: number | null, key: string | null) {
+    const db = this.db;
+    return transaction(db, () => {
+      if (resolveHandle(db, handle) !== account) throw new Error('ACCOUNT_MISMATCH');
+      const meta = db.prepare('SELECT server_id, epoch FROM metadata').get()!;
+      const end = Number(db.prepare('SELECT max(seq) AS n FROM changes WHERE account = ?').get(account)!.n);
+      if (after !== null && (after > end || (after > 0 &&
+          !db.prepare('SELECT 1 FROM changes WHERE account = ? AND seq = ?').get(account, after)))) {
+        throw new Error('INVALID_CURSOR');
+      }
+      const initial = after === null || key !== null;
+      const rows = initial
+        ? db.prepare('SELECT tweet AS target FROM posts WHERE account = ? AND tweet > ? ORDER BY tweet LIMIT 26')
+          .all(account, key ?? '')
+        : db.prepare('SELECT seq, kind, target FROM changes WHERE account = ? AND seq > ? ORDER BY seq LIMIT 26')
+          .all(account, after);
+      const batch = rows.slice(0, 25);
+      const posts = [];
+      const removed = [];
+      for (const id of new Set(batch.filter(row => row.kind !== 'create').map(row => String(row.target)))) {
+        const post = readPost(db, account, id);
+        if (post) posts.push({
+          ...post, version: this.version(account, id),
+          position: Number(db.prepare('SELECT rowid AS n FROM posts WHERE account = ? AND tweet = ?').get(account, id)!.n),
+        });
+        else removed.push(id);
+      }
+      const more = rows.length > 25;
+      const cursor = initial ? after ?? end : Number(batch.at(-1)?.seq ?? after);
+      return {
+        api: 1, serverId: meta.server_id, epoch: meta.epoch, account, handle, cursor,
+        key: initial && more ? String(batch.at(-1)!.target) : null,
+        more: more || cursor < end, posts, removed,
+        folders: after === null || batch.some(row => row.kind === 'create') ? readFolders(db, account) : undefined,
+      };
+    });
   }
 
   /** ポストの世代と版を返す。存在しなければ新規限定の基準とする。 */

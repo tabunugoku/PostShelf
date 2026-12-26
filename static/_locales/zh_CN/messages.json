@@ -1,4 +1,25 @@
 {
+  "serverPending": {
+    "message": "待发送的操作"
+  },
+  "serverConflict": {
+    "message": "更改有冲突"
+  },
+  "serverKeep": {
+    "message": "保留服务器版本"
+  },
+  "serverApply": {
+    "message": "应用此设备的更改"
+  },
+  "serverOffline": {
+    "message": "已离线。正在显示上次同步的数据。"
+  },
+  "serverJoin": {
+    "message": "加入但不上传此设备的数据"
+  },
+  "serverDelete": {
+    "message": "要从服务器删除这条帖子吗？"
+  },
   "serverRememberInfo": {
     "message": "注册信息将保存在此 Chrome 个人资料中，有效期内重启 Chrome 后仍可使用。"
   },

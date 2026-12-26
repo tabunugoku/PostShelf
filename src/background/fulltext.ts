@@ -58,7 +58,7 @@ export interface FullTextDeps {
   navigateTab?(id: number, url: string): Promise<boolean>;
   closeTab(id: number): Promise<void>;
   /** 開いたタブの content script に、全文を読ませる。まだ受け取れない (読み込み中) ときは例外 */
-  ask(tabId: number, tweetId: string): Promise<AskResult>;
+  ask(tabId: number, tweetId: string, item?: FullTextItem): Promise<AskResult>;
   /** タブの現在状態を読む。未実装なら undefined、タブが既に無ければ null */
   getTab?(id: number): Promise<{ active?: boolean; status?: string; url?: string; pendingUrl?: string } | null | undefined>;
   enabled(): Promise<boolean>;
@@ -477,7 +477,7 @@ export class FullTextQueue {
           let r: AskResult | null;
           try {
             r = await Promise.race([
-              this.d.ask(tab, item.tweetId), this.readCancelled,
+              this.d.ask(tab, item.tweetId, item), this.readCancelled,
               new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), Math.max(0, deadline - this.d.now())); }),
             ]);
           } finally { clearTimeout(timer); }

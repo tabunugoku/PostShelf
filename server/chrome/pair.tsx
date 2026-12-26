@@ -91,7 +91,11 @@ function Pair() {
           setSession(undefined);
         } else {
           const endpoint = normalizeEndpoint(address);
-          await pair(String(data.get('device')), String(data.get('account')), String(data.get('code')), endpoint);
+          await pair(String(data.get('device')), String(data.get('account')), String(data.get('code')), endpoint,
+            (before, after, count) => confirm([
+              t('serverJoin'), t('serverSwitchInfo'), before + ' → ' + after, t('serverPending') + ' (' + count + ')',
+            ].join('\n')),
+          );
           setAddress(endpoint);
           setSession(await current());
         }

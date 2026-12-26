@@ -5,8 +5,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeEach, expect, it } from 'vitest';
+import { IDBFactory } from 'fake-indexeddb';
+import { pendingCount, synchronize, type Pending, type Change } from '../server/chrome/sync';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { temporaryDatabaseCleanup, withCleanup } from '../server/cleanup.mjs';
+import { verifyDatabase } from '../server/src/recovery';
 import { Devices } from '../server/src/devices';
 import { listen } from '../server/src/listener';
 import { SqliteLibrary } from '../server/src/sqlite';
@@ -365,4 +368,198 @@ it('MCP は不正な Host を拒否し、長さ未定の転送にも上限と旧
   const { result } = JSON.parse(res.text);
   expect(result.structuredContent).toBeUndefined();
   expect(JSON.parse(result.content[0].text).account).toBe('a');
+});
+
+function syncClient(storage: IDBFactory, credential = token) {
+  let offline = false;
+  let drop = false;
+  let expired = false;
+  let refused = 0;
+  const identity = { ...meta, account: 'a' };
+  const send = async (path: string, body: object) => {
+    if (offline) throw new Error('OFFLINE');
+    if (expired && path === 'changes') {
+      expired = false;
+      throw new Error('410');
+    }
+    if (refused && path === 'operations') {
+      const status = refused;
+      refused = 0;
+      throw new Error(String(status));
+    }
+    const response = await post(path, { ...identity, ...body }, credential);
+    if (!response.ok) throw new Error(String(response.status));
+    const result = await response.json();
+    if (drop && path === 'operations') {
+      drop = false;
+      throw new Error('OFFLINE');
+    }
+    return result;
+  };
+  return {
+    offline(value: boolean) { offline = value; },
+    expireCursor() { expired = true; },
+    rejectNext(status: number) { refused = status; },
+    dropResponse() { drop = true; },
+    run(change?: Change) {
+      vi.stubGlobal('indexedDB', storage);
+      vi.stubGlobal('navigator', { locks: { request: (_: string, run: () => unknown) => run() } });
+      return synchronize({
+        identity, endpoint, check: async () => {},
+        pull: (after, key) => send('changes', { after, key }),
+        push: ({ operation, kind, input, base }) => send('operations', { operation, kind, input, base, durable: true }),
+      }, list, change);
+    },
+  };
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+it('初期取得中の更新は次の差分で回収し、異なる世代やアカウントを拒否する', async () => {
+  const account = library.account('a');
+  for (let n = 100; n < 126; n++) {
+    await account.save({ tweetId: String(n), folderIds: [], snapshot: { ...snapshot, url: '' } });
+  }
+  const start = { ...meta, account: 'a', after: null, key: null };
+  const first = await (await post('changes', start)).json();
+  expect(first.posts).toHaveLength(25);
+  await account.save({ tweetId: '10', folderIds: [], snapshot: { ...snapshot, url: '' } });
+  const after = first.cursor;
+  const last = await (await post('changes', { ...start, after, key: first.key })).json();
+  expect(last).toMatchObject({ cursor: after, more: true, key: null });
+  const delta = await (await post('changes', { ...start, after })).json();
+  expect(delta.posts.map((p: typeof input) => p.tweetId)).toEqual(['10']);
+  expect((await post('changes', { ...start, account: 'b' })).status).toBe(403);
+  expect((await post('changes', { ...start, epoch: 'old' })).status).toBe(409);
+  expect((await post('changes', { ...start, after: 99999 })).status).toBe(410);
+});
+
+it('オフライン保存と応答消失をまたいで再登録しても同じ操作を一度だけ確定する', async () => {
+  const db = new IDBFactory();
+  const a = syncClient(db);
+  await a.run();
+  a.offline(true);
+  const add: Pending = { operation: randomUUID(), kind: 'save', input, base: null };
+  expect(await a.run({ add })).toMatchObject({ pending: [add], offline: true });
+  a.offline(false);
+  a.dropResponse();
+  expect((await a.run()).pending).toEqual([add]);
+  const b = syncClient(db, (await register('read,save')).token);
+  expect(await b.run()).toMatchObject({ pending: [], page: { posts: [{ tweetId: '100' }] } });
+  expect(library.version('a', '100')?.revision).toBe(1);
+});
+
+it('2台とエージェントによる別々の追加を統合し、同時解除は競合として残す', async () => {
+  const account = library.account('a');
+  const folders = [];
+  for (const name of ['港', '山', '空']) folders.push((await account.createFolder({ name })).id);
+  const [one, two, three] = folders;
+  await post('operations', operation('save', input));
+  const a = syncClient(new IDBFactory());
+  const b = syncClient(new IDBFactory(), (await register('read,classify')).token);
+  const base = (await a.run()).page.posts[0].version;
+  await b.run();
+  const update = (id: string): Change => ({ add: {
+    operation: randomUUID(), kind: 'classify', original: [], base, input: { tweetId: '100', folderIds: [id] },
+  } });
+  library.apply('a', randomUUID(), { kind: 'add', input: { tweetId: '100', folderIds: [three] }, base });
+  await b.run(update(two));
+  const merged = (await a.run(update(one))).page.posts[0];
+  expect(new Set(merged.folderIds)).toEqual(new Set(folders));
+  expect((await b.run()).page.posts).toEqual((await a.run()).page.posts);
+  library.apply('a', randomUUID(), {
+    kind: 'remove', input: { tweetId: '100', folderIds: [three] }, base: merged.version,
+  });
+  const conflict = await b.run({ add: {
+    operation: randomUUID(), kind: 'classify', original: folders, base: merged.version,
+    input: { tweetId: '100', folderIds: [one, three] },
+  } });
+  expect(conflict.pending[0].conflict).toBe(true);
+  expect((await b.run({ remove: conflict.pending[0].operation })).pending).toEqual([]);
+});
+
+it('削除は専用権限を要求し、古い保存や補完で復活しない', async () => {
+  await post('operations', operation('save', input));
+  const a = syncClient(new IDBFactory());
+  const base = (await a.run()).page.posts[0].version;
+  const remove = operation('delete', { tweetId: '100' }, base);
+  expect((await post('operations', remove)).status).toBe(403);
+  const authorized = await register('read,delete');
+  expect((await post('operations', remove, authorized.token)).status).toBe(200);
+  expect((await a.run()).page.posts).toHaveLength(0);
+  expect(() => verifyDatabase(db)).not.toThrow();
+  expect((await post('operations', operation('enrich', input, base))).status).toBe(409);
+  const stale = await post('operations', operation('save', input));
+  expect(stale.status).toBe(409);
+  const { deletion } = await stale.json();
+  expect((await post('operations', operation('restore', input, deletion))).status).toBe(200);
+  expect(library.version('a', '100')?.generation).not.toBe(base.generation);
+});
+
+it('自動取り込みの重複を抑え、保存済みの短い本文だけを補完する', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  const collect = { handle: input.handle, repair: false, posts: [input, input] };
+  const first = await client.run({ collect });
+  expect(first.page.posts).toHaveLength(1);
+  const full = { ...input, snapshot: { ...snapshot, text: snapshot.text + 'の続き' } };
+  const repair = { ...collect, repair: true, posts: [full, { ...full, tweetId: '200' }] };
+  const next = await client.run({ collect: repair });
+  expect(next.page.posts).toMatchObject([{ snapshot: { text: full.snapshot.text }, version: { revision: 2 } }]);
+  expect(next.page.posts[0].snapshot.truncated).toBeUndefined();
+  expect((await client.run({ collect })).page.posts).toEqual(next.page.posts);
+  await expect(client.run({ collect: { ...collect, handle: 'sample_b' } })).rejects.toThrow('403');
+});
+
+it('失効後はキャッシュを返さず、読み取り専用で再登録しても未送信の保存を実行しない', async () => {
+  const storage = new IDBFactory();
+  const device = await register('read,save');
+  const client = syncClient(storage, device.token);
+  await client.run();
+  client.offline(true);
+  await client.run({ add: { operation: randomUUID(), kind: 'save', input, base: null } });
+  devices.revoke(device.id);
+  client.offline(false);
+  await expect(client.run()).rejects.toThrow('401');
+  const reader = syncClient(storage, (await register('read')).token);
+  expect(await reader.run()).toMatchObject({ pending: [{ conflict: true }], page: { posts: [] } });
+});
+
+it.each([400, 403, 404])('送信拒否 %i でも次の保存を妨げず、失敗分だけを取り消せる', async status => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  client.rejectNext(status);
+  const posts = [input, { ...input, tweetId: '101' }];
+  const result = await client.run({ collect: { handle: input.handle, posts, repair: false } });
+  expect(result.pending).toMatchObject([{ conflict: true, input: { tweetId: '100' } }]);
+  expect(result.page.posts.map(p => p.tweetId)).toEqual(['101']);
+  expect((await client.run({ remove: result.pending[0].operation })).pending).toEqual([]);
+});
+
+it('差分の期限切れ時は操作を退避し、復元前の未送信件数だけを取得できる', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  client.expireCursor();
+  const add: Pending = { operation: randomUUID(), kind: 'save', input, base: null };
+  const result = await client.run({ add });
+  expect(result.pending).toEqual([{ ...add, conflict: true }]);
+  expect(result.page.posts).toEqual([]);
+  const identity = { ...meta, account: 'a' };
+  expect(await pendingCount(endpoint, identity)).toBe(1);
+  expect(await pendingCount(endpoint, { ...identity, epoch: 'new' })).toBe(0);
+});
+
+it('一時的なサーバーエラーは同じ操作で再送し、繰り返し失敗した場合だけ競合にする', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  const add: Pending = { operation: randomUUID(), kind: 'save', input, base: null };
+  client.rejectNext(503);
+  expect((await client.run({ add })).pending).toEqual([{ ...add, failures: 1 }]);
+  expect((await client.run()).page.posts).toHaveLength(1);
+  const next = { ...add, operation: randomUUID(), input: { ...input, tweetId: '101' } };
+  for (let i = 0; i < 3; i++) {
+    client.rejectNext(500);
+    await client.run(i ? undefined : { add: next });
+  }
+  expect((await client.run()).pending).toMatchObject([{ operation: next.operation, conflict: true }]);
 });

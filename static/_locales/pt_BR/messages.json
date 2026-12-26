@@ -1,4 +1,25 @@
 {
+  "serverPending": {
+    "message": "Alterações pendentes"
+  },
+  "serverConflict": {
+    "message": "Alterações em conflito"
+  },
+  "serverKeep": {
+    "message": "Manter a versão do servidor"
+  },
+  "serverApply": {
+    "message": "Aplicar as alterações deste dispositivo"
+  },
+  "serverOffline": {
+    "message": "Sem conexão. Mostrando os últimos dados sincronizados."
+  },
+  "serverJoin": {
+    "message": "Participar sem enviar os dados deste dispositivo"
+  },
+  "serverDelete": {
+    "message": "Excluir esta publicação do servidor?"
+  },
   "serverRememberInfo": {
     "message": "O registro fica salvo neste perfil do Chrome e permanece após reiniciar até expirar."
   },

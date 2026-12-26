@@ -1,3 +1,4 @@
+import { capturePost } from './snapshot';
 import { detectAccount } from '../../src/content/account';
 import { extractTweet, tweetIdOf } from '../../src/content/snapshot';
 import { queryAllFirst } from '../../src/shared/selectors';
@@ -17,16 +18,5 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     reply(null);
     return;
   }
-  const snapshot = post.snapshot;
-  const quote = snapshot.quote;
-  reply({
-    handle, tweetId: post.tweetId,
-    snapshot: {
-      author: snapshot.author, handle: snapshot.handle, text: snapshot.text,
-      ...(snapshot.translated && { translated: true }),
-      ...(snapshot.truncated && { truncated: true }),
-      ...(quote && { quote: { author: quote.author, handle: quote.handle, text: quote.text } }),
-      media: snapshot.media.filter(url => url.startsWith('https://pbs.twimg.com/media/')).slice(0, 4),
-    },
-  });
+  reply(capturePost(handle, post.tweetId, post.snapshot));
 });

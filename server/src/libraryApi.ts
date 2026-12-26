@@ -62,38 +62,63 @@ function operation(fields: Fields) {
     const parentId = input.parentId === null ? undefined : text(input.parentId, 128);
     return { kind, input: { name, parentId } } as const;
   }
-  valid(kind === 'save' || kind === 'classify');
-  shape(input, kind === 'save' ? 'tweetId snapshot handle' : 'tweetId folderIds');
+  valid(kind === 'save' || kind === 'restore' || kind === 'classify' || kind === 'enrich' || kind === 'delete');
+  if (kind === 'delete') shape(input, 'tweetId');
+  else if (kind === 'classify') shape(input, 'tweetId folderIds');
+  else shape(input, 'tweetId snapshot handle');
   const tweetId = text(input.tweetId, 20);
   valid(/^[1-9][0-9]*$/.test(tweetId));
-  if (kind === 'save') {
-    valid(base === null);
+  if (kind === 'save' || kind === 'restore' || kind === 'enrich') {
     const data = snapshot(input.snapshot);
     const url = 'https://x.com/' + data.handle.slice(1) + '/status/' + tweetId;
-    return { kind, input: { tweetId, snapshot: { ...data, url }, folderIds: [] as string[] }, base } as const;
+    const post = { tweetId, snapshot: { ...data, url }, folderIds: [] as string[] };
+    if (kind === 'enrich') return { kind, input: post, base: version(base) } as const;
+    if (kind === 'restore') {
+      valid(typeof base === 'number' && Number.isSafeInteger(base) && base > 0);
+      return { kind, input: post, base: null, deletion: base } as const;
+    }
+    valid(base === null);
+    return { kind, input: post, base } as const;
   }
-  shape(base, 'generation revision');
-  const { revision } = base;
-  valid(typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0);
-  const generation = text(base.generation, 128);
+  if (kind === 'delete') return { kind, input: { tweetId }, base: version(base) } as const;
   valid(Array.isArray(input.folderIds) && input.folderIds.length <= 256);
   const folderIds = input.folderIds.map(id => text(id, 128));
   valid(new Set(folderIds).size === folderIds.length && !folderIds.includes('inbox'));
-  return { kind, input: { tweetId, folderIds }, base: { generation, revision } } as const;
+  return { kind, input: { tweetId, folderIds }, base: version(base) } as const;
+}
+
+function version(base: unknown) {
+  shape(base, 'generation revision');
+  const { revision } = base;
+  valid(typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0);
+  return { generation: text(base.generation, 128), revision };
 }
 
 /** HTTP の操作種別ごとに必要な権限を決め、登録済みブラウザの 1 アカウントに限る。 */
 export function libraryRequest(
   library: SqliteLibrary, devices: Devices, credential: string, endpoint: string, origin: string,
-  read: boolean, fields: Fields,
+  read: boolean, fields: Fields, sync = false,
 ) {
-  const action = read ? 'list' : fields.kind;
-  if (action !== 'save' && action !== 'list' && action !== 'classify' && action !== 'create') return { status: 400 };
-  if (!read && action === 'list') return { status: 400 };
-  const scope = read ? 'read' : action === 'save' ? 'save' : 'classify';
+  const action = read || sync ? 'list' : fields.kind;
+  const permissions = new Map([
+    ['list', 'read'], ['save', 'save'], ['enrich', 'save'], ['restore', 'save'],
+    ['classify', 'classify'], ['create', 'classify'], ['delete', 'delete'],
+  ]);
+  if (typeof action !== 'string' || (!read && !sync && action === 'list')) return { status: 400 };
+  const scope = permissions.get(action);
+  if (!scope) return { status: 400 };
   return devices.browser(credential, endpoint, origin, fields.account, action, scope, grant => {
     const { account, handle, scopes } = grant;
     try {
+      if (sync) {
+        shape(fields, 'account serverId epoch after key');
+        const { after, key } = fields;
+        valid(after === null || (typeof after === 'number' && Number.isSafeInteger(after) && after >= 0));
+        valid(key === null || (after !== null && typeof key === 'string' && /^[0-9]{1,20}$/.test(key)));
+        const page = library.sync(account, handle, after, key);
+        if (page.serverId !== fields.serverId || page.epoch !== fields.epoch) return { status: 409 };
+        return { status: 200, body: { ...page, scopes: scopes.split(',') } };
+      }
       if (read) {
         if (fields.totals === true) {
           shape(fields, 'account totals');
@@ -105,13 +130,26 @@ export function libraryRequest(
         const page = library.page(account, handle, text(fields.query, 200, true), text(fields.folder, 128, true), offset);
         return { status: 200, body: { ...page, handle, scopes: scopes.split(',') } };
       }
+      const durable = fields.durable === true;
+      if (durable) {
+        valid(typeof fields.operation === 'string' &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(fields.operation));
+        delete fields.durable;
+      }
       const command = operation(fields);
-      if (command.kind === 'save' && (fields.input as Fields).handle !== handle) return { status: 403 };
+      if (scope === 'save' && (fields.input as Fields).handle !== handle) return { status: 403 };
       const binding = { handle, serverId: text(fields.serverId, 128), epoch: text(fields.epoch, 128) };
-      const result = library.apply(account, grant.id + ':' + fields.operation, command, binding);
+      // 再登録後も同じ UUID の再送は一度だけ確定する。旧形式の再送は従来の名前空間で扱う。
+      const id = String(fields.operation);
+      const result = library.apply(account, (durable ? 'sync' : grant.id) + ':' + id, command, binding);
       return { status: 200, body: { id: 'tweetId' in result ? result.tweetId : result.id } };
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
+      if (code === 'STALE_POST' && action === 'save') {
+        const tweet = String((fields.input as Fields).tweetId);
+        if (!library.version(account, tweet)) return { status: 409, body: { deletion: library.deletion(account, tweet) } };
+      }
+      if (code === 'INVALID_CURSOR') return { status: 410 };
       if (['STALE_POST', 'OPERATION_CONFLICT', 'OPERATION_RESULT_EXPIRED', 'ACCOUNT_MISMATCH'].includes(code)) {
         return { status: 409 };
       }
