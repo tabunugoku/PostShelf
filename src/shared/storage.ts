@@ -151,6 +151,21 @@ let chain: Promise<unknown> = Promise.resolve();
  * navigator.locks が無い環境 (テストの jsdom など) では、この排他は行わず、同じ実行環境の chain だけで順に行う。
  */
 const STORAGE_LOCK = 'postshelf:storage';
+declare const __SERVER_BETA__: boolean;
+
+/** 切り替えの確認を始める前に、処理中の保存が終わるのを待って旧コピーを保護する。 */
+export async function freezeLibrary() {
+  await serial(async () => {
+    await chrome.storage.local.set({ serverMode: 'pending' });
+  });
+}
+
+/** 凍結後の全アカウントを照合する。読み取り中はスキーマ修復も走らせない。 */
+export async function frozenLibrary(): Promise<ExportData> {
+  const all = await chrome.storage.local.get(null) as Record<string, unknown>;
+  if (all.serverMode !== 'pending') throw new Error('409');
+  return exportSnapshot(all);
+}
 
 /** 移行完了確認なしでチェーンと Web Lock を取得する (runStorageMigration 内の修復専用) */
 function serialRaw<T>(fn: () => Promise<T>): Promise<T> {
@@ -208,6 +223,12 @@ function withStorageLock<T>(fn: () => Promise<T>): Promise<T> {
   const locks = globalThis.navigator?.locks;
   // x.com のページ上の content script は、拡張のページとは別のロック領域なので直接ロックせず、書き込み自体を worker へ委譲する
   if (!locks || globalThis.location?.protocol !== 'chrome-extension:') return fn();
+  if (typeof __SERVER_BETA__ !== 'undefined' && __SERVER_BETA__) {
+    return locks.request(STORAGE_LOCK, async () => {
+      if ((await chrome.storage.local.get('serverMode')).serverMode !== undefined) throw new Error('409');
+      return fn();
+    }) as Promise<T>;
+  }
   return locks.request(STORAGE_LOCK, () => fn()) as Promise<T>;
 }
 
@@ -1552,15 +1573,19 @@ export function exportData(): Promise<ExportData> {
   return serial(async () => {
     await ensureMigrated();
     const all = (await chrome.storage.local.get(null)) as Record<string, unknown>;
-    return {
-      app: 'PostShelf',
-      version: 2,
-      exportedAt: Date.now(),
-      accounts: Object.values((all[KEY_ACCOUNTS] as Record<string, Account> | undefined) ?? {}),
-      folders: (all[KEY_FOLDERS] as Folder[] | undefined) ?? [],
-      bookmarks: Object.entries(all).filter(([k]) => k.startsWith('bm:')).map(([, v]) => v as Bookmark),
-    };
+    return exportSnapshot(all);
   });
+}
+
+function exportSnapshot(all: Record<string, unknown>): ExportData {
+  return {
+    app: 'PostShelf',
+    version: 2,
+    exportedAt: Date.now(),
+    accounts: Object.values((all[KEY_ACCOUNTS] as Record<string, Account> | undefined) ?? {}),
+    folders: (all[KEY_FOLDERS] as Folder[] | undefined) ?? [],
+    bookmarks: Object.entries(all).filter(([k]) => k.startsWith('bm:')).map(([, v]) => v as Bookmark),
+  };
 }
 
 const isStr = (v: unknown): v is string => typeof v === 'string';

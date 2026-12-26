@@ -1,4 +1,22 @@
 {
+  "serverFreeze": {
+    "message": "暂停浏览器内保存并重新加载扩展"
+  },
+  "serverReceipt": {
+    "message": "选择迁移目录中的 mapping.json"
+  },
+  "serverMismatch": {
+    "message": "迁移数据不一致。请取消并重新创建备份。"
+  },
+  "serverSwitch": {
+    "message": "切换到此服务器"
+  },
+  "serverSwitchInfo": {
+    "message": "请确认所有账号均已迁移。切换后，浏览器中的数据会保留，但不再更新。如需切回，请从服务器导出并恢复备份。"
+  },
+  "serverEndpoint": {
+    "message": "服务器地址"
+  },
   "backupFormat": {
     "message": "备份格式"
   },

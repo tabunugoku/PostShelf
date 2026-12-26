@@ -1,4 +1,22 @@
 {
+  "serverFreeze": {
+    "message": "브라우저 저장을 일시 중지하고 확장 프로그램 새로고침"
+  },
+  "serverReceipt": {
+    "message": "이전 폴더에서 mapping.json 선택"
+  },
+  "serverMismatch": {
+    "message": "이전 데이터가 일치하지 않습니다. 취소하고 백업을 다시 만드세요."
+  },
+  "serverSwitch": {
+    "message": "이 서버로 전환"
+  },
+  "serverSwitchInfo": {
+    "message": "모든 계정의 이전을 확인하세요. 전환 후 브라우저의 데이터는 유지되지만 업데이트되지 않습니다. 되돌리려면 서버에서 내보낸 백업을 복원하세요."
+  },
+  "serverEndpoint": {
+    "message": "서버 주소"
+  },
   "backupFormat": {
     "message": "백업 형식"
   },

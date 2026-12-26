@@ -28,7 +28,9 @@ jobs:
         run: node server/check.mjs
       - name: Build PostShelf Server Chrome test extension
         run: node server/build-chrome.mjs
+      - run: node server/build-migration.mjs
       - run: npm run build
+      - run: node server/build-beta.mjs
       - name: Check built dist/ and src/
         run: npm run check:dist
       # AI エージェント連携 (v86) の Native Messaging ホスト。拡張機能とは別の npm の依存を持つ

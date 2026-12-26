@@ -147,7 +147,7 @@ async function readDirectory(file: Blob) {
 }
 
 /** ヘッダーだけを検査して本文の範囲を返す。本文の SHA-256 は呼び出し側で照合する。 */
-export async function readPortableZip(file: Blob, checkpoint?: () => Promise<void>): Promise<Map<string, Blob>> {
+export async function readPortableZip(file: Blob, checkpoint?: () => Promise<void>, strict = false): Promise<Map<string, Blob>> {
   const directory = await readDirectory(file);
   const view = new DataView(directory.bytes.buffer);
   const files = new Map<string, Blob>();
@@ -173,8 +173,9 @@ export async function readPortableZip(file: Blob, checkpoint?: () => Promise<voi
     match(new Uint8Array(await file.slice(offset, body).arrayBuffer()), local);
     offset = body + size;
     const payload = file.slice(body, offset);
-    if (name === 'manifest.json') {
-      check(size <= 64 * 1024 * 1024 && await crc32(payload) === view.getUint32(position - central.length + 16, true));
+    if (name === 'manifest.json') check(size <= 64 * 1024 * 1024);
+    if (strict || name === 'manifest.json') {
+      check(await crc32(payload) === view.getUint32(position - central.length + 16, true));
     }
     files.set(name, payload);
   }

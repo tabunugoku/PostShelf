@@ -1,0 +1,50 @@
+import { cpSync, readFileSync, realpathSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { build } from 'esbuild';
+import { destination } from './src/destination.mjs';
+
+// 既存の固定 ID で保存先を切り替える試験用パッケージ。通常の dist には混ぜない。
+const outdir = 'reports/server-beta';
+const endpoint = destination(17323, process.argv[2]);
+const file = join(outdir, 'manifest.json');
+if (existsSync(outdir)) {
+  if (realpathSync(outdir) !== resolve(outdir)) throw new Error('INVALID_OUTPUT');
+  rmSync(outdir, { recursive: true });
+}
+cpSync('dist', outdir, { recursive: true });
+const manifest = JSON.parse(readFileSync(file, 'utf8'));
+manifest.options_page = 'pair.html';
+manifest.optional_host_permissions.push(new URL(endpoint).protocol + '//' + new URL(endpoint).hostname + '/*');
+manifest.content_security_policy = {
+  extension_pages: "script-src 'self'; object-src 'none'; form-action 'none'",
+};
+writeFileSync(file, JSON.stringify(manifest, null, 2));
+cpSync('server/chrome/library.css', join(outdir, 'library.css'));
+for (const name of ['server', 'pair']) {
+  writeFileSync(join(outdir, name + '.html'), `<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' ${endpoint}">
+<title>PostShelf Server</title>
+<link rel="stylesheet" href="library.css">
+<body><script defer src="${name}.js"></script></body>`);
+}
+await build({
+  entryPoints: {
+    manager: 'server/chrome/beta-view.ts',
+    popup: 'server/chrome/beta-view.ts',
+    background: 'server/chrome/beta-background.ts',
+    content: 'server/chrome/beta-content.ts',
+    server: 'server/chrome/manager.tsx',
+    pair: 'server/chrome/pair.tsx',
+  },
+  define: { __SERVER_BETA__: 'true', __SERVER_ENDPOINT__: JSON.stringify(endpoint) },
+  outdir,
+  loader: { '.css': 'text', '.png': 'dataurl' },
+  bundle: true,
+  format: 'iife',
+  jsx: 'automatic',
+  jsxImportSource: 'preact',
+  platform: 'browser',
+  target: 'chrome130',
+});
+console.log(outdir);

@@ -1,0 +1,329 @@
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  constants, createReadStream, createWriteStream, linkSync, lstatSync, mkdtempSync, openAsBlob, readFileSync,
+  rmSync, statfsSync, unlinkSync, writeFileSync,
+} from 'node:fs';
+import { open } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { pipeline } from 'node:stream/promises';
+import { isDeepStrictEqual } from 'node:util';
+import { inspectBackup, raster, sha256 } from '../src/shared/backup';
+import { PortableZip } from '../src/shared/portableZip';
+import { validatePortableData, type ExportData } from '../src/shared/storage';
+import { accountIdOf, UNKNOWN_ACCOUNT_ID } from '../src/shared/libraryModels';
+import { verifyDatabase } from './src/recovery';
+import { SCHEMA } from './src/schema.mjs';
+import { libraryProof } from './proof';
+import { transaction } from './src/transaction.mjs';
+
+const source = 'source.postshelf';
+const pending = 'pending.sqlite';
+const active = 'library.sqlite';
+
+function check(ok: unknown, code = 'INVALID_MIGRATION'): asserts ok {
+  if (!ok) throw new Error(code);
+}
+
+function regular(file: string) {
+  const info = lstatSync(file);
+  check(info.isFile());
+  return info.size;
+}
+
+function capacity(parent: string, bytes: number) {
+  const stats = statfsSync(parent, { bigint: true });
+  check(stats.bavail * stats.bsize >= BigInt(bytes), 'INSUFFICIENT_SPACE');
+}
+
+async function digest(file: string) {
+  const hash = createHash('sha256');
+  for await (const bytes of createReadStream(file)) hash.update(bytes);
+  return hash.digest('hex');
+}
+
+async function inspect(file: string) {
+  regular(file);
+  const backup = await inspectBackup(await openAsBlob(file), undefined, true);
+  for (const [hash, blob] of backup.blobs) {
+    check(await sha256(await raster(blob)) === hash, 'INVALID_IMAGE');
+  }
+  return backup;
+}
+
+type Mapping = { handle: string; id: string }[];
+
+// ブラウザの ID を固定 ID に直接流用しない。未設定は対応表に載せず、端末を登録できないようにする。
+function accountHandles(data: ExportData) {
+  const handles = new Set<string>();
+  for (const account of data.accounts) {
+    check(account.id === accountIdOf(account.handle) && /^[a-z0-9_]{1,15}$/.test(account.id), 'INVALID_HANDLE');
+    handles.add(account.id);
+  }
+  for (const rows of [data.folders, data.bookmarks]) {
+    for (const { accountId } of rows) {
+      check(accountId && /^[a-z0-9_]{1,15}$/.test(accountId), 'UNRESOLVED_ACCOUNT');
+      handles.add(accountId);
+    }
+  }
+  return handles;
+}
+
+function populate(db: DatabaseSync, data: ExportData, mapping: Mapping) {
+  const ids = new Map(mapping.map(row => [row.handle, row.id]));
+  db.exec(SCHEMA);
+  db.exec('PRAGMA defer_foreign_keys = ON');
+  db.prepare('INSERT INTO metadata VALUES (?, ?)').run(randomUUID(), randomUUID());
+  for (const { handle, id } of mapping) {
+    db.prepare('INSERT INTO accounts VALUES (?)').run(id);
+    if (handle !== UNKNOWN_ACCOUNT_ID) db.prepare('INSERT INTO account_links VALUES (?, ?)').run(id, handle);
+  }
+  const folder = db.prepare('INSERT INTO folders VALUES (?, ?, ?, ?)');
+  for (const row of data.folders) {
+    const accountId = ids.get(row.accountId!)!;
+    check(!row.id.includes('\0') && row.id.length <= 128 && !row.parentId?.includes('\0'));
+    folder.run(accountId, row.id, row.parentId ?? null, JSON.stringify({ ...row, accountId }));
+  }
+  const post = db.prepare('INSERT INTO posts VALUES (?, ?, ?, 1, ?)');
+  const member = db.prepare('INSERT INTO memberships VALUES (?, ?, ?, ?)');
+  for (const { folderIds, ...row } of data.bookmarks) {
+    const accountId = ids.get(row.accountId)!;
+    check(/^[0-9]{1,32}$/.test(row.tweetId));
+    post.run(accountId, row.tweetId, randomUUID(), JSON.stringify({ ...row, accountId }));
+    folderIds.forEach((id, position) => {
+      check(!id.includes('\0'));
+      member.run(accountId, row.tweetId, id, position);
+    });
+  }
+}
+
+function snapshot(db: DatabaseSync, original: ExportData, mapping: Mapping, before = true): ExportData {
+  check(verifyDatabase(db) === 3);
+  const handles = new Map(mapping.map(row => [row.id, row.handle]));
+  const links = db.prepare('SELECT id, handle FROM accounts LEFT JOIN account_links ON id = account ORDER BY accounts.rowid').all();
+  check(handles.size === mapping.length);
+  const profiles = new Map(original.accounts.map(a => [a.id, a]));
+  const accounts: ExportData['accounts'] = [];
+  if (before) check(handles.size === links.length);
+  const seen = new Set<string>();
+  for (const row of links) {
+    const id = String(row.id);
+    const old = handles.get(id);
+    // 解除した旧ハンドルに新しい所有者がいる場合は、同一アカウントに合流させない。
+    const handle = String(row.handle ?? old ?? UNKNOWN_ACCOUNT_ID);
+    check(!seen.has(handle), 'AMBIGUOUS_ACCOUNT');
+    seen.add(handle);
+    if (before) check(old === handle && (row.handle !== null || old === UNKNOWN_ACCOUNT_ID));
+    handles.set(id, handle);
+    const profile = old && profiles.get(old);
+    if (profile) {
+      accounts.push(old === handle ? profile : { ...profile, id: handle, handle });
+    } else if (old !== handle && handle !== UNKNOWN_ACCOUNT_ID) {
+      accounts.push({ id: handle, handle, lastSeenAt: 0 });
+    }
+  }
+  const folders = db.prepare('SELECT data FROM folders ORDER BY rowid').all().map(row => {
+    const folder = JSON.parse(String(row.data));
+    return { ...folder, accountId: handles.get(folder.accountId) };
+  });
+  const bookmarks = [];
+  const rows = db.prepare(`
+    SELECT p.data, (SELECT json_group_array(folder ORDER BY position)
+      FROM memberships WHERE account = p.account AND tweet = p.tweet) AS ids
+    FROM posts p ORDER BY p.rowid
+  `);
+  for (const row of rows.iterate()) {
+    const post = JSON.parse(String(row.data));
+    bookmarks.push({ ...post, accountId: handles.get(post.accountId), folderIds: JSON.parse(String(row.ids)) });
+  }
+  return validatePortableData({ ...original, accounts, folders, bookmarks });
+}
+
+function counts(data: ExportData) {
+  const summaries = new Map<string, {
+    handle: string; folders: number; posts: number; archived: number; quotes: number; memberships: number;
+  }>();
+  for (const handle of accountHandles(data)) {
+    summaries.set(handle, { handle, folders: 0, posts: 0, archived: 0, quotes: 0, memberships: 0 });
+  }
+  for (const row of data.folders) summaries.get(row.accountId!)!.folders++;
+  for (const row of data.bookmarks) {
+    const summary = summaries.get(row.accountId)!;
+    summary.posts++;
+    summary.archived += Number(!!row.archived);
+    summary.quotes += Number(!!row.snapshot.quote);
+    summary.memberships += row.folderIds.length;
+  }
+  return [...summaries.values()];
+}
+
+function compare(db: DatabaseSync, data: ExportData, mapping: Mapping) {
+  const result = snapshot(db, data, mapping);
+  check(isDeepStrictEqual(data, result), 'READBACK_MISMATCH');
+  return counts(result);
+}
+
+async function trial(file: string) {
+  const backup = await inspect(file);
+  const mapping = Array.from(accountHandles(backup.data), handle => ({ handle, id: randomUUID() }));
+  const memory = new DatabaseSync(':memory:');
+  try {
+    transaction(memory, () => populate(memory, backup.data, mapping));
+    const verified = compare(memory, backup.data, mapping);
+    const pages = Number(memory.prepare('PRAGMA page_count').get()!.page_count);
+    const size = Number(memory.prepare('PRAGMA page_size').get()!.page_size);
+    const bytes = regular(file) + pages * size * 2 + 1024 * 1024;
+    const report = {
+      bytes, verified, images: backup.refs.size, uniqueImages: backup.blobs.size, missing: backup.missing,
+      settings: !!backup.prefs,
+    };
+    return { backup, mapping, report };
+  } finally {
+    memory.close();
+  }
+}
+
+/** 書き込み前に全件を SQLite の制約と照合し、必要容量を見積もる。 */
+export async function preview(file: string, parent: string) {
+  const { report } = await trial(file);
+  capacity(parent, report.bytes);
+  return report;
+}
+
+async function seal(dir: string) {
+  const hash = createHash('sha256');
+  for (const name of [pending, 'mapping.json']) {
+    const file = join(dir, name);
+    regular(file);
+    hash.update(await digest(file));
+  }
+  return hash.digest('hex');
+}
+
+/** 画像を含む原本を世代ごとに保管する。承認前はサーバーから開けない。 */
+export async function stage(file: string, parent: string) {
+  const root = lstatSync(parent);
+  check(root.isDirectory() && (!process.getuid || (root.uid === process.getuid() && !(root.mode & 0o022))),
+    'PRIVATE_DIRECTORY_REQUIRED');
+  const bytes = regular(file);
+  capacity(parent, bytes);
+
+  const dir = mkdtempSync(join(resolve(parent), 'postshelf-stage-'));
+  try {
+    const copy = join(dir, source);
+    const input = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const hash = createHash('sha256');
+    try {
+      const info = await input.stat();
+      check(info.isFile() && info.size === bytes);
+      const stream = input.createReadStream();
+      stream.on('data', chunk => hash.update(chunk));
+      await pipeline(stream, createWriteStream(copy, { flags: 'wx', mode: 0o600, flush: true }));
+    } finally {
+      await input.close();
+    }
+    const { backup, mapping, report } = await trial(copy);
+    capacity(dir, report.bytes - bytes);
+    const path = join(dir, pending);
+    writeFileSync(path, '', { flag: 'wx', mode: 0o600 });
+    const db = new DatabaseSync(path);
+    let identity;
+    try {
+      transaction(db, () => populate(db, backup.data, mapping));
+      compare(db, backup.data, mapping);
+      identity = db.prepare('SELECT server_id AS serverId, epoch FROM metadata').get();
+    } finally {
+      db.close();
+    }
+    const receipt = { ...identity, mapping, archive: hash.digest('hex'), proof: await libraryProof(backup.data) };
+    writeFileSync(join(dir, 'mapping.json'), JSON.stringify(receipt), { flag: 'wx', mode: 0o600, flush: true });
+    return { dir, ...identity, mapping, ...report, confirmation: await seal(dir) };
+  } catch (error) {
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function readGeneration(dir: string, before: boolean) {
+  const path = join(dir, before ? pending : active);
+  const map = join(dir, 'mapping.json');
+  const info = lstatSync(dir);
+  check(info.isDirectory() && (!process.getuid || (info.uid === process.getuid() && !(info.mode & 0o077))));
+  regular(path);
+  regular(map);
+  const receipt = JSON.parse(readFileSync(map, 'utf8'));
+  const mapping: Mapping = receipt.mapping;
+  const archive = join(dir, source);
+  regular(archive);
+  check(receipt.archive === await digest(archive), 'ARCHIVE_CHANGED');
+  const backup = await inspect(join(dir, source));
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    db.exec('BEGIN');
+    const data = snapshot(db, backup.data, mapping, before);
+    const meta = db.prepare('SELECT server_id, epoch FROM metadata').get()!;
+    check(receipt.serverId === meta.server_id && (!before || receipt.epoch === meta.epoch), 'GENERATION_CHANGED');
+    if (before) check(isDeepStrictEqual(data, backup.data), 'READBACK_MISMATCH');
+    return { data, backup };
+  } finally {
+    db.close();
+  }
+}
+
+/** 確認した世代だけを公開する。既存の DB 名には上書きしない。 */
+export async function activate(dir: string, confirmation: string) {
+  check(!lstatSync(join(dir, active), { throwIfNoEntry: false }), 'ALREADY_ACTIVE');
+  for (const name of [pending, active]) {
+    for (const suffix of ['-wal', '-shm', '-journal']) {
+      check(!lstatSync(join(dir, name + suffix), { throwIfNoEntry: false }), 'DATABASE_BUSY');
+    }
+  }
+  check(confirmation === await seal(dir), 'CONFIRMATION_MISMATCH');
+  const { data } = await readGeneration(dir, true);
+  const rows = counts(data);
+  check(confirmation === await seal(dir), 'CONFIRMATION_MISMATCH');
+  linkSync(join(dir, pending), join(dir, active));
+  unlinkSync(join(dir, pending));
+  return rows;
+}
+
+const json = (value: unknown) => new Blob([JSON.stringify(value)]);
+
+/** 現在の所属・新規保存分と原本の画像を、既存の Chrome 復元形式で書き出す。 */
+export async function exportGeneration(dir: string, output: string) {
+  check(!lstatSync(output, { throwIfNoEntry: false }), 'OUTPUT_EXISTS');
+  const { data, backup } = await readGeneration(dir, false);
+  data.exportedAt = Date.now();
+  const posts = json(data);
+  const settings = backup.prefs && json(backup.prefs);
+  const manifest = json({
+    app: 'PostShelf', version: 1, images: [...backup.refs], failed: 0,
+    bookmarks: await sha256(posts), settings: settings ? await sha256(settings) : null,
+  });
+  const images = [...backup.blobs.values()].reduce((n, blob) => n + blob.size + 512, 0);
+  capacity(dirname(output), posts.size + (settings?.size ?? 0) + manifest.size + images + 4096);
+  const temp = output + '.' + randomUUID() + '.partial';
+  const file = await open(temp, 'wx', 0o600);
+  try {
+    const zip = new PortableZip(async blob => {
+      for (let offset = 0; offset < blob.size; offset += 1024 * 1024) {
+        await file.writeFile(new Uint8Array(await blob.slice(offset, offset + 1024 * 1024).arrayBuffer()));
+      }
+    });
+    await zip.add('bookmarks.json', posts);
+    if (settings) await zip.add('settings.json', settings);
+    for (const [hash, image] of backup.blobs) await zip.add('images/' + hash, image);
+    await zip.add('manifest.json', manifest);
+    await zip.finish();
+    await file.sync();
+    await file.close();
+    const verified = await inspect(temp);
+    check(isDeepStrictEqual(verified.data, data) &&
+      isDeepStrictEqual(verified.refs, backup.refs), 'READBACK_MISMATCH');
+    linkSync(temp, output);
+    return { verified: counts(data), images: verified.refs.size, missing: verified.missing };
+  } finally {
+    await file.close();
+    rmSync(temp, { force: true });
+  }
+}

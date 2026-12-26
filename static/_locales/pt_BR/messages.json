@@ -1,4 +1,22 @@
 {
+  "serverFreeze": {
+    "message": "Pausar o salvamento no navegador e recarregar a extensão"
+  },
+  "serverReceipt": {
+    "message": "Selecione mapping.json na pasta de migração"
+  },
+  "serverMismatch": {
+    "message": "Os dados não coincidem. Cancele e crie outro backup."
+  },
+  "serverSwitch": {
+    "message": "Mudar para este servidor"
+  },
+  "serverSwitchInfo": {
+    "message": "Confira a migração de todas as contas. Os dados do navegador serão mantidos sem atualização. Para voltar, exporte um backup do servidor e restaure-o."
+  },
+  "serverEndpoint": {
+    "message": "Endereço do servidor"
+  },
   "backupFormat": {
     "message": "Formato do backup"
   },
