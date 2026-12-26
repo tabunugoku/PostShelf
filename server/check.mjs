@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { withCleanup } from './cleanup.mjs';
+import { temporaryDatabaseCleanup, withCleanup } from './cleanup.mjs';
 
 if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('NODE_24_REQUIRED');
 
@@ -23,8 +23,8 @@ await withCleanup(async () => {
     execFileSync(process.execPath, [entry, step], { cwd: directory, stdio: 'inherit' });
   }
 },
-  ...['check.mjs', 'check.sqlite', 'check.sqlite-journal'].map((file) =>
-    () => rmSync(join(directory, file), { force: true })),
+  () => rmSync(entry, { force: true }),
+  ...temporaryDatabaseCleanup(join(directory, 'check.sqlite')),
   () => rmdirSync(directory),
 );
 console.log('PostShelf SQLite OK', process.platform, process.arch, process.version);

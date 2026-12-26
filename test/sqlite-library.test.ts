@@ -1,10 +1,10 @@
-import { mkdtempSync, rmdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SqliteLibrary } from '../server/src/sqlite';
-import { withCleanup } from '../server/cleanup.mjs';
+import { temporaryDatabaseCleanup, withCleanup } from '../server/cleanup.mjs';
 import { libraryContract } from './library-contract';
 
 const command = {
@@ -29,16 +29,19 @@ describe('SQLite の保存契約', () => {
 
   beforeEach(({ onTestFinished }) => {
     const dir = mkdtempSync(join(tmpdir(), 'postshelf-'));
-    path = join(dir, 'test.sqlite');
+    const file = join(dir, 'test.sqlite');
+    path = file;
     // 初期化が途中で失敗しても、この試験で取得したものだけを解放する。
-    const cleanup = [() => rmSync(path, { force: true }), () => rmdirSync(dir)];
+    const cleanup = [...temporaryDatabaseCleanup(file), () => rmdirSync(dir)];
     onTestFinished(() => withCleanup(...cleanup));
-    library = new SqliteLibrary(path);
-    cleanup.unshift(() => library.close());
-    inspect = new DatabaseSync(path);
+    const opened = new SqliteLibrary(file);
+    cleanup.unshift(() => opened.close());
+    const inspection = new DatabaseSync(file);
     cleanup.unshift(() => {
-      if (inspect.isOpen) inspect.close();
+      if (inspection.isOpen) inspection.close();
     });
+    library = opened;
+    inspect = inspection;
   });
 
   libraryContract((id) => library.account(id), async () => {
@@ -71,14 +74,25 @@ describe('SQLite の保存契約', () => {
     rmSync(path);
   });
 
+  it('異常終了後の付随ファイルが残っていても試験用ディレクトリを片付ける', () => {
+    inspect.close();
+    library.close();
+    // 一つでも残れば onTestFinished の rmdirSync が失敗する。
+    for (const suffix of ['-journal', '-wal', '-shm']) {
+      writeFileSync(path + suffix, '');
+    }
+  });
+
   it('再起動後の再送では元の結果を返し、後の編集を上書きしない', async () => {
     const original = library.apply('sample_a', 'first', command);
     const folder = await library.account('sample_a').createFolder({ name: '花' });
     await library.account('sample_a').save({ ...command.input, folderIds: [folder.id] });
     library.close();
-    library = new SqliteLibrary(path);
-    expect(library.apply('sample_a', 'first', command)).toEqual(original);
-    expect((await library.account('sample_a').get('101'))?.folderIds).toEqual([folder.id]);
+    const restarted = new SqliteLibrary(path);
+    await withCleanup(async () => {
+      expect(restarted.apply('sample_a', 'first', command)).toEqual(original);
+      expect((await restarted.account('sample_a').get('101'))?.folderIds).toEqual([folder.id]);
+    }, () => restarted.close());
     expect(inspect.prepare('SELECT revision FROM posts').get()?.revision).toBe(2);
     expect(inspect.prepare('SELECT count(*) AS n FROM operations').get()?.n).toBe(3);
   });
