@@ -6,6 +6,8 @@ on:
   push:
     tags:
       - 'v*'
+      # Server 試用版は GitHub のプレリリース専用。安定版と npm の公開処理には渡さない。
+      - '!v*-beta.*'
   # npm の公開だけが失敗したとき、同じタグで公開し直す (Actions の画面の Run workflow から、タグを指定して起動する)。
   # GitHub Release がすでにあれば作り直さず、添付済みのホストのファイルと同じものだけを npm に出す
   workflow_dispatch:

@@ -1,5 +1,6 @@
 import { cpSync, readFileSync, realpathSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { BETA_VERSION } from './src/version.mjs';
 import { build } from 'esbuild';
 import { destination } from './src/destination.mjs';
 
@@ -13,6 +14,9 @@ if (existsSync(outdir)) {
 }
 cpSync('dist', outdir, { recursive: true });
 const manifest = JSON.parse(readFileSync(file, 'utf8'));
+// 通常版の manifest と拡張 ID は維持し、試用版の表示だけを分ける。
+manifest.version = BETA_VERSION.split('-')[0];
+manifest.version_name = BETA_VERSION;
 manifest.options_page = 'pair.html';
 manifest.optional_host_permissions.push(new URL(endpoint).protocol + '//' + new URL(endpoint).hostname + '/*');
 manifest.content_security_policy = {

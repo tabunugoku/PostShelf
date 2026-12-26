@@ -219,6 +219,7 @@ describe('v13-C-3: release checks', () => {
     expect(read('.gitignore')).toMatch(/^release\/$/m);
     const wf = read('.github/workflows/release.yml');
     expect(wf).toContain("'v*'");
+    expect(wf).toContain("'!v*-beta.*'");
     expect(wf).toContain('npm run release:check');
     expect(wf).toContain('postshelf-');
   });
