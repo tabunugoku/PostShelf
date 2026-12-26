@@ -46,10 +46,10 @@ export function Compare({ active }: { active: boolean }) {
     return () => { closed = true; };
   }, [active]);
 
-  async function select(expected?: Totals) {
+  async function select(expected?: Totals, join = false) {
     setBusy(true);
     try {
-      await choose(expected, proof);
+      await choose(expected, proof, join);
       if (expected) location.replace('server.html');
       else chrome.runtime.reload();
     } catch {
@@ -98,6 +98,14 @@ export function Compare({ active }: { active: boolean }) {
         disabled={!match || busy}
         onClick={() => void select(pair.server)}
       >{t('serverSwitch')}</button>
+      {pair.local.proof && <button
+        disabled={busy}
+        onClick={() => {
+          const counts = [t('popupPosts'), pair.local.posts, t('popupFolders'), pair.local.folders].join(' ');
+          if (confirm([t('serverJoin'), 'Chrome · @' + pair.server.handle + ' · ' + counts,
+            t('serverSwitchInfo')].join('\n'))) void select(pair.server, true);
+        }}
+      >{t('serverJoin')}</button>}
     </>}
     <button disabled={busy} onClick={() => void select()}>{t('cancel')}</button>
     <output>{error}</output>

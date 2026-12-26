@@ -1,3 +1,4 @@
+import { cached, pendingCount, synchronize, type Change } from './sync';
 import { frozenLibrary } from '../../src/shared/storage';
 import { libraryProof } from '../proof';
 import type { Bookmark, Folder } from '../../src/shared/libraryModels';
@@ -80,7 +81,7 @@ async function checkTarget(endpoint: string) {
   if (!selected || (selected !== 'pending' && selected.endpoint !== endpoint)) throw new Error('409');
 }
 
-async function post(endpoint: string, path: 'pair' | 'library' | 'operations', credential: string, body: unknown) {
+async function post(endpoint: string, path: 'pair' | 'library' | 'operations' | 'changes', credential: string, body: unknown) {
   if (!await chrome.permissions.contains(permissionFor(endpoint))) throw new Error('403');
   const response = await fetch(endpoint + '/v1/' + path, {
     method: 'POST',
@@ -91,12 +92,21 @@ async function post(endpoint: string, path: 'pair' | 'library' | 'operations', c
     headers: { Authorization: 'Bearer ' + credential, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  if (!response.ok) throw new Error(String(response.status));
+  if (!response.ok) {
+    const error = new Error(String(response.status));
+    if (response.status === 409) {
+      const detail = await response.json().catch(() => null);
+      if (detail?.deletion) Object.assign(error, { deletion: detail.deletion });
+    }
+    throw error;
+  }
   return response.json();
 }
 
 /** 管理用の登録画面からだけ呼ぶ。別端末への切り替えには明示的な解除を要求する。 */
-export async function pair(name: string, account: string, code: string, input = defaultEndpoint) {
+export async function pair(name: string, account: string, code: string, input = defaultEndpoint,
+  acceptRestore?: (before: string, after: string, count: number) => boolean,
+) {
   const endpoint = normalizeEndpoint(input);
   const permission = permissionFor(endpoint);
   // 権限の付与直後に別タブが未登録と判断して解除しないよう、要求から保存まで直列化する。
@@ -126,11 +136,23 @@ export async function pair(name: string, account: string, code: string, input = 
         if (!validExpiry(expires)) throw new Error('401');
         const selected = await mode();
         if (!selected || (selected !== 'pending' &&
-          (selected.serverId !== serverId || selected.epoch !== epoch || selected.endpoint !== endpoint))) {
+          (selected.serverId !== serverId || selected.endpoint !== endpoint))) {
           throw new Error('409');
+        }
+        if (selected !== 'pending' && selected.epoch !== epoch) {
+          const count = await pendingCount(endpoint, { serverId, epoch: selected.epoch, account });
+          if (!acceptRestore?.(selected.epoch, epoch, count)) throw new Error('409');
         }
         await saveRegistration({ ...device, expires });
         changed = true;
+        if (selected !== 'pending' && selected.epoch !== epoch) {
+          try {
+            await chrome.storage.local.set({ serverMode: { serverId, epoch, endpoint } });
+          } catch (error) {
+            await clearRegistration();
+            throw error;
+          }
+        }
       } else {
         await chrome.storage.session.set({ device });
       }
@@ -214,7 +236,34 @@ export function connection(session: Session) {
           selected.epoch !== epoch || selected.endpoint !== endpoint) throw new Error('409');
     }
   }
+  const identity = { account, serverId, epoch };
+  async function send(path: 'operations' | 'changes', body: unknown) {
+    try {
+      return await post(endpoint, path, token, body);
+    } catch (error) {
+      if (error instanceof TypeError || error instanceof DOMException && error.name === 'TimeoutError') {
+        throw new Error('OFFLINE');
+      }
+      if (error instanceof Error && error.message === '401') {
+        await navigator.locks.request('device', async () => {
+          if ((await current())?.token === token) await forget();
+        });
+      }
+      throw error;
+    }
+  }
   return {
+    savedIds: () => cached({ identity, endpoint, check }, posts => posts.getAllKeys()),
+    saved: (tweetId: string): Promise<Page['posts'][number] | undefined> =>
+      cached({ identity, endpoint, check }, posts => posts.get(tweetId)),
+    sync(filters: { query: string; folder: string; offset: number }, change?: Change) {
+      return synchronize({
+        identity, endpoint, check,
+        pull: (after, key) => send('changes', { ...identity, after, key }),
+        push: ({ operation, kind, input, base }) =>
+          send('operations', { ...identity, durable: true, operation, kind, input, base }),
+      }, filters, change);
+    },
     async list(query: string, folder: string, offset: number): Promise<Page> {
       await check();
       const page = await post(endpoint, 'library', token, { account, query, folder, offset });
@@ -284,12 +333,12 @@ export async function verifyReceipt(file: Blob, server: Awaited<ReturnType<typeo
 }
 
 /** 未確定時だけ取り消せる。登録解除で旧コピーを再開しない。 */
-export async function choose(expected?: Awaited<ReturnType<typeof totals>>, proof = '') {
+export async function choose(expected?: Awaited<ReturnType<typeof totals>>, proof = '', join = false) {
   await navigator.locks.request('device', async () => {
     if (await mode() !== 'pending') throw new Error('409');
     if (expected) {
       const local = await comparison(expected);
-      if (!local.matches || local.proof !== proof) throw new Error('409');
+      if (!join && (!local.matches || local.proof !== proof)) throw new Error('409');
       const result = await totals();
       if (JSON.stringify(result) !== JSON.stringify(expected)) throw new Error('409');
       const { serverId, epoch, endpoint } = result;

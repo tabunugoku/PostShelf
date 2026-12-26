@@ -54,8 +54,10 @@ export function verifyDatabase(db: DatabaseSync) {
       WHERE kind NOT IN ('save', 'create') OR operation = '' OR target = ''
          OR length(request) <> 64 OR request GLOB '*[^0-9a-f]*'
     UNION ALL
-    SELECT 1 FROM changes c WHERE kind NOT IN ('save', 'create')
-      OR (kind = 'save' AND NOT EXISTS (SELECT 1 FROM posts p WHERE p.account = c.account AND p.tweet = c.target))
+    SELECT 1 FROM changes c WHERE kind NOT IN ('save', 'create', 'delete') OR target = ''
+      OR (kind = 'save' AND NOT EXISTS (SELECT 1 FROM posts p WHERE p.account = c.account AND p.tweet = c.target)
+          AND NOT EXISTS (SELECT 1 FROM changes d WHERE d.account = c.account AND d.target = c.target
+            AND d.kind = 'delete' AND d.seq > c.seq))
       OR (kind = 'create' AND NOT EXISTS (SELECT 1 FROM folders f WHERE f.account = c.account AND f.id = c.target))
     LIMIT 1
   `).get()) throw new Error('INVALID_HISTORY');

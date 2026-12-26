@@ -100,6 +100,7 @@ export interface CollectDeps {
   /** アカウントの判定を待つための通知。ポーリングはしない。 */
   subscribeAccount?(cb: () => void): () => void;
   /** 保存先は取り込みを始めたアカウント (state.accountId)。画面の現在のアカウントではない */
+  repair?: typeof repairCollected;
   savedIds(accountId: string): Promise<Set<string>>;
   /** 保存データが (他の場所で) 変わったら呼ばれる。解除関数を返す */
   onDataChanged?(cb: () => void, added: (items: readonly BookmarkAddition[]) => void): () => void;
@@ -606,7 +607,7 @@ export class AutoCollector {
     }
     this.pendingText = nextPendingText;
     if (repairTargets.length) {
-      const repaired = await repairCollected(repairTargets, s.accountId).catch(() => []);
+      const repaired = await (this.d.repair ?? repairCollected)(repairTargets, s.accountId).catch(() => []);
       if (token !== this.token) return 0;
       this.truncatedIds.push(...repaired);
     }
@@ -1020,7 +1021,9 @@ export async function markOfferDone(accountId: string): Promise<void> {
   await setCollectOffer(accountId, 'done').catch(() => {});
 }
 
-export function installAutoCollect(onState: (s: CollectState | null, c: AutoCollector) => void, d: CollectDeps = defaultDeps()): AutoCollector {
+export function installAutoCollect(onState: (s: CollectState | null, c: AutoCollector) => void, d: CollectDeps = defaultDeps(),
+  direct?: (account: string, ids: string[]) => void,
+): AutoCollector {
   const c = new AutoCollector(d);
   collector = c;
   let lastStatus: string | undefined;
@@ -1029,13 +1032,15 @@ export function installAutoCollect(onState: (s: CollectState | null, c: AutoColl
     // 終わった / 止めたあとに、取り込んだ分のうち、たたまれていたものの全文を取る (動いている間は取らない。件数の上限は background が 30 件にする)
     if ((s?.status === 'done' || s?.status === 'stopped') && lastStatus !== s.status) {
       const { ids, scan } = c.takeTruncated();
-      requestFullTextBatch(s.accountId, ids, scan);
+      if (direct) direct(s.accountId, ids);
+      else requestFullTextBatch(s.accountId, ids, scan);
     }
     lastStatus = s?.status;
     onState(s, c);
   });
   const tick = () => {
     if (!ensureContextValid()) return;
+    if (direct) return;
     void handleCollectCommand(c, d).catch(() => {});
   };
   const onVisibility = () => {
@@ -1061,7 +1066,7 @@ export function installAutoCollect(onState: (s: CollectState | null, c: AutoColl
   });
   void getCollectRun()
     .then((run) => {
-      c.adopt(run);
+      if (!direct) c.adopt(run);
       tick();
     })
     .catch(() => {});

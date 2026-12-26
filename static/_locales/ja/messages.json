@@ -1,4 +1,25 @@
 {
+  "serverPending": {
+    "message": "未送信の操作"
+  },
+  "serverConflict": {
+    "message": "変更が競合しています"
+  },
+  "serverKeep": {
+    "message": "サーバーの内容を残す"
+  },
+  "serverApply": {
+    "message": "この端末の変更を適用"
+  },
+  "serverOffline": {
+    "message": "オフライン。前回の同期内容を表示しています。"
+  },
+  "serverJoin": {
+    "message": "この端末のデータを送らずに参加"
+  },
+  "serverDelete": {
+    "message": "サーバーからこのポストを削除しますか？"
+  },
   "serverRememberInfo": {
     "message": "このChromeプロファイルに登録情報を保存します。期限内はChromeを再起動しても登録が続きます。"
   },

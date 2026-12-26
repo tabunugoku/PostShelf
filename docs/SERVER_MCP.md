@@ -57,4 +57,4 @@ Native Messaging 版と同じツール名を使う。常駐版の編集は基準
 ローカルの架空データで、`npm ci --prefix mcp` 後の `node mcp/check-server.mjs` による SDK の接続・検索・再送と、
 Chromium 終了中の分類変更および再起動後の表示を確認した。公開済みの beta.1 はブラウザ終了後に再登録が必要。
 beta.2 は[登録情報を期限まで保持する](SERVER_MIGRATION.md)。開いたままの管理画面は、編集していないときに再表示・フォーカス復帰・オンライン復帰で読み直す。
-Muse 本体での接続、Mac mini の常駐動作、Tailscale 経由の疎通は実機未確認。
+2026-12-26、所有者が beta.2 で Mac mini と Muse の Tailscale 経由の接続、PC 停止中の分類、Windows 再起動後の反映、権限外の操作の拒否、失効後の HTTP 401 と監査記録を確認した。未分類の folderIds は ["inbox"]。

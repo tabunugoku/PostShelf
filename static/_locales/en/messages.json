@@ -1,4 +1,25 @@
 {
+  "serverPending": {
+    "message": "Pending changes"
+  },
+  "serverConflict": {
+    "message": "Conflicting changes"
+  },
+  "serverKeep": {
+    "message": "Keep server version"
+  },
+  "serverApply": {
+    "message": "Apply changes from this device"
+  },
+  "serverOffline": {
+    "message": "Offline. Showing the last synced data."
+  },
+  "serverJoin": {
+    "message": "Join without uploading data from this device"
+  },
+  "serverDelete": {
+    "message": "Delete this post from the server?"
+  },
   "serverRememberInfo": {
     "message": "Registration is saved in this Chrome profile and survives restarts until it expires."
   },

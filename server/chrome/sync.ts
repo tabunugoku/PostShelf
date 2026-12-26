@@ -1,0 +1,316 @@
+import type { Page } from './session';
+import { leafMemberFolders } from '../../src/shared/folderRules';
+import { INBOX_ID } from '../../src/shared/libraryModels';
+
+type Post = Page['posts'][number] & { position: number };
+type Identity = Pick<Page, 'account' | 'serverId' | 'epoch'>;
+type Cursor = { cursor: number; key: string | null };
+type Meta = Cursor & Omit<Page, 'posts' | 'more'>;
+type Batch = Meta & { removed: string[]; posts: Post[]; more: boolean };
+
+/** 再送のたびに ID や基準版を作り直さない。認証情報は保存しない。 */
+export type Pending = {
+  operation: string;
+  kind: 'classify' | 'create' | 'save' | 'delete' | 'enrich' | 'restore';
+  input: { tweetId?: string; folderIds?: string[]; name?: string; snapshot?: { text: string } };
+  base: Post['version'] | number | null;
+  original?: string[];
+  conflict?: boolean;
+  deletion?: number;
+  automatic?: boolean;
+  failures?: number;
+};
+/** 所有者の選択による置換は未送信一覧の更新と同時に確定する。 */
+export type Change = {
+  add?: Pending;
+  remove?: string;
+  collect?: { handle: string; posts: Pending['input'][]; repair: boolean };
+};
+
+function databaseName(api: Pick<Transport, 'identity' | 'endpoint'>) {
+  const { account, serverId, epoch } = api.identity;
+  return 'postshelf:sync:' + JSON.stringify([api.endpoint, serverId, epoch, account]);
+}
+
+/** 自動取り込みと全文補完では、表示順や検索条件に依存せず同期済みのデータを読む。 */
+export async function cached<T>(
+  api: Pick<Transport, 'identity' | 'endpoint' | 'check'>,
+  read: (posts: IDBObjectStore) => IDBRequest<T>,
+) {
+  await api.check();
+  const db = await open(databaseName(api));
+  try {
+    const result = await request(read(db.transaction('posts').objectStore('posts')));
+    await api.check();
+    return result;
+  } finally {
+    db.close();
+  }
+}
+
+type Transport = {
+  identity: Identity;
+  endpoint: string;
+  check: () => Promise<void>;
+  pull: (after: number | null, key: string | null) => Promise<Batch>;
+  push: (item: Pending) => Promise<void>;
+};
+
+function request<T>(req: IDBRequest<T>) {
+  return new Promise<T>((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function open(name: string) {
+  const req = indexedDB.open(name, 1);
+  req.onupgradeneeded = () => {
+    req.result.createObjectStore('state');
+    req.result.createObjectStore('posts', { keyPath: 'tweetId' });
+  };
+  return request(req);
+}
+
+/** 復元後に自動再送できなくなる操作を切り替え前に知らせる。 */
+export async function pendingCount(endpoint: string, identity: Identity) {
+  const db = await open(databaseName({ endpoint, identity }));
+  try {
+    const pending = await request<Pending[] | undefined>(db.transaction('state').objectStore('state').get('pending'));
+    return pending?.length ?? 0;
+  } finally {
+    db.close();
+  }
+}
+
+function rejected(error: unknown): error is Error {
+  return error instanceof Error && error.message !== '401' && /^[45]\d\d$/.test(error.message);
+}
+
+// カーソルだけ進んだり、初期取得の途中を一覧として表示したりしない。
+function commit(db: IDBDatabase, changes: (state: IDBObjectStore, posts: IDBObjectStore) => void) {
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(['state', 'posts'], 'readwrite', { durability: 'strict' });
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error('ABORT'));
+    try {
+      changes(tx.objectStore('state'), tx.objectStore('posts'));
+    } catch (error) {
+      tx.abort();
+      reject(error);
+    }
+  });
+}
+
+function members(meta: Meta, post: Post) {
+  return leafMemberFolders(meta.folders, post.folderIds).map(f => f.id).filter(id => id !== INBOX_ID);
+}
+
+// 同じ世代で双方とも追加のみの場合に限って和集合にする。解除を推測で上書きしない。
+function merge(item: Pending, meta: Meta, post?: Post): Pending | undefined {
+  if (!post || post.archived || item.kind !== 'classify' || !item.original ||
+      typeof item.base !== 'object' || item.base?.generation !== post.version.generation) return;
+  const remote = members(meta, post);
+  const local = item.input.folderIds!;
+  if (!item.original.every(id => remote.includes(id) && local.includes(id))) return;
+  return {
+    ...item, operation: crypto.randomUUID(), base: post.version, original: remote,
+    input: { ...item.input, folderIds: [...new Set([...remote, ...local])] },
+  };
+}
+
+/** アカウント内でだけ未送信操作と現在のサーバー側の内容を比較する。 */
+export type Replica = {
+  page: Page;
+  pending: Pending[];
+  remote: Record<string, Post | undefined>;
+  offline: boolean;
+};
+
+/** 端末内の複数画面を直列化し、再起動後も最後に確定したページから再開する。 */
+export async function synchronize(
+  api: Transport, filters: { query: string; folder: string; offset: number; metadataOnly?: boolean },
+  change?: Change,
+): Promise<Replica> {
+  const { account, serverId, epoch } = api.identity;
+  const name = databaseName(api);
+  return navigator.locks.request(name, async () => {
+    await api.check();
+    const db = await open(name);
+    try {
+      const read = (store: string) => db.transaction(store).objectStore(store);
+      const get = (id: string) => request<Post | undefined>(read('posts').get(id));
+      let meta: Meta | undefined = await request(read('state').get('meta'));
+      let pending: Pending[] = await request(read('state').get('pending')) ?? [];
+      const persist = () => commit(db, state => state.put(pending, 'pending'));
+      if (change) {
+        if (change.collect) {
+          const { handle, posts, repair } = change.collect;
+          if (!meta || meta.handle !== handle || !meta.scopes.includes('save')) throw new Error('403');
+          const queued = new Set(pending.map(item => item.input.tweetId));
+          for (const input of posts) {
+            if (!input.tweetId || queued.has(input.tweetId)) continue;
+            const prior = await get(input.tweetId);
+            if (prior?.archived || (repair && !prior)) continue;
+            pending.push({
+              operation: crypto.randomUUID(), kind: prior ? 'enrich' : 'save',
+              input, base: prior?.version ?? null, automatic: true,
+            });
+            queued.add(input.tweetId);
+          }
+        }
+        if (change.remove) {
+          if (!pending.some(item => item.conflict && item.operation === change.remove)) throw new Error('409');
+          pending = pending.filter(item => item.operation !== change.remove);
+        }
+        if (change.add) {
+          const id = change.add.input.tweetId;
+          if (id && pending.some(item => item.input.tweetId === id)) throw new Error('PENDING');
+          let item = change.add;
+          if (id && item.kind === 'save') {
+            const existing = await get(id);
+            if (existing) item = { ...item, kind: 'enrich', base: existing.version };
+          }
+          pending.push(item);
+        }
+        await persist();
+      }
+
+      async function pull() {
+        let reset = false;
+        for (;;) {
+          await api.check();
+          let batch: Batch;
+          try {
+            batch = await api.pull(meta?.cursor ?? null, meta?.key ?? null);
+          } catch (error) {
+            if (!(error instanceof Error) || error.message !== '410' || reset) throw error;
+            reset = true;
+            meta = undefined;
+            for (const item of pending) item.conflict = true;
+            await persist();
+            continue;
+          }
+          const { key, cursor, handle, folders, scopes, api: version } = batch;
+          if (batch.account !== account || batch.serverId !== serverId || batch.epoch !== epoch || version !== 1 ||
+              !Number.isSafeInteger(cursor) || cursor < (meta?.cursor ?? 0) ||
+              (batch.more && meta && cursor === meta.cursor && key === meta.key) ||
+              batch.posts.some(post => post.accountId !== account) || folders?.some(f => f.accountId !== account)) {
+            throw new Error('409');
+          }
+          const next: Meta = { account, serverId, epoch, handle, cursor, key, scopes, api: version,
+            folders: folders ?? meta!.folders };
+          await api.check();
+          await commit(db, (state, posts) => {
+            if (!meta) posts.clear();
+            for (const post of batch.posts) posts.put(post);
+            for (const id of batch.removed) posts.delete(id);
+            state.put(next, 'meta');
+          });
+          meta = next;
+          if (!batch.more) return;
+        }
+      }
+
+      let offline = false;
+      // 不確実な応答は同じ ID で再試行する。恒久的なエラーで後続の操作を止めない。
+      async function defer(item: Pending, error: Error) {
+        if (error.message.startsWith('5')) item.failures = (item.failures ?? 0) + 1;
+        if (!item.failures || item.failures >= 3 || !error.message.startsWith('5')) item.conflict = true;
+        await persist();
+      }
+      const acknowledged = new Set<Pending>();
+      try {
+        await pull();
+        for (const item of [...pending]) {
+          if (item.conflict) continue;
+          await api.check();
+          const scope = item.kind === 'delete' ? 'delete' :
+            ['create', 'classify'].includes(item.kind) ? 'classify' : 'save';
+          if (!meta!.scopes.includes(scope)) {
+            item.conflict = true;
+            await persist();
+            continue;
+          }
+          try {
+            await api.push(item);
+          } catch (error) {
+            if (!rejected(error)) throw error;
+            if (error.message !== '409') {
+              await defer(item, error);
+              continue;
+            }
+            await pull();
+            if (item.conflict) continue;
+            const post = item.input.tweetId ? await get(item.input.tweetId) : undefined;
+            if (post && !post.archived && item.kind === 'classify' &&
+                typeof item.base === 'object' && item.base?.generation === post.version.generation) {
+              const ids = members(meta!, post);
+              if (ids.length === item.input.folderIds!.length && ids.every(id => item.input.folderIds!.includes(id))) {
+                acknowledged.add(item);
+                continue;
+              }
+            }
+            // 自動取り込みは他の端末の保存・削除を取り消さない。
+            if (item.automatic) {
+              acknowledged.add(item);
+              continue;
+            }
+            const merged = post ? merge(item, meta!, post) : undefined;
+            if (merged) {
+              pending[pending.indexOf(item)] = merged;
+              await persist();
+              try {
+                await api.check();
+                await api.push(merged);
+              } catch (retry) {
+                if (!rejected(retry)) throw retry;
+                await defer(merged, retry);
+                continue;
+              }
+              acknowledged.add(merged);
+            } else {
+              item.conflict = true;
+              if ('deletion' in error && typeof error.deletion === 'number') item.deletion = error.deletion;
+              await persist();
+              continue;
+            }
+          }
+          acknowledged.add(item);
+        }
+        // 送信後の取得に失敗した場合も、次回は同じ操作 ID で結果を確認する。
+        if (acknowledged.size) {
+          await pull();
+          pending = pending.filter(entry => !acknowledged.has(entry));
+          await persist();
+        }
+      } catch (error) {
+        if (!(error instanceof Error && (error.message === 'OFFLINE' || /^5\d\d$/.test(error.message))) ||
+            !meta || meta.key !== null) throw error;
+        offline = true;
+      }
+      await api.check();
+      if (!meta) throw new Error('409');
+      const remote: Replica['remote'] = {};
+      for (const item of pending) {
+        if (item.input.tweetId) remote[item.operation] = await get(item.input.tweetId);
+      }
+      const { query, folder, offset } = filters;
+      const terms = query.normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
+      const rows: Post[] = filters.metadataOnly ? [] : await request(read('posts').getAll());
+      const posts = rows.filter(post => {
+        if (post.archived || folder && !post.folderIds.includes(folder)) return false;
+        if (!terms.length) return true;
+        const { text, handle, author, quote } = post.snapshot;
+        const haystack = [text, handle, author, quote?.text, quote?.author, quote?.handle]
+          .join(' ').normalize('NFKC').toLowerCase();
+        return terms.every(term => haystack.includes(term));
+      }).sort((a, b) => b.savedAt - a.savedAt || b.position - a.position);
+      await api.check();
+      return { page: { ...meta, posts: posts.slice(offset, offset + 25), more: posts.length > offset + 25 },
+        pending, remote, offline };
+    } finally {
+      db.close();
+    }
+  });
+}

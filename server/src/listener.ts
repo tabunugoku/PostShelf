@@ -24,7 +24,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, devices: Device
   const unsupported = mcp && (req.method === 'GET' || req.method === 'DELETE');
   const pair = req.url === '/v1/pair';
   const browse = req.url === '/v1/library';
-  const api = library && (browse || req.url === '/v1/operations');
+  const sync = req.url === '/v1/changes';
+  const api = library && (sync || browse || req.url === '/v1/operations');
   const origin = headers.origin;
   const endpoint = destination(req.socket.localPort!, remote);
   if (req.rawHeaders.length > 128 || (!unsupported && req.method !== 'POST') || (!mcp && !api && !pair && req.url !== '/v1/check') ||
@@ -71,7 +72,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, devices: Device
   }
   if (api && library) {
     if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return send(res, 400);
-    const reply = libraryRequest(library, devices, credential, endpoint, origin ?? '-', browse, fields);
+    const reply = libraryRequest(library, devices, credential, endpoint, origin ?? '-', browse, fields, sync);
     return send(res, reply.status, reply.body);
   }
   const keys = pair ? ['name', 'endpoint'] : ['account', 'scope'];
