@@ -12,7 +12,7 @@
 | Linux | `$XDG_CONFIG_HOME/systemd/user/`（既定は `~/.config/systemd/user/`） | systemd のユーザーマネージャーが default.target に到達したとき |
 | Windows | タスク スケジューラのルート | 登録した本人のログオン時。対話トークンと制限付き権限を使用 |
 
-Windows は [計画](POSTSHELF_SERVER.md) の Windows サービスに先立ち、管理者によるサービス登録や専用ラッパーを
+Windows は 設計書（リポジトリの docs/POSTSHELF_SERVER.md） の Windows サービスに先立ち、管理者によるサービス登録や専用ラッパーを
 必要としないタスクで試す。ログオフ中の常駐は検証できない。Windows PowerShell と ScheduledTasks が必要。
 タスクの環境変数展開を避けるため、Windows では Node.js と保存先のパスに `%` を使えない。
 
@@ -37,7 +37,11 @@ Windows は [計画](POSTSHELF_SERVER.md) の Windows サービスに先立ち�
 登録があればまず `uninstall` を試す。定義が変わっていたら所有者と起動引数を確認し、他の登録は変更しない。
 登録が残っていないことを確認したら、残った `runtime` を別名に退避して再試行する。
 
-## 手動試験（全 OS 実機未確認）
+<a id="service-tests"></a>
+
+## 手動試験（Mac mini で一部確認、3 OS の全手順は未確認）
+
+確認済みの範囲（リポジトリの docs/MANUAL_TEST.md）は beta.2 の Chrome 終了中の接続と beta.3 の同期など。各 OS のログイン前起動や障害復帰は個別に判定する。
 
 - [ ] 架空のデータで手動起動を確認し、停止後に空白と日本語を含む保存先で登録する。
 - [ ] 元の配布物を移動し、Chrome を閉じて再起動・ログインした後に読み書きできることを確かめる。

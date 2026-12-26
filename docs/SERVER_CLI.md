@@ -1,7 +1,7 @@
 # PostShelf Server の接続試験（Phase 1C）
 
 Node.js 24 以上を使う。架空データ専用。配布版 Chrome 拡張の保存先、権限、通信先は変更していない。
-この接続試験では端末登録と個別の権限判定までを扱う。保存と分類の試験には [Phase 1D の手順](SERVER_CHROME.md) を使う。
+この接続試験では端末登録と個別の権限判定までを扱う。beta.3 は[同期手順](SERVER_SYNC.md)を参照。旧試作の保存と分類の試験には [Phase 1D の手順](SERVER_CHROME.md) を使う。
 
 ## 初期化と手動起動
 
@@ -32,7 +32,7 @@ node server/cli.mjs uninstall
 ## 試験端末を登録する
 
 1. 別の端末ウィンドウで下記の `register` を実行する。保存先の絶対パスと、返された固定 ID を使う。
-   既存データの場合は [アカウント対応](POSTSHELF_SERVER.md#アカウントの対応を確認する)を確認する。
+   既存データの場合は [アカウント対応](SERVER_DB.md#アカウントの対応を確認する)を確認する。
 2. 試験用 Chrome プロファイルで `server/probe` だけをパッケージ化されていない拡張として読み込む。
    拡張のオプションを開き、表示された Origin と接続先を確認する。
 3. 所有者の対話端末で `issue` を実行する。下の `ID` と `ORIGIN` は固定 ID と表示された
@@ -75,4 +75,4 @@ node server/cli.mjs audit
 - 遠隔試験専用に `node server/cli.mjs init - 17323 https://sample.example.ts.net` の形式で
   所有者専用の接続先を一つ指定できる。待ち受けはループバックのまま。転送の設定は行わない。
   同一ホストの Tailscale Serve 側で対象者を制限し、Host の維持と X-Forwarded-Proto の https を確認する。
-  公開転送は使わない。遠隔経路は実機未確認。試験拡張はローカル専用。
+  公開転送は使わない。probe 拡張はローカル専用で遠隔経路は未確認。beta.3 の A〜G では Tailscale Serve 経由を確認済み。
