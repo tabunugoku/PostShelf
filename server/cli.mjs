@@ -1,0 +1,117 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
+import { once } from 'node:events';
+import { withCleanup } from './cleanup.mjs';
+
+function defaultDirectory() {
+  const home = homedir();
+  if (process.platform === 'darwin') return join(home, 'Library', 'Application Support', 'PostShelf Server');
+  if (process.platform === 'win32') return join(process.env.LOCALAPPDATA || join(home, 'AppData', 'Local'), 'PostShelfServer');
+  return join(process.env.XDG_DATA_HOME || join(home, '.local', 'share'), 'postshelf-server');
+}
+
+function check(condition) {
+  if (!condition) throw new Error('INVALID_ARGUMENTS');
+}
+
+async function main() {
+  if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('NODE_24_REQUIRED');
+  const [action, directory = '-', ...args] = process.argv.slice(2);
+  const dir = directory === '-' ? defaultDirectory() : directory;
+  check(isAbsolute(dir));
+  const config = join(dir, 'server.json');
+  const file = join(dir, 'library.sqlite');
+  const auth = join(dir, 'devices.sqlite');
+  const { DatabaseSync } = await import('node:sqlite');
+  const { verifyDatabase } = await import('./src/recovery.ts');
+  const { destination } = await import('./src/destination.mjs');
+  const { listen } = await import('./src/listener.ts');
+  if (action === 'init') {
+    check(args.length <= 2 && !existsSync(config));
+    destination(Number(args[0] ?? 17323), args[1]);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+  const stat = lstatSync(dir);
+  if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077)))) {
+    throw new Error('PRIVATE_DIRECTORY_REQUIRED');
+  }
+  if (['start', 'stop', 'status', 'uninstall'].includes(action)) {
+    check(args.length === 0);
+    const { service } = await import('./src/service.mjs');
+    const status = await service(action, dir);
+    if (status !== undefined) console.log(status);
+    return;
+  }
+  if (action === 'init' && !existsSync(file)) {
+    const { SCHEMA } = await import('./src/schema.mjs');
+    const { transaction } = await import('./src/transaction.mjs');
+    writeFileSync(file, '', { flag: 'wx', mode: 0o600 });
+    const fresh = new DatabaseSync(file);
+    await withCleanup(() => transaction(fresh, () => {
+      fresh.exec(SCHEMA);
+      fresh.prepare('INSERT INTO metadata VALUES (?, ?)').run(randomUUID(), randomUUID());
+    }), () => fresh.close());
+  }
+  if (action !== 'init') check(lstatSync(config).isFile());
+  const settings = action === 'init'
+    ? { port: Number(args[0] ?? 17323), proxy: args[1] }
+    : JSON.parse(readFileSync(config, 'utf8'));
+  const endpoint = destination(settings.port, settings.proxy);
+  check(lstatSync(file).isFile());
+  const library = new DatabaseSync(file, { readOnly: true });
+  await withCleanup(async () => {
+    library.exec('PRAGMA busy_timeout = 3000');
+    if (verifyDatabase(library) === 2) throw new Error('MIGRATION_REQUIRED');
+    if (action === 'init') {
+      writeFileSync(config, JSON.stringify(settings), { flag: 'wx', mode: 0o600 });
+      console.log(JSON.stringify({ dir, endpoint }));
+      return;
+    }
+    if (action === 'install') {
+      check(args.length === 0);
+      const { service } = await import('./src/service.mjs');
+      console.log(await service(action, dir));
+      return;
+    }
+    const { Devices } = await import('./src/devices.ts');
+    if (!existsSync(auth)) writeFileSync(auth, '', { flag: 'wx', mode: 0o600 });
+    check(lstatSync(auth).isFile());
+    const devices = new Devices(auth, library);
+    await withCleanup(async () => {
+      if (action === 'serve') {
+        check(args.length === 0);
+        const server = await listen(devices, settings.port, settings.proxy);
+        const stop = () => {
+          server.close();
+          server.closeAllConnections();
+        };
+        process.once('SIGINT', stop);
+        process.once('SIGTERM', stop);
+        console.log('READY', endpoint);
+        await once(server, 'close');
+      } else if (action === 'issue' || action === 'reissue') {
+        const replace = action === 'reissue' ? args.shift() : undefined;
+        const [name, role, account, scopes, origin, days, confirm] = args;
+        check(args.length === 7 && confirm === '--confirm');
+        // パイプや常駐ログに登録コードを流さない。
+        if (!process.stdout.isTTY) throw new Error('INTERACTIVE_TERMINAL_REQUIRED');
+        console.log(JSON.stringify(devices.issue(name, role, account, scopes, endpoint, origin, Number(days), replace)));
+      } else if (action === 'revoke') {
+        check(args.length === 2 && args[1] === '--confirm');
+        devices.revoke(args[0]);
+      } else {
+        check(['devices', 'audit'].includes(action) && !args.length);
+        console.log(JSON.stringify(action === 'audit' ? devices.audit() : devices.list()));
+      }
+    }, () => devices.close());
+  }, () => library.close());
+}
+
+try {
+  await main();
+} catch (error) {
+  console.error(/^[A-Z0-9_]+$/.test(error.message) ? error.message : error.code ?? 'SERVER_FAILED');
+  process.exitCode = 1;
+}

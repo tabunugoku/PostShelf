@@ -1,0 +1,66 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { destination } from './destination.mjs';
+import type { Devices } from './devices';
+
+const loopback = '127.0.0.1';
+
+function send(res: ServerResponse, status: number, body?: unknown) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    Connection: 'close',
+  });
+  res.end(JSON.stringify(body ?? {}));
+}
+
+async function handle(req: IncomingMessage, res: ServerResponse, devices: Devices, remote?: string) {
+  const headers = req.headers;
+  const pair = req.url === '/v1/pair';
+  const origin = headers.origin;
+  const endpoint = destination(req.socket.localPort!, remote);
+  if (req.rawHeaders.length > 128 || req.method !== 'POST' || (!pair && req.url !== '/v1/check') ||
+      headers.host !== new URL(endpoint).host ||
+      (origin !== undefined && !/^chrome-extension:\/\/[a-p]{32}$/.test(origin)) ||
+      Object.values(req.headersDistinct).some(values => values?.length !== 1) ||
+      Object.keys(headers).some(key => key === 'forwarded' || key.startsWith('x-forwarded-') && !remote) ||
+      (remote && headers['x-forwarded-proto'] !== 'https')) return send(res, 403);
+
+  if (headers['content-type'] !== 'application/json' || headers['transfer-encoding'] ||
+      headers['content-encoding'] || !headers['content-length']) return send(res, 400);
+  if (Number(headers['content-length']) > 2048) return send(res, 413);
+  const credential = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(headers.authorization ?? '')?.[1];
+  if (!credential) return send(res, 401);
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk);
+  let fields;
+  try {
+    fields = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+  } catch {
+    return send(res, 400);
+  }
+  const keys = pair ? ['name', 'endpoint'] : ['account', 'scope'];
+  if (!fields || Object.keys(fields).length !== keys.length ||
+      keys.some(key => typeof fields[key] !== 'string' || !fields[key])) return send(res, 400);
+  const result = devices.request(pair, credential, endpoint, origin ?? '-', fields);
+  send(res, result.status, result.body);
+}
+
+/** 外向きのインターフェースには bind しない。認証済みの接続状態を保持しない。 */
+export function listen(devices: Devices, port: number, remote?: string) {
+  destination(port === 0 ? 17323 : port, remote);
+  const server = createServer({ maxHeaderSize: 8192, headersTimeout: 5000, requestTimeout: 10000 }, (req, res) => {
+    handle(req, res, devices, remote).catch(() => {
+      if (!res.headersSent) send(res, 500);
+      else res.destroy();
+    });
+  });
+  // Node の件数切り捨てで末尾の Origin を見落とさないよう、総バイト数と rawHeaders で拒否する。
+  server.maxHeadersCount = 0;
+  server.maxConnections = 32;
+  server.setTimeout(10000, socket => socket.destroy());
+  return new Promise<typeof server>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, loopback, () => resolve(server));
+  });
+}

@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>PostShelf Server · 127.0.0.1</title>
+<pre id="target"></pre>
+<form autocomplete="off">
+  <input id="device" required maxlength="64">
+  <input id="account" required>
+  <input id="code" type="password" autocomplete="new-password" required pattern="[A-Za-z0-9_\-]{43}">
+  <input type="submit">
+  <input type="reset">
+</form>
+<pre id="result" aria-live="polite"></pre>
+<script type="module" src="probe.mjs"></script>
