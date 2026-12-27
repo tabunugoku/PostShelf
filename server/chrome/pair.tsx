@@ -145,8 +145,9 @@ function Pair() {
         } else {
           const endpoint = normalizeEndpoint(address);
           await pair(String(data.get('device')), String(data.get('account')), String(data.get('code')), endpoint,
-            (before, after, count) => confirm([
+            (before, after, count, rows) => confirm([
               t('serverJoin'), t('serverSwitchInfo'), before + ' → ' + after, t('serverPending') + ' (' + count + ')',
+              ...rows.map(row => row.account + ' (' + row.count + ')'),
             ].join('\n')),
             adding ? session : undefined,
           );

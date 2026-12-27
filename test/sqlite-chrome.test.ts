@@ -10,7 +10,7 @@ import type { Snapshot } from '../src/shared/libraryModels';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { IDBFactory } from 'fake-indexeddb';
-import { pendingCount, synchronize, type Pending, type Change } from '../server/chrome/sync';
+import { pendingAccounts, pendingCount, synchronize, type Pending, type Change } from '../server/chrome/sync';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { temporaryDatabaseCleanup, withCleanup } from '../server/cleanup.mjs';
 import { verifyDatabase } from '../server/src/recovery';
@@ -633,6 +633,22 @@ it('旧形式で送った追加項目は無視せず拒否し、明示した形�
   expect((await library.account('a').get('100'))?.snapshot).toEqual(plain);
 });
 
+it('通常の未送信操作は破棄できず、非対応の版で保留した場合だけ破棄できる', async () => {
+  const storage = new IDBFactory();
+  const client = syncClient(storage);
+  await client.run();
+  client.offline(true);
+  const add: Pending = {
+    operation: randomUUID(), kind: 'save', input: capturePost(input.handle, '100', rich), base: null,
+  };
+  await client.run({ add });
+  await expect(client.run({ remove: add.operation })).rejects.toThrow('409');
+  const legacy = syncClient(storage, token, ({ writes, ...page }) => page);
+  expect((await legacy.run()).pending).toEqual([add]);
+  expect((await legacy.run({ remove: add.operation })).pending).toEqual([]);
+  expect(legacy.sent).toEqual([]);
+});
+
 it('追加項目を扱えない旧サーバーには投稿を縮めて送らない', async () => {
   const storage = new IDBFactory();
   const legacy = syncClient(storage, token, ({ writes, ...page }) => page);
@@ -723,7 +739,14 @@ it('失効後はキャッシュを返さず、読み取り専用で再登録し�
   client.offline(false);
   await expect(client.run()).rejects.toThrow('401');
   const reader = syncClient(storage, (await register('read')).token);
-  expect(await reader.run()).toMatchObject({ pending: [{ conflict: true }], page: { posts: [] } });
+  const held = await reader.run();
+  expect(held.page.posts).toEqual([]);
+  expect(held.pending[0].conflict).toBeFalsy();
+  expect(reader.sent).toEqual([]);
+  const writer = syncClient(storage, (await register('read,save')).token);
+  expect((await writer.run()).pending).toEqual([]);
+  await writer.run();
+  expect(writer.sent).toMatchObject([{ operation: held.pending[0].operation }]);
 });
 
 it.each([400, 403, 404])('送信拒否 %i でも次の保存を妨げず、失敗分だけを取り消せる', async status => {
@@ -735,6 +758,29 @@ it.each([400, 403, 404])('送信拒否 %i でも次の保存を妨げず、失�
   expect(result.pending).toMatchObject([{ conflict: true, input: { tweetId: '100' } }]);
   expect(result.page.posts.map(p => p.tweetId)).toEqual(['101']);
   expect((await client.run({ remove: result.pending[0].operation })).pending).toEqual([]);
+});
+
+it('復元前の未送信を同じ保存先の全アカウントで集計する', async () => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  for (const [account, epoch, count] of [['a', 'old', 1], ['b', 'old', 2], ['a', 'other', 3]] as const) {
+    await pendingCount(endpoint, { serverId: 'sample', epoch, account });
+    const key = JSON.stringify([endpoint, 'sample', epoch, account]);
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open('postshelf:sync:' + key);
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const tx = req.result.transaction('state', 'readwrite');
+        tx.objectStore('state').put(Array(count).fill({}), 'pending');
+        req.result.close();
+        tx.oncomplete = () => resolve();
+      };
+    });
+  }
+  expect(await pendingAccounts(endpoint, 'sample', 'old')).toEqual([
+    { account: 'a', count: 1 }, { account: 'b', count: 2 },
+  ]);
+  expect(await pendingAccounts(endpoint, 'other', 'old')).toEqual([]);
+  expect(await pendingAccounts('other', 'sample', 'old')).toEqual([]);
 });
 
 it('差分の期限切れ時は操作を退避し、復元前の未送信件数だけを取得できる', async () => {

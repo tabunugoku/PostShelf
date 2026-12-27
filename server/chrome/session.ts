@@ -1,4 +1,4 @@
-import { cached, pendingCount, synchronize, type Change } from './sync';
+import { cached, pendingAccounts, synchronize, type Change } from './sync';
 import { frozenLibrary } from '../../src/shared/storage';
 import {
   assertLibraryMode, assertLibraryTarget, browserWrites, type LibraryMode, supportsWrite,
@@ -175,7 +175,7 @@ async function verifyGrant(device: Device) {
 
 /** 初回の移行が完了してから、同じ保存先の別アカウントだけを追加できる。 */
 export async function pair(name: string, account: string, code: string, input = defaultEndpoint,
-  acceptRestore?: (before: string, after: string, count: number) => boolean,
+  acceptRestore?: (before: string, after: string, count: number, rows: { account: string; count: number }[]) => boolean,
   additionalTo?: Session,
 ) {
   const endpoint = normalizeEndpoint(input);
@@ -225,8 +225,9 @@ export async function pair(name: string, account: string, code: string, input = 
           return;
         }
         if (selected !== 'pending' && selected.epoch !== epoch) {
-          const count = await pendingCount(endpoint, { serverId, epoch: selected.epoch, account });
-          if (!acceptRestore?.(selected.epoch, epoch, count)) throw new Error('409');
+          const rows = await pendingAccounts(endpoint, serverId, selected.epoch);
+          const count = rows.reduce((sum, row) => sum + row.count, 0);
+          if (!acceptRestore?.(selected.epoch, epoch, count, rows)) throw new Error('409');
         }
         await saveRegistration({ ...device, expires });
         changed = true;

@@ -6,7 +6,7 @@ import { getSettings } from '../../src/shared/settings';
 import { t } from '../../src/shared/strings';
 import { beta, connection, current, registrationBinding, type Page } from './session';
 
-import type { Change, Pending, Replica } from './sync';
+import { holdReason, type Change, type Pending, type Replica } from './sync';
 type Post = Page['posts'][number];
 
 function path(folders: Folder[], folder: Folder) {
@@ -64,6 +64,7 @@ function Queue({ replica, resolve }: { replica: Replica; resolve: (change: Chang
     <h2>{t('serverPending')} ({pending.length})</h2>
     {pending.map(item => {
       const post = remote[item.operation];
+      const reason = !item.conflict && holdReason(page, item);
       const { tweetId, folderIds, name, snapshot } = item.input;
       const retry = post && !post.archived && typeof item.base === 'object' &&
         item.base?.generation === post.version.generation && (item.kind === 'classify' || item.kind === 'delete');
@@ -73,6 +74,12 @@ function Queue({ replica, resolve }: { replica: Replica; resolve: (change: Chang
         <p>{snapshot?.text || post?.snapshot.text}</p>
         {folderIds && <p>{post && (post.archived ? t('archiveName') : labels(post.folderIds))} → {labels(folderIds)}</p>}
         {item.kind === 'delete' && <p>{t('deletePost')}</p>}
+        {reason && <div class="row">
+          <span>⏸ {reason}</span>
+          <button onClick={() => {
+            if (confirm([t('serverKeep'), tweetId || name].join('\n'))) resolve({ remove: item.operation });
+          }}>{t('serverKeep')}</button>
+        </div>}
         {item.conflict && <div class="row">
           <button onClick={() => resolve({ remove: item.operation })}>{t('serverKeep')}</button>
           {(retry || restore) && <button onClick={() => {

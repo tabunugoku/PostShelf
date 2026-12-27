@@ -28,9 +28,18 @@ export type Change = {
   collect?: { handle: string; posts: Pending['input'][]; repair: boolean };
 };
 
+const prefix = 'postshelf:sync:';
+
+/** 保留の理由を最新の同期情報から求める。競合とは別に扱う。 */
+export function holdReason(meta: Pick<Page, 'writes' | 'scopes'>, item: Pending) {
+  const scope = browserScope(item.kind);
+  if (!scope || scope === 'read' || !meta.scopes.includes(scope)) return 403;
+  if (!supportsWrite(meta.writes, item.kind, item.input)) return 409;
+}
+
 function databaseName(api: Pick<Transport, 'identity' | 'endpoint'>) {
   const { account, serverId, epoch } = api.identity;
-  return 'postshelf:sync:' + JSON.stringify([api.endpoint, serverId, epoch, account]);
+  return prefix + JSON.stringify([api.endpoint, serverId, epoch, account]);
 }
 
 /** 自動取り込みと全文補完では、表示順や検索条件に依存せず同期済みのデータを読む。 */
@@ -83,6 +92,26 @@ export async function pendingCount(endpoint: string, identity: Identity) {
   } finally {
     db.close();
   }
+}
+
+/** 登録解除済みの複製も含め、復元前の同じ保存先だけを数える。 */
+export async function pendingAccounts(endpoint: string, serverId: string, epoch: string) {
+  const rows: { account: string; count: number }[] = [];
+  for (const { name } of await indexedDB.databases()) {
+    if (!name?.startsWith(prefix)) continue;
+    let key: unknown;
+    try {
+      key = JSON.parse(name.slice(prefix.length));
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(key) || typeof key[3] !== 'string') continue;
+    const identity = { serverId, epoch, account: key[3] };
+    if (databaseName({ endpoint, identity }) !== name) continue;
+    const count = await pendingCount(endpoint, identity);
+    if (count) rows.push({ account: identity.account, count });
+  }
+  return rows;
 }
 
 function rejected(error: unknown): error is Error {
@@ -174,7 +203,10 @@ export async function synchronize(
           }
         }
         if (change.remove) {
-          if (!pending.some(item => item.conflict && item.operation === change.remove)) throw new Error('409');
+          const target = pending.find(item => item.operation === change.remove);
+          if (!target || (!target.conflict && (change.add || !meta || !holdReason(meta, target)))) {
+            throw new Error('409');
+          }
           pending = pending.filter(item => item.operation !== change.remove);
         }
         if (change.add) {
@@ -243,13 +275,7 @@ export async function synchronize(
           if (item.conflict) continue;
           await api.check();
           // 片側更新中は未対応の操作を元の ID のまま保留する。
-          if (!supportsWrite(meta!.writes, item.kind, item.input)) continue;
-          const scope = browserScope(item.kind);
-          if (!scope || scope === 'read' || !meta!.scopes.includes(scope)) {
-            item.conflict = true;
-            await persist();
-            continue;
-          }
+          if (holdReason(meta!, item)) continue;
           try {
             await api.push(item, writeApi());
           } catch (error) {
@@ -259,8 +285,7 @@ export async function synchronize(
               continue;
             }
             await pull();
-            if (item.conflict || !supportsWrite(meta!.writes, item.kind, item.input) ||
-                !meta!.scopes.includes(scope)) continue;
+            if (item.conflict || holdReason(meta!, item)) continue;
             const post = item.input.tweetId ? await get(item.input.tweetId) : undefined;
             if (post && !post.archived && item.kind === 'classify' &&
                 typeof item.base === 'object' && item.base?.generation === post.version.generation) {
