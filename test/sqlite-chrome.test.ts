@@ -16,6 +16,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { pendingAccounts, pendingCount, synchronize, type Pending, type Change } from '../server/chrome/sync';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { temporaryDatabaseCleanup, withCleanup } from '../server/cleanup.mjs';
+import { maintain } from '../server/src/maintenance';
 import { verifyDatabase } from '../server/src/recovery';
 import { Devices } from '../server/src/devices';
 import { listen } from '../server/src/listener';
@@ -77,6 +78,7 @@ beforeEach(async ({ onTestFinished }) => {
     server.close();
     await once(server, 'close');
     await withCleanup(() => devices.close(), () => db.close(), () => library.close(),
+      ...temporaryDatabaseCleanup(join(dir, 'image-guard.sqlite')),
       ...temporaryDatabaseCleanup(file), ...temporaryDatabaseCleanup(join(dir, 'images.sqlite')),
       () => rmSync(join(dir, 'images'), { recursive: true, force: true }), () => rmdirSync(dir));
   });
@@ -134,6 +136,27 @@ it.each([true, false])('転送中の切断後は検査済みの区間を再送�
   expect(sent).toEqual([0, 1, 1]);
   expect(await sha256(result)).toBe(await sha256(sample));
   expect(readdirSync(join(dir, 'images'))).toEqual([await sha256(sample)]);
+});
+
+it('途中まで受け取った区間は予約期限後に予約と一緒に回収する', async () => {
+  const target = await imageTarget();
+  const submit = imageTransfer(async body => {
+    if ('part' in body && body.part === 1) throw new Error('OFFLINE');
+    return imageSend(body);
+  }, target, sample);
+  await expect(submit()).rejects.toThrow('OFFLINE');
+  const index = new DatabaseSync(join(dir, 'images.sqlite'));
+  const file = join(dir, 'library.sqlite');
+  try {
+    expect(() => maintain(file, true)).toThrow('TRANSFER_IN_PROGRESS');
+    expect(index.prepare('SELECT count(*) AS n FROM parts').get()?.n).toBe(1);
+    index.exec('UPDATE transfers SET expires = 0');
+    maintain(file, true);
+    expect(index.prepare('SELECT 1 FROM parts').get()).toBeUndefined();
+    expect(index.prepare('SELECT 1 FROM transfers').get()).toBeUndefined();
+  } finally {
+    index.close();
+  }
 });
 
 it('表示中断時に取得の予約を解放する', async () => {
@@ -1312,6 +1335,72 @@ it('復元前の未送信を同じ保存先の全アカウントで集計する'
   expect(await pendingAccounts('other', 'sample', 'old')).toEqual([]);
 });
 
+it.each([false, true])('応答だけが期限切れなら同じ ID を競合に残す（自動 %s）', async automatic => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  const add: Pending = { operation: randomUUID(), kind: 'save', input, base: null, automatic };
+  client.dropResponse();
+  expect((await client.run({ add })).pending).toEqual([add]);
+  db.exec('UPDATE operations SET committed_at = 0');
+  expect(maintain(join(dir, 'library.sqlite'), true).receipts).toBe(1);
+  expect((await client.run()).pending).toEqual([{ ...add, conflict: true }]);
+  expect((await client.run()).pending).toEqual([{ ...add, conflict: true }]);
+  expect(client.sent).toHaveLength(2);
+  expect(library.version('a', '100')?.revision).toBe(1);
+});
+
+it('応答消失後に削除された投稿を復活させず、期限切れとは別の未送信を確定する', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  const first: Pending = { operation: randomUUID(), kind: 'save', input, base: null, automatic: true };
+  client.dropResponse();
+  expect((await client.run({ add: first })).pending).toEqual([first]);
+  db.exec('UPDATE operations SET committed_at = 0');
+  const base = library.version('a', input.tweetId)!;
+  library.apply('a', 'remove', { kind: 'delete', input: { tweetId: input.tweetId }, base });
+  expect(maintain(join(dir, 'library.sqlite'), true).receipts).toBe(1);
+  const second: Pending = { operation: randomUUID(), kind: 'save', input: { ...input, tweetId: '101' }, base: null };
+  const result = await client.run({ add: second });
+  expect(result.pending).toEqual([{ ...first, conflict: true }]);
+  expect(library.version('a', '100')).toBeNull();
+  expect(library.version('a', '101')?.revision).toBe(1);
+  expect(client.sent).toHaveLength(3);
+});
+
+it('履歴整理後に古い端末は未送信を保護して全件を取り直す', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  const add: Pending = { operation: randomUUID(), kind: 'save', input, base: null };
+  client.offline(true);
+  await client.run({ add });
+  client.offline(false);
+  const command = { kind: 'create' as const, input: { name: '見本' } };
+  const folder = library.apply('a', 'first', command);
+  db.exec(`
+    UPDATE operations SET committed_at = 0;
+    INSERT INTO changes(account,kind,target) VALUES ('a','delete','23'), ('a','folder-delete','removed');
+    WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10002)
+      INSERT INTO changes(account,kind,target) SELECT 'a','folder-update',id FROM folders,n WHERE account='a';
+  `);
+  const file = join(dir, 'library.sqlite');
+  expect(maintain(file)).toMatchObject({ receipts: 1, changes: 2, confirmed: false });
+  expect(library.apply('a', 'first', command)).toEqual(folder);
+  expect(library.changes('a', 0)).toHaveLength(100);
+  expect(maintain(file, true)).toMatchObject({ receipts: 1, changes: 2 });
+  expect(() => library.apply('a', 'first', command)).toThrow('OPERATION_RESULT_EXPIRED');
+  expect(library.changes('b', 0)).toEqual([]);
+  expect(() => library.changes('a', 2)).toThrow('INVALID_CURSOR');
+  expect(library.changes('a', 5)).toHaveLength(100);
+  expect(db.prepare('SELECT target FROM changes WHERE seq < 5 ORDER BY seq').all())
+    .toEqual([{ target: '23' }, { target: 'removed' }]);
+  expect(verifyDatabase(db)).toBe(5);
+  const result = await client.run();
+  expect(result.page.folders).toContainEqual(folder);
+  expect(result.pending).toEqual([{ ...add, conflict: true }]);
+  expect(client.sent).toEqual([]);
+  expect(maintain(file, true)).toMatchObject({ receipts: 0, changes: 0 });
+});
+
 it('差分の期限切れ時は操作を退避し、復元前の未送信件数だけを取得できる', async () => {
   const client = syncClient(new IDBFactory());
   await client.run();
@@ -1371,7 +1460,7 @@ it('フォルダの更新・移動・削除をページ境界越しに反映し�
   expect(delta.folders.map(f => f.id)).toEqual(['inbox']);
   expect(delta.posts[0].folderIds).toEqual(['inbox']);
   expect(delta).toEqual((await syncClient(new IDBFactory()).run()).page);
-  expect(verifyDatabase(db)).toBe(4);
+  expect(verifyDatabase(db)).toBe(5);
 });
 
 it('最後のフォルダを削除すると空の一覧を反映する', async () => {

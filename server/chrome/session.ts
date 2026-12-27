@@ -420,6 +420,7 @@ export function connection(session: Session) {
   }
   return {
     check,
+    cacheIdentity: () => ({ endpoint, ...identity }),
     async profile(key?: string) {
       const result = await imageCall({ action: 'profile', ...(key && { key }) });
       if (key && beta) {

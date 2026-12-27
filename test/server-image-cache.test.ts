@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { imageScope, readImage, serverStore, supplementPage } from '../server/chrome/imageCache';
+import { imageScope, maintainCache, readImage, serverStore, supplementPage } from '../server/chrome/imageCache';
 import type { Page } from '../server/chrome/session';
 import { installChromeMock } from './chrome-mock';
 import { FakeDir } from './fake-fs';
@@ -49,7 +49,17 @@ it.each(['idb', 'dir'] as const)('無効時も収録済み画像を再表示し�
       expect(await load(true, await imageScope('test', { ...page, ...change }))).toBeUndefined();
     }
   }
-  expect(client.image).toHaveBeenCalledTimes(2);
+  const other = await imageScope('test', { ...page, account: 'b' });
+  await readImage(client, await serverStore(other, backend), target, cfg, false, false, signal, 1);
+  const active = { ...client, cacheIdentity: () => ({ endpoint: 'test', ...page }) };
+  const second = { ...client, cacheIdentity: () => ({ endpoint: 'test', ...page, account: 'b' }) };
+  await store!.put('99', 'legacy', gif);
+  await store!.put('99', 'tagged', gif, { serverScope: key });
+  expect(await maintainCache(active, backend)).toMatchObject({ files: 2 });
+  expect(await maintainCache(active, backend, gif.size)).toMatchObject({ files: 1 });
+  expect(await maintainCache(active, backend, 0)).toMatchObject({ files: 0 });
+  expect(await maintainCache(second, backend)).toMatchObject({ files: 1 });
+  expect(client.image).toHaveBeenCalledTimes(3);
   expect(fetchImage).not.toHaveBeenCalled();
   expect(await new cache.IdbStore().list()).toHaveLength(0);
   expect(root.children.has('images')).toBe(false);

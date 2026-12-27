@@ -19,7 +19,7 @@ function initialize(db: DatabaseSync) {
     const id = db.prepare('PRAGMA application_id').get()?.application_id;
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
     if (id === APPLICATION_ID && version === VERSION) return;
-    if (id === APPLICATION_ID && (version === 2 || version === 3)) throw new Error('MIGRATION_REQUIRED');
+    if (id === APPLICATION_ID && (version === 2 || version === 3 || version === 4)) throw new Error('MIGRATION_REQUIRED');
     // 移行手順がない版や他のアプリの DB を初期化しない。
     if (id !== 0 || version !== 0 || db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get()) {
       throw new Error('UNSUPPORTED_DATABASE');
@@ -382,6 +382,13 @@ export class SqliteLibrary {
       .get(account, tweet)!.n;
   }
 
+  private checkCursor(account: string, after: number) {
+    if (!Number.isSafeInteger(after) || after < 0 ||
+        this.db.prepare('SELECT 1 FROM sync_limits WHERE account = ? AND floor > ?').get(account, after)) {
+      throw new Error('INVALID_CURSOR');
+    }
+  }
+
   /** 初回は履歴のない移行分も読む。途中の更新は初回開始時の位置から差分で回収する。 */
   sync(account: string, handle: string, after: number | null, key: string | null) {
     const db = this.db;
@@ -389,6 +396,7 @@ export class SqliteLibrary {
       if (resolveHandle(db, handle) !== account) throw new Error('ACCOUNT_MISMATCH');
       const meta = db.prepare('SELECT server_id, epoch FROM metadata').get()!;
       const end = Number(db.prepare('SELECT max(seq) AS n FROM changes WHERE account = ?').get(account)!.n);
+      if (after !== null) this.checkCursor(account, after);
       if (after !== null && (after > end || (after > 0 &&
           !db.prepare('SELECT 1 FROM changes WHERE account = ? AND seq = ?').get(account, after)))) {
         throw new Error('INVALID_CURSOR');
@@ -435,9 +443,11 @@ export class SqliteLibrary {
   /** 指定した位置より後の変更対象だけを返し、再送用の本文は含めない。 */
   changes(account: string, after: number) {
     checkId(account);
-    if (!Number.isSafeInteger(after) || after < 0) throw new Error('INVALID_CURSOR');
-    return this.db.prepare('SELECT seq, kind, target FROM changes WHERE account = ? AND seq > ? ORDER BY seq LIMIT 100')
-      .all(account, after);
+    return transaction(this.db, () => {
+      this.checkCursor(account, after);
+      return this.db.prepare('SELECT seq, kind, target FROM changes WHERE account = ? AND seq > ? ORDER BY seq LIMIT 100')
+        .all(account, after);
+    }, true);
   }
 
   /** 確認済みの対応がなければ保存先を開かない。 */

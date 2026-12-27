@@ -218,8 +218,9 @@ export function libraryRequest(
         const tweet = String((fields.input as Fields).tweetId);
         if (!library.version(account, tweet)) return { status: 409, body: { deletion: library.deletion(account, tweet) } };
       }
-      if (code === 'INVALID_CURSOR') return { status: 410 };
-      if (['STALE_POST', 'OPERATION_CONFLICT', 'OPERATION_RESULT_EXPIRED', 'ACCOUNT_MISMATCH'].includes(code)) {
+      // 409 では端末が別の操作 ID で再統合する場合がある。確定済みの操作には使わない。
+      if (code === 'INVALID_CURSOR' || code === 'OPERATION_RESULT_EXPIRED') return { status: 410 };
+      if (['STALE_POST', 'OPERATION_CONFLICT', 'ACCOUNT_MISMATCH'].includes(code)) {
         return { status: 409 };
       }
       if (['INVALID_REQUEST', 'INVALID_PARENT', 'UNKNOWN_FOLDER', 'INVALID_FOLDER'].includes(code)) {

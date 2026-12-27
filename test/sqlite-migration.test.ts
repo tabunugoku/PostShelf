@@ -55,11 +55,11 @@ beforeEach(({ onTestFinished }) => {
   seed(db);
 });
 
-it.each(['delete', 'wal'])('移行前に第 2 版を退避し、復旧可能な状態で第 4 版へ切り替える (%s)', async (mode) => {
+it.each(['delete', 'wal'])('移行前に第 2 版を退避し、復旧可能な状態で第 5 版へ切り替える (%s)', async (mode) => {
   inspect.exec('PRAGMA journal_mode = ' + mode);
   expect(() => new SqliteLibrary(file)).toThrow('MIGRATION_REQUIRED');
   const backup = execFileSync(process.execPath, ['server/db.mjs', 'migrate', file, dir], { encoding: 'utf8' }).trim();
-  expect(verifyDatabase(inspect)).toBe(4);
+  expect(verifyDatabase(inspect)).toBe(5);
   expect(inspect.prepare('SELECT * FROM metadata').get()).toEqual({ server_id: 'server', epoch: 'epoch' });
   expect(inspect.prepare('SELECT * FROM account_links').all()).toEqual([]);
   expect(inspect.prepare("SELECT json_type(data, '$.folderIds') AS ids FROM posts").all())

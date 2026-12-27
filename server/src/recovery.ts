@@ -8,7 +8,9 @@ import { captureCatalog, restoreCatalog, saveCatalog, selectLive } from './image
 import { backup, DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import { temporaryDatabaseCleanup, withCleanup } from '../cleanup.mjs';
-import { ADD_FOLDER_HISTORY, ADD_RELATIONS, APPLICATION_ID, SCHEMA, SCHEMA_V2, SCHEMA_V3, VERSION } from './schema.mjs';
+import {
+  ADD_FOLDER_HISTORY, ADD_RELATIONS, ADD_RETENTION, APPLICATION_ID, SCHEMA, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, VERSION,
+} from './schema.mjs';
 
 const SNAPSHOT = 'snapshot.sqlite';
 const CHECKSUM = 'snapshot.sha256';
@@ -27,7 +29,7 @@ function checkVersion(db: DatabaseSync) {
   db.exec('PRAGMA trusted_schema = OFF');
   const version = db.prepare('PRAGMA user_version').get()?.user_version;
   if (db.prepare('PRAGMA application_id').get()?.application_id !== APPLICATION_ID ||
-      (version !== 2 && version !== 3 && version !== VERSION)) {
+      (version !== 2 && version !== 3 && version !== 4 && version !== VERSION)) {
     throw new Error('UNSUPPORTED_DATABASE');
   }
   return version;
@@ -39,7 +41,7 @@ export function verifyDatabase(db: DatabaseSync) {
   // 同じ版を名乗る別の DB や、復元時の更新に反応する追加トリガーを拒否する。
   const reference = new DatabaseSync(':memory:');
   try {
-    const schemas = { 2: SCHEMA_V2, 3: SCHEMA_V3, 4: SCHEMA };
+    const schemas = { 2: SCHEMA_V2, 3: SCHEMA_V3, 4: SCHEMA_V4, 5: SCHEMA };
     reference.exec(schemas[version]);
     if (JSON.stringify(schema(db)) !== JSON.stringify(schema(reference))) throw new Error('SCHEMA_MISMATCH');
   } finally {
@@ -50,6 +52,12 @@ export function verifyDatabase(db: DatabaseSync) {
 
   const rows = db.prepare('SELECT server_id, epoch FROM metadata LIMIT 2').all();
   if (rows.length !== 1 || !rows[0].server_id || !rows[0].epoch) throw new Error('INVALID_METADATA');
+  if (version >= 5 && db.prepare(`
+    SELECT 1 FROM sync_limits s JOIN changes c ON c.seq = s.floor WHERE s.account <> c.account
+    UNION ALL
+    SELECT 1 FROM changes c JOIN sync_limits s USING(account)
+      WHERE c.seq < s.floor AND c.kind NOT IN ('delete','folder-delete') LIMIT 1
+  `).get()) throw new Error('INVALID_HISTORY');
   // 結果を期限切れで消去した操作も、再実行を防ぐため操作自体は残す。
   if (db.prepare(`
     SELECT 1 FROM operations
@@ -118,7 +126,32 @@ function verifyMemberships(db: DatabaseSync) {
   `).get()) throw new Error('INVALID_MEMBERSHIP');
 }
 
-async function snapshot(input: string, stage: string, includeImages: boolean, migrating: boolean) {
+/** コピー中も画像回収だけを止める。プロセス終了時は SQLite が排他を解放する。 */
+export function protectImages(root: string, mode: 'backup' | 'collect') {
+  const path = join(root, 'image-guard.sqlite');
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat && !stat.isFile()) throw new Error('INVALID_IMAGE_GUARD');
+  const guard = new DatabaseSync(path);
+  try {
+    // 退避同士は共有できるが、回収には排他が必要。WAL では読み取りを排除できない。
+    guard.exec('PRAGMA trusted_schema = OFF');
+    if (guard.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'delete') throw new Error('INVALID_IMAGE_GUARD');
+    if (mode === 'backup') guard.exec('BEGIN; SELECT count(*) FROM sqlite_schema');
+    else guard.exec('BEGIN EXCLUSIVE');
+    return guard;
+  } catch (error) {
+    guard.close();
+    // SQLITE_BUSY の拡張コードも含める。破損や形式違いは待っても直らない。
+    if (error instanceof Error && 'errcode' in error && (Number(error.errcode) & 255) === 5) {
+      throw new Error('IMAGE_GUARD_BUSY', { cause: error });
+    }
+    throw error;
+  }
+}
+
+async function snapshot(
+  input: string, stage: string, includeImages: boolean, migrating: boolean, hold: { guard?: DatabaseSync },
+) {
   if (!lstatSync(input).isFile()) throw new Error('INVALID_SOURCE');
   const source = new DatabaseSync(input, { readOnly: true });
   let catalog: ReturnType<typeof captureCatalog>;
@@ -135,6 +168,7 @@ async function snapshot(input: string, stage: string, includeImages: boolean, mi
       lock?.exec('PRAGMA busy_timeout = 3000; PRAGMA trusted_schema = OFF; BEGIN IMMEDIATE');
       await backup(source, stage);
       catalog = captureCatalog(dirname(input));
+      if (catalog) hold.guard = protectImages(dirname(input), 'backup');
     } finally {
       lock?.close();
     }
@@ -188,9 +222,10 @@ async function copySnapshot(
   const stage = join(dir, 'pending.sqlite');
   const checksum = join(dir, CHECKSUM);
   const output = join(dir, mode === 'restore' ? 'library.sqlite' : SNAPSHOT);
+  const hold: { guard?: DatabaseSync } = {};
   try {
     hooks?.started(dir);
-    const catalog = mode === 'restore' ? undefined : await snapshot(input, stage, mode === 'backup', migrating);
+    const catalog = mode === 'restore' ? undefined : await snapshot(input, stage, mode === 'backup', migrating, hold);
     const expected = mode === 'restore' ? await copyForRestore(input, stage) : undefined;
     chmodSync(stage, 0o600);
 
@@ -228,6 +263,8 @@ async function copySnapshot(
       () => rmdirSync(dir),
     );
     throw error;
+  } finally {
+    hold.guard?.close();
   }
 }
 
@@ -257,7 +294,8 @@ export async function migrateDatabase(source: string, parent: string): Promise<s
         UPDATE posts SET data = json_remove(data, '$.folderIds');
       `);
     }
-    db.exec(ADD_FOLDER_HISTORY);
+    if (version < 4) db.exec(ADD_FOLDER_HISTORY);
+    db.exec(ADD_RETENTION);
     verifyDatabase(db);
     db.exec('COMMIT');
   }, () => {

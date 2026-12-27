@@ -20,7 +20,7 @@ function check(ok: unknown, message = 'INVALID_IMAGE_INDEX'): asserts ok {
 }
 
 // 同じキーを別の投稿でも参照する場合を含め、配信 API と同じ固定 ID とキーの組で照合する。
-function references(db: DatabaseSync, catalog: Catalog) {
+export function references(db: DatabaseSync, catalog: Catalog) {
   const meta = db.prepare('SELECT server_id, epoch FROM metadata').get()!;
   check(catalog.server === meta.server_id && catalog.epoch === meta.epoch, 'GENERATION_CHANGED');
   const accounts = new Set(db.prepare('SELECT id FROM accounts').all().map(row => row.id));

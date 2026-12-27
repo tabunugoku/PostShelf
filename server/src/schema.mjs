@@ -1,7 +1,7 @@
 /** PostShelf 用 SQLite ファイルの識別子。 */
 export const APPLICATION_ID = 0x50534846;
 /** 現行の DB スキーマ版。 */
-export const VERSION = 4;
+export const VERSION = 5;
 
 /** 作成時と退避時の照合で共用する。既存 DB と比較するため SQL 内の空白も維持する。 */
 export const SCHEMA_V2 = `
@@ -86,8 +86,20 @@ export const ADD_FOLDER_HISTORY = `
     WHEN EXISTS (SELECT 1 FROM folders WHERE account = NEW.account AND id = NEW.id)
       OR EXISTS (SELECT 1 FROM changes WHERE account = NEW.account AND target = NEW.id AND kind = 'folder-delete')
     BEGIN SELECT RAISE(ABORT, 'INVALID_FOLDER'); END;
+  PRAGMA user_version = 4;
+`;
+
+/** 第 4 版の退避と検査用。 */
+export const SCHEMA_V4 = SCHEMA_V3 + ADD_FOLDER_HISTORY;
+
+/** 削除記録を残しても、その位置から差分を読ませないための下限。 */
+export const ADD_RETENTION = `
+  CREATE TABLE sync_limits(
+    account TEXT PRIMARY KEY REFERENCES accounts(id),
+    floor INTEGER NOT NULL CHECK(floor > 0) REFERENCES changes(seq)
+  ) STRICT;
   PRAGMA user_version = ${VERSION};
 `;
 
 /** 新規 DB 用のスキーマ。 */
-export const SCHEMA = SCHEMA_V3 + ADD_FOLDER_HISTORY;
+export const SCHEMA = SCHEMA_V4 + ADD_RETENTION;

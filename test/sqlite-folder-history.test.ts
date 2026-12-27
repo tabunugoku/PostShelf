@@ -34,6 +34,19 @@ beforeEach(({ onTestFinished }) => {
   `);
 });
 
+it('第 4 版を退避し、差分の下限を未設定のまま引き継ぐ', async () => {
+  db.exec(ADD_FOLDER_HISTORY);
+  const backup = new DatabaseSync((await migrateDatabase(file, root))!, { readOnly: true });
+  try {
+    expect(verifyDatabase(backup)).toBe(4);
+    expect(verifyDatabase(db)).toBe(5);
+    expect(db.prepare('SELECT * FROM sync_limits').all()).toEqual([]);
+    expect(db.prepare('SELECT * FROM changes').all()).toEqual(backup.prepare('SELECT * FROM changes').all());
+  } finally {
+    backup.close();
+  }
+});
+
 it.each(['wal', 'delete'])('第 3 版の画像索引と履歴を退避し、版とカーソルを検査する（%s）', async mode => {
   expect(createHash('sha256').update(SCHEMA_V3).digest('hex'))
     .toBe('47834402d60a04c227ddbfa8457ea4e0dec87f0d4f596529e701257834bd7123');
@@ -56,7 +69,7 @@ it.each(['wal', 'delete'])('第 3 版の画像索引と履歴を退避し、版�
   index.close();
   expect(() => new SqliteLibrary(file)).toThrow('MIGRATION_REQUIRED');
   const saved = await migrateDatabase(file, root);
-  expect(verifyDatabase(db)).toBe(4);
+  expect(verifyDatabase(db)).toBe(5);
   expect(db.prepare('SELECT * FROM changes').all()).toEqual([{ seq: 1, account: 'a', kind: 'create', target: 'child' }]);
   expect(db.prepare('SELECT * FROM account_links').get()?.handle).toBe('sample_a');
   expect(db.prepare('SELECT result FROM receipts').get()?.result).toBe(receipt);
@@ -126,7 +139,7 @@ it('更新・移動・削除を同時に確定し、作成後に削除した DB 
   const restored = await copyDatabase('restore', dirname(saved), root);
   const copy = new DatabaseSync(restored);
   try {
-    expect(verifyDatabase(copy)).toBe(4);
+    expect(verifyDatabase(copy)).toBe(5);
     expect(copy.prepare("SELECT account FROM folders WHERE id='child'").all()).toEqual([{ account: 'b' }]);
   } finally {
     copy.close();
@@ -151,7 +164,7 @@ it('移行分の作成履歴がなくても削除でき、取り消し時は履�
   db.exec("BEGIN; DELETE FROM folders WHERE account='b'; ROLLBACK");
   expect(db.prepare("SELECT 1 FROM changes WHERE account='b'").get()).toBeUndefined();
   db.exec("DELETE FROM folders WHERE account='b'");
-  expect(verifyDatabase(db)).toBe(4);
+  expect(verifyDatabase(db)).toBe(5);
 });
 
 it('循環と孤立した所属は削除履歴で正当化できない', async () => {

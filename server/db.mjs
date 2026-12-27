@@ -7,6 +7,11 @@ const [mode, source, ...args] = process.argv.slice(2);
 
 async function main() {
   if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('NODE_24_REQUIRED');
+  if (mode === 'maintain' && source && (!args.length || (args.length === 1 && args[0] === '--confirm'))) {
+    const { maintain } = await import('./src/maintenance.ts');
+    console.log(JSON.stringify(maintain(source, args.length === 1)));
+    return;
+  }
   const report = mode === 'backup' && args.length === 2 && args[1] === '--report';
   const modes = ['backup', 'backup-db', 'restore', 'migrate'];
   if (source && modes.includes(mode) && (args.length === 1 || report) && args[0]) {
