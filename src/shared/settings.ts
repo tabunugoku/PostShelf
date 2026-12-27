@@ -673,6 +673,7 @@ export type CollectStatus = 'countdown' | 'running' | 'paused' | 'limit' | 'stop
 export type CollectReason = 'user' | 'hidden' | 'account' | 'cap' | 'time' | 'reload' | 'limit' | 'page' | 'refused-account' | 'refused-unknown';
 
 export interface CollectRun {
+  serverBinding?: string;
   status: CollectStatus;
   accountId: string;
   startedAt: number;
@@ -712,6 +713,7 @@ export async function getCollectRun(): Promise<CollectRun | null> {
     cap: normalizeCap(r.cap),
     reason: r.reason,
     updatedAt: Number(r.updatedAt) || 0,
+    ...(typeof r.serverBinding === 'string' ? { serverBinding: r.serverBinding } : {}),
     owner: typeof r.owner === 'string' ? r.owner : undefined,
     commandId: typeof r.commandId === 'string' ? r.commandId : undefined,
   };
@@ -731,6 +733,7 @@ export function onCollectRunChanged(cb: () => void): () => void {
 }
 
 export interface CollectCommand {
+  serverBinding?: string;
   id: string;
   type: 'start' | 'pause' | 'resume' | 'stop';
   /** start のとき必須: 確認ダイアログで同意して「始める」を押した印。true でなければ、content script は始めない */
@@ -761,6 +764,7 @@ export async function peekCollectCommand(): Promise<CollectCommand | null> {
     speed: c.speed === 'normal' ? 'normal' : 'slow',
     cap: normalizeCap(c.cap),
     ...(typeof c.countdown === 'boolean' ? { countdown: c.countdown } : {}),
+    ...(typeof c.serverBinding === 'string' ? { serverBinding: c.serverBinding } : {}),
     accountId: typeof c.accountId === 'string' ? c.accountId : undefined,
     at: Number(c.at) || 0,
   };

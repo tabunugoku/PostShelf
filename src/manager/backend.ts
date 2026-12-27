@@ -15,6 +15,7 @@ export type ManagerBackend = Operations & {
   diagnose?: () => void;
   activePost?: (tab: number, id: string) => ReturnType<typeof import('../../server/chrome/editor').editor>;
   badge: ComponentChildren;
+  collection?: { handle: string; binding: string };
   status: ComponentChildren;
   image: (src: string, tweetId?: string, className?: string, alt?: string) => ComponentChildren;
 };

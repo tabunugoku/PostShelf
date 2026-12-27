@@ -5,7 +5,8 @@ import { watchBody } from '../../src/content/domwatch';
 import { initHealth } from '../../src/content/health';
 import { watchDisplaySettings } from '../../src/content/managerOverlay';
 import { setNativeBookmark } from '../../src/content/native';
-import { extractTweet } from '../../src/content/snapshot';
+import { capturePost } from './snapshot';
+import { extractTweet, fillSource } from '../../src/content/snapshot';
 import { getSettings } from '../../src/shared/settings';
 import { parsePostUrl } from '../../src/shared/activeTab';
 import { findArticle, handleMessage } from '../../src/content/messages';
@@ -65,6 +66,41 @@ async function send(request: ButtonRequest, passive = false): Promise<ButtonStat
   return result;
 }
 
+/** 開始時の登録を固定し、途中で別の保存先に切り替えない。 */
+export async function collectionBinding(account: string, passive = false) {
+  const state = await send({ handle: account, ids: [] }, passive);
+  if (state.blocked || !state.canSave) {
+    if (!passive && !state.canSave) showStatus(t('serverNeedGrant'));
+    throw new Error('403');
+  }
+  return state.binding;
+}
+
+const seen = new Map<string, string>();
+let visible: { account: string; state: ButtonState } | undefined;
+async function supplement(account: string, state: ButtonState) {
+  if (!state.canSave || state.blocked || state.offline || binding !== state.binding ||
+      document.hidden || handle() !== account) return;
+  const posts = state.posts.flatMap(({ tweetId, archived, version }) => {
+    const article = !archived && findArticle(tweetId);
+    const item = article && extractTweet(article);
+    if (!item || item.tweetId !== tweetId) return [];
+    const { text, translated, truncated, url, segments } = item.snapshot;
+    const snapshot = { ...fillSource(item), text, translated, truncated, url, segments };
+    const post = { ...capturePost(account, tweetId, snapshot), version };
+    const key = JSON.stringify([state.binding, location.pathname, post]);
+    if (seen.get(tweetId) === key) return [];
+    seen.set(tweetId, key);
+    if (seen.size > 2000) seen.delete(seen.keys().next().value!);
+    return [post];
+  });
+  if (!posts.length) return;
+  const result = await chrome.runtime.sendMessage({
+    type: 'serverSupplement', binding: state.binding, handle: account, posts,
+  }).catch(() => null);
+  if (!result?.ok) for (const post of posts) seen.delete(post.tweetId);
+}
+
 setPopoverSource((id, snapshot) => editor(handle(), id, snapshot, send));
 // 同じ描画で追加された記事をまとめる。本文・画像は読まない。
 type Badges = Pick<ButtonState, 'posts' | 'folders'>;
@@ -80,6 +116,8 @@ setButtonSource(ids => {
       const all = [...targets];
       for (let i = 0; i < all.length; i += 500) {
         const state = await send({ handle: account, ids: all.slice(i, i + 500) }, true);
+        visible = { account, state };
+        void supplement(account, state).catch(() => {});
         data.folders = state.folders;
         data.posts.push(...state.posts);
       }
@@ -160,8 +198,9 @@ stops.push(watchBody(() => {
   if (!scheduled) scheduled = window.setTimeout(() => {
     scheduled = 0;
     checkAccount();
+    if (visible) void supplement(visible.account, visible.state).catch(() => {});
   }, 500);
-}, ['href']));
+}, ['href', 'src']));
 const timer = window.setInterval(refresh, 30000);
 document.addEventListener('visibilitychange', refresh);
 onContextInvalidated(() => {

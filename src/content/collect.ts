@@ -43,12 +43,25 @@ let refreshSequence = 0;
 
 /** 保存済み ID は 30 秒まで使い回し、データの変更・アカウントの切り替えで捨てる。 */
 export const SAVED_TTL_MS = 30_000;
+type CollectSource = {
+  savedIds(account: string): Promise<Set<string>>;
+  manual(account: string, items: Extracted[]): Promise<number | 'pending'>;
+  open(): Promise<void>;
+};
+let source: CollectSource | undefined;
+
+/** 試用版の一覧と同意画面を選択中の登録に結び付ける。 */
+export function setCollectSource(remote: CollectSource) {
+  source = remote;
+  dropSavedCache();
+}
+
 let savedCache: { account: string; at: number; ids: Promise<Set<string>> } | null = null;
 export const dropSavedCache = (): void => void (savedCache = null);
 async function cachedSavedIds(account: string): Promise<Set<string>> {
   const now = Date.now();
   if (savedCache && savedCache.account === account && now - savedCache.at < SAVED_TTL_MS) return savedCache.ids;
-  const entry = { account, at: Infinity, ids: getSavedIds(account) };
+  const entry = { account, at: Infinity, ids: source ? source.savedIds(account) : getSavedIds(account) };
   savedCache = entry;
   // 読み込み中も共有する。変更で破棄した古い結果は、新しいキャッシュを上書きしない。
   entry.ids.then(
@@ -86,7 +99,7 @@ export async function refreshCollectButton(): Promise<void> {
   const n = [...visibleIds].filter((id) => !savedIds.has(id)).length;
   if (account.id !== getCurrentAccount()?.id) return;
   // manager の取り込み案内バナー用に、最後に観測した件数を残す (アカウントごと)
-  void recordPending(account.id, n).catch(() => {});
+  if (!source) void recordPending(account.id, n).catch(() => {});
   btn.textContent = n > 0 ? t('collectPending', n) : t('collectAllDone');
   btn.dataset.pending = String(n);
   btn.disabled = n === 0;
@@ -112,23 +125,29 @@ export function ensureCollectButton(): void {
   // 画面右下に固定。配色は X のテーマ (ライト/ダーク/ダーク青) に合わせる
   const th = xTheme();
   btn.style.cssText = `position:fixed;right:16px;bottom:16px;z-index:2147483646;min-height:36px;padding:6px 14px;border-radius:18px;border:.5px solid ${th.border};background:${th.bg};color:${th.fg};color-scheme:${th.scheme};font:14px/1.4 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.25);cursor:pointer`;
-  btn.addEventListener('click', async () => {
+  btn.addEventListener('click', async event => {
+    if (source && !event.isTrusted) return;
     const account = getCurrentAccount();
     if (!account) return; // アカウント不明のときは何もしない (ボタンも無効)
     flashing = true;
     let message: string;
     try {
       const items = collectVisible(document, true);
-      // 今回新しく保存されるものを求めるため、保存の前に保存済みの ID を読む
-      const savedBefore = await getSavedIds(account.id);
-      const n = await addCollected(items, Date.now(), account.id);
-      const prior = items.filter((x) => savedBefore.has(x.tweetId));
-      const repaired = await repairCollected(prior, account.id).catch(() => []);
-      const fresh = items.filter((x) => !savedBefore.has(x.tweetId));
-      // 押した時点の保存なので、たたまれたポストの全文 (上限 30 件は requestFullTextBatch) と画像のキャッシュも頼む
-      requestFullTextBatch(account.id, fresh.filter((x) => x.snapshot.truncated).map((x) => x.tweetId).concat(repaired));
-      fresh.forEach((x) => requestCache(x.tweetId, account.id));
-      message = t('collectDone', n);
+      if (source) {
+        const count = await source.manual(account.id, items);
+        message = count === 'pending' ? t('serverPending') : t('collectDone', count);
+      } else {
+        // 今回新しく保存されるものを求めるため、保存の前に保存済みの ID を読む
+        const savedBefore = await getSavedIds(account.id);
+        const n = await addCollected(items, Date.now(), account.id);
+        const prior = items.filter((x) => savedBefore.has(x.tweetId));
+        const repaired = await repairCollected(prior, account.id).catch(() => []);
+        const fresh = items.filter((x) => !savedBefore.has(x.tweetId));
+        // 押した時点の保存なので、たたまれたポストの全文 (上限 30 件は requestFullTextBatch) と画像のキャッシュも頼む
+        requestFullTextBatch(account.id, fresh.filter((x) => x.snapshot.truncated).map((x) => x.tweetId).concat(repaired));
+        fresh.forEach((x) => requestCache(x.tweetId, account.id));
+        message = t('collectDone', n);
+      }
     } catch {
       message = t('errorStorage');
     }
@@ -148,7 +167,10 @@ export function ensureCollectButton(): void {
   auto.textContent = t('acBtnAuto');
   auto.title = t('acBtnAutoTitle');
   auto.style.cssText = `position:fixed;right:16px;bottom:60px;z-index:2147483646;min-height:36px;padding:6px 14px;border-radius:18px;border:.5px solid ${th.border};background:${th.bg};color:${th.fg};color-scheme:${th.scheme};font:14px/1.4 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.25);cursor:pointer;display:none`;
-  auto.addEventListener('click', () => void openAutoCollectDialog().catch(() => {}));
+  auto.addEventListener('click', event => {
+    if (source && !event.isTrusted) return;
+    void (source ? source.open() : openAutoCollectDialog()).catch(() => {});
+  });
   document.body.append(auto);
   void refreshCollectButton().catch(() => {});
   void refreshAutoButton().catch(() => {});
@@ -201,7 +223,7 @@ export const isAutoPanelShown = (): boolean => document.documentElement.hasAttri
 
 export const watchCollectData = (): (() => void) => {
   const offs = [
-    onDataChanged(() => {
+    source ? () => {} : onDataChanged(() => {
       dropSavedCache();
       void refreshCollectButton().catch(() => {});
     }, 'ignore'),

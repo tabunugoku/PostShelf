@@ -243,7 +243,9 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   const [autoCfg, setAutoCfg] = useState<AutoCollectSettings>(DEFAULT_AUTO_COLLECT);
   const [autoOpen, setAutoOpen] = useState(false);
   const [offerLater, setOfferLater] = useState(false);
-  const collectRun = useCollectRun(!server);
+  const currentRun = useCollectRun(!server || !!server.collection);
+  const collectRun = currentRun?.serverBinding === server?.collection?.binding &&
+    (!server || currentRun?.accountId === server.collection?.handle) ? currentRun : null;
   const [runClosed, setRunClosed] = useState(0);
   const [pending, setPending] = useState(0);
   const [accounts, setAccounts] = useState<AccountSummary[]>([]);
@@ -336,6 +338,11 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
       if (server) {
         const s = await getSettings();
         applyView(server.account);
+        if (server.collection) {
+          const { handle } = server.collection;
+          setLastSeen({ handle, id: handle, lastSeenAt: 0 });
+          setAutoCfg(s.autoCollect);
+        }
         setShowInAncestors(s.showInAncestors);
         setCollapsed(new Set(s.folderTreeCollapsed));
         setCurrent(entry?.inbox ? INBOX_ID : ALL_FOLDER_ID);
@@ -432,6 +439,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
     // 別タブ (x.com) での保存・取り込み・アカウント切替も反映
     if (server) {
       const off = onSettingsChanged(s => {
+        if (server?.collection) setAutoCfg(s.autoCollect);
         void changeLanguage(s.language);
         setShowInAncestors(s.showInAncestors);
         setCollapsed(new Set(s.folderTreeCollapsed));
@@ -1421,7 +1429,8 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   // 出すだけで、自動では始まらない (「始める」を押して確認ダイアログで同意したときだけ動く)
   const runActive = !!collectRun && ['countdown', 'running', 'paused', 'limit'].includes(collectRun.status);
   const offerShown =
-    page === 'bookmarks' && autoCfg.enabled && !!lastSeen && viewId === lastSeen.id && bookmarks.length === 0 && !autoCfg.offers[lastSeen.id] && !offerLater && !runActive;
+    page === 'bookmarks' && autoCfg.enabled && !!lastSeen && (!!server?.collection || viewId === lastSeen.id) &&
+    bookmarks.length === 0 && !autoCfg.offers[lastSeen.id] && !offerLater && !runActive;
   const notices = (
     <>
       {server?.status}
@@ -1436,6 +1445,9 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
             <Icon name="ti-x" />
           </button>
         </div>
+      )}
+      {server?.collection && autoCfg.enabled && !runActive && (
+        <button class="btn" onClick={() => setAutoOpen(true)}>{t('acBtnAuto')}</button>
       )}
       {collectRun && collectRun.updatedAt !== runClosed && autoCfg.enabled && !staleResult(collectRun) && (
         <ProgressBanner
@@ -1622,8 +1634,8 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
           }}
           onStart={(speed, cap, consentedAccountId) => {
             setAutoOpen(false);
-            if (lastSeen && (!consentedAccountId || lastSeen.id === consentedAccountId)) {
-              void startAutoCollect({ accountId: lastSeen.id, speed, cap })
+            if ((!server || server.collection) && lastSeen && (!consentedAccountId || lastSeen.id === consentedAccountId)) {
+              void startAutoCollect({ accountId: lastSeen.id, speed, cap, serverBinding: server?.collection?.binding })
                 .then((id) => {
                   if (onOverlayClose) return onOverlayClose();
                   clearTimeout(watchTimer.current);

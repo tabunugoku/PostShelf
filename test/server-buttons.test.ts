@@ -19,6 +19,19 @@ const page = {
   folders: [{ id: 'parent' }, { id: 'child', parentId: 'parent' }],
 };
 
+it('パネルで長文を新規保存したら全文の取得を background に依頼する', async () => {
+  current.mockResolvedValue({ binding: 'one', handle });
+  sync.mockResolvedValue({ page: { ...page, posts: [] }, pending: [] });
+  const sendMessage = vi.fn(async () => ({ ok: true }));
+  vi.stubGlobal('chrome', { runtime: { sendMessage } });
+  try {
+    await buttonRequest({ ...request, binding: 'one', action: 'set', snapshot: { ...snapshot, truncated: true } });
+    expect(sendMessage).toHaveBeenCalledWith({ type: 'serverFullText', binding: 'one', handle, saved: '123' });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('X に本文を返さず、別の登録と投稿の版からの変更を拒む', async () => {
   current.mockResolvedValue({ binding: 'one', handle });
   sync.mockResolvedValue({ page, pending: [] });

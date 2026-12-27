@@ -45,6 +45,21 @@ afterEach(async () => {
 });
 
 describe('waiting for account detection', () => {
+  it('Server の開始指示はアカウント欄の描画を待ち、同意した登録を照合してから始める', async () => {
+    const d = deps();
+    await sendCollectCommand({ ...consent, type: 'start', serverBinding: 'one', countdown: true });
+    const authorize = vi.fn(async () => true);
+    const c = installAutoCollect(() => {}, d, () => {}, authorize);
+    collectors.push(c);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect((await peekCollectCommand())?.serverBinding).toBe('one');
+    expect(authorize).not.toHaveBeenCalled();
+    detect();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(authorize).toHaveBeenCalledWith('one', 'me');
+    expect(c.state?.status).toBe('countdown');
+    expect(await peekCollectCommand()).toBeNull();
+  });
   it('starts after account detection at two seconds, with an account subscription and no refusal', async () => {
     const subscribe = vi.spyOn(account, 'subscribeAccount');
     const d = deps();

@@ -1457,6 +1457,36 @@ const rich: Snapshot = {
   },
 };
 
+it('表示中の画像補完は翻訳と所属を維持し、同じ版の詳細画面だけで全文を確定する', async () => {
+  const client = syncClient(new IDBFactory());
+  const handle = input.handle;
+  const saved = { ...rich, hasVideo: false, translated: true as const, truncated: true as const };
+  delete saved.videoPoster;
+  await client.run();
+  const first = await client.run({ collect: {
+    handle, repair: false, startedAt: 9000, posts: [capturePost(handle, '100', saved)],
+  } });
+  const before = first.page.posts[0];
+  const fill = async (version: typeof before.version, detail: string | null, translated?: true) => {
+    const incoming = {
+      ...saved, truncated: undefined, text: '春のＡＢＣと桜の続き', segments: undefined, translated,
+      media: ['https://pbs.twimg.com/media/test.jpg'],
+    };
+    const posts = [{ ...capturePost(handle, '100', incoming), version }];
+    const result = await client.run({ collect: { handle, repair: true, detail, posts } });
+    expect(result.pending).toHaveLength(0);
+    return result.page.posts[0];
+  };
+  const media = await fill(before.version, '100');
+  expect(media.snapshot).toMatchObject({ ...saved, media: ['https://pbs.twimg.com/media/test.jpg'] });
+  expect((await fill(before.version, '100', true)).snapshot.truncated).toBe(true);
+  expect((await fill(media.version, null, true)).snapshot.truncated).toBe(true);
+  const full = await fill(media.version, '100', true);
+  expect(full.snapshot.text).toBe('春のＡＢＣと桜の続き');
+  expect(full.snapshot.translated).toBe(true);
+  expect(full.folderIds).toEqual(before.folderIds);
+});
+
 it('取得した本文と引用の全項目が同期、全文補完、通常版への再出力で一致する', async () => {
   const client = syncClient(new IDBFactory());
   await client.run();

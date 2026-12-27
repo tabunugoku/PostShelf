@@ -10,6 +10,7 @@ export type ButtonState = {
   binding: string;
   cursor?: number;
   blocked: boolean;
+  canSave?: boolean;
   offline?: boolean;
   pending?: boolean;
   conflict?: boolean;

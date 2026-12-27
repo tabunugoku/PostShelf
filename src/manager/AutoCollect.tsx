@@ -72,7 +72,12 @@ export function watchStart(id: string, onMissed: () => void, ms = START_CHECK_MS
 }
 
 /** 管理画面の確認ダイアログ (shared/AutoCollectDialog) で同意して「始める」を押したときだけ呼ぶ。consent: true のコマンドを書き、x.com のタブを開く */
-export async function startAutoCollect(opts: { accountId: string; speed: CollectSpeed; cap: CollectCap }): Promise<string> {
+export async function startAutoCollect(opts: {
+  serverBinding?: string;
+  accountId: string;
+  speed: CollectSpeed;
+  cap: CollectCap;
+}): Promise<string> {
   const updated = await updateAutoCollect({ speed: opts.speed, cap: opts.cap });
   const id = await sendCollectCommand({
     type: 'start',
@@ -81,6 +86,7 @@ export async function startAutoCollect(opts: { accountId: string; speed: Collect
     cap: opts.cap,
     countdown: updated.autoCollect.countdown,
     accountId: opts.accountId,
+    ...(opts.serverBinding ? { serverBinding: opts.serverBinding } : {}),
   });
   await openXTab();
   return id;

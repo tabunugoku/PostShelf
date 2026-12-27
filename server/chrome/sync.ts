@@ -4,6 +4,7 @@ import {
 } from '../../src/shared/libraryAccess';
 import { leafMemberFolders, MAX_FOLDER_DEPTH } from '../../src/shared/folderRules';
 import { INBOX_ID } from '../../src/shared/libraryModels';
+import { serverFill } from '../../src/shared/libraryFill';
 import { collectionOrder } from '../../src/shared/ordering';
 
 type Post = Page['posts'][number] & { position: number };
@@ -60,7 +61,12 @@ export type Change = {
   dismissUndo?: string;
   collect?: {
     handle: string;
-    posts: (Pending['input'] & { tweetId: string; listIndex?: number })[];
+    posts: (Pending['input'] & {
+      tweetId: string;
+      listIndex?: number;
+      version?: Post['version'];
+    })[];
+    detail?: string | null;
     startedAt?: number;
     repair: boolean;
   };
@@ -284,6 +290,7 @@ export async function synchronize(
         await api.check();
         await commit(db, changes);
       });
+      let passiveWrite = false;
       let notice: SkipNotice | undefined = await request(read('state').get('notice'));
       const skipped = new Set<string>();
       const skip = (tweetId: string, reason: SkipNotice['reason'], edit: boolean) => {
@@ -320,7 +327,7 @@ export async function synchronize(
             if (!repair && prior.automatic && !prior.conflict &&
                 startedAt !== undefined && prior.runStartedAt === startedAt) continue;
             skipped.add(tweetId);
-            skip(tweetId, 'pending', repair);
+            if (change.collect.detail === undefined) skip(tweetId, 'pending', repair);
           }
           const saved = new Map<string, Post>();
           for (const id of new Set(posts.map(p => p.tweetId))) {
@@ -337,10 +344,23 @@ export async function synchronize(
             queued.set(input.tweetId, item);
           };
           if (repair) {
-            for (const { tweetId, snapshot } of posts) {
+            for (const { tweetId, snapshot: candidate, version } of posts) {
+              const snapshot = candidate as Post['snapshot'] | undefined;
               const prior = saved.get(tweetId);
               if (snapshot && prior && !prior.archived && !queued.has(tweetId)) {
-                enqueue('enrich', { handle, tweetId, snapshot }, prior.version);
+                const old = prior.snapshot;
+                if (old.handle !== snapshot.handle) continue;
+                if (version && (version.generation !== prior.version.generation ||
+                    version.revision !== prior.version.revision)) continue;
+                // 一覧の断片や別の翻訳で本文を置き換えない。詳細ページの全文だけを採用する。
+                const complete = (!version || change.collect.detail === tweetId) && (!old.text || old.truncated) &&
+                  !snapshot.truncated && !!snapshot.text && (!old.translated || snapshot.translated);
+                if (!complete && !Object.keys(serverFill(old, snapshot)).length) continue;
+                const next = complete ? snapshot : {
+                  ...snapshot, text: '', segments: undefined, truncated: true as const, translated: old.translated,
+                };
+                enqueue('enrich', { handle, tweetId, snapshot: next }, prior.version);
+                passiveWrite = true;
               }
             }
           } else {
@@ -554,7 +574,8 @@ export async function synchronize(
       }
       await api.check();
       if (!meta) throw new Error('409');
-      if (meta.cursor !== previousCursor || meta.key !== previousKey || change || acknowledged.size) api.changed?.();
+      const edited = change && (change.collect?.detail === undefined || passiveWrite);
+      if (meta.cursor !== previousCursor || meta.key !== previousKey || edited || acknowledged.size) api.changed?.();
       const remote: Replica['remote'] = {};
       if (!filters.overview) {
         for (const item of pending) {

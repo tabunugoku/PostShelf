@@ -8,7 +8,7 @@ import { holdReason, type Pending } from './sync';
 import type { ButtonRequest, ButtonState } from './editor';
 
 /** X 側には表示中の投稿の所属と版だけを返す。操作の種類と ID は拡張側で決める。 */
-export async function buttonRequest(request: ButtonRequest): Promise<ButtonState> {
+export async function buttonRequest(request: ButtonRequest, background = false): Promise<ButtonState> {
   const session = await current();
   if (!session) throw new Error('401');
   const binding = registrationBinding(session);
@@ -54,9 +54,18 @@ export async function buttonRequest(request: ButtonRequest): Promise<ButtonState
     replica = await client.sync(filters, { add });
     const pending = replica.pending.find(p => p.operation === operation);
     if (pending) throw new Error(pending.conflict ? '409' : 'PENDING');
+    if (add.kind === 'save' && request.snapshot?.truncated) {
+      // パネルは閉じられるので、裏タブの寿命と制限は常に background が管理する。
+      if (background) {
+        void import('./collectWorker').then(worker => worker.fetchSaved(binding, handle, tweetId)).catch(() => {});
+      } else {
+        void chrome.runtime.sendMessage({ type: 'serverFullText', binding, handle, saved: tweetId }).catch(() => {});
+      }
+    }
   }
   const targets = new Set(ids);
   return {
+    canSave: page.scopes.includes('save'),
     offline: replica.offline,
     pending: replica.pending.length > 0,
     conflict: replica.pending.some(item => item.conflict),
@@ -79,6 +88,6 @@ export const handleButtons: Parameters<typeof chrome.runtime.onMessage.addListen
   }
   if (message?.type === 'openManager') void openManager('', true);
   if (message?.type !== 'serverButton') return;
-  void buttonRequest(message).then(reply, error => reply({ error: error.message }));
+  void buttonRequest(message, true).then(reply, error => reply({ error: error.message }));
   return true;
 };

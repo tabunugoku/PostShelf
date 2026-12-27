@@ -90,6 +90,21 @@ describe('consent: nothing starts without the user starting it', () => {
     expect(w.scrolls).toBe(0);
     expect(w.sleeps).toEqual([]);
   });
+  it('通常版の指示と登録を切り替える前の同意では Server 取り込みを始めない', async () => {
+    const { w, deps } = world(20);
+    const c = new AutoCollector(deps);
+    const start = { type: 'start' as const, consent: true, accountId: 'me' };
+    const authorize = async (value: string) => value === 'current';
+    await sendCollectCommand(start);
+    await handleCollectCommand(c, deps, authorize);
+    expect(c.state).toBeNull();
+    await sendCollectCommand({ ...start, serverBinding: 'old' });
+    await handleCollectCommand(c, deps);
+    expect((await peekCollectCommand())?.serverBinding).toBe('old');
+    await handleCollectCommand(c, deps, authorize);
+    expect(c.state).toBeNull();
+    expect(w.scrolls).toBe(0);
+  });
   it('a command without consent, or a stale one, never starts it (the stale one is removed); an install alone never scrolls', async () => {
     const { w, deps } = world(20);
     const c = new AutoCollector(deps);

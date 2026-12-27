@@ -19,7 +19,10 @@ import {
 import { getAccountScope, listTruncated, onDataChanged } from '../shared/storage';
 import { Confirm, Sentences } from './ui';
 
-export function FullTextSection({ reloadKey = 0 }: { reloadKey?: number }) {
+export function FullTextSection({ reloadKey = 0, server }: {
+  reloadKey?: number;
+  server?: { handle: string; binding: string; ids: string[] };
+}) {
   const saved = useContext(SavedContext);
   const [on, setOn] = useState(true);
   const [speed, setSpeed] = useState<Settings['fullTextSpeed']>('slow');
@@ -55,7 +58,7 @@ export function FullTextSection({ reloadKey = 0 }: { reloadKey?: number }) {
     const mine = ++loadGeneration.current;
     try {
       const settings = await getSettings();
-      const truncated = await listTruncated();
+      const truncated = server?.ids ?? await listTruncated();
       const nextRun = await getFullTextRun();
       if (mine !== loadGeneration.current) return;
       setOn(settings.fullText);
@@ -71,7 +74,7 @@ export function FullTextSection({ reloadKey = 0 }: { reloadKey?: number }) {
     void load();
     const offs = [
       onFullTextRunChanged(() => void load()),
-      onDataChanged(() => void load()),
+      server ? () => {} : onDataChanged(() => void load()),
       onSettingsChanged((settings) => {
         // 設定だけの変更では、未取得のポストを全件読み直さない。
         setOn(settings.fullText);
@@ -83,7 +86,7 @@ export function FullTextSection({ reloadKey = 0 }: { reloadKey?: number }) {
       loadGeneration.current++;
       offs.forEach((o) => o());
     };
-  }, [reloadKey]);
+  }, [reloadKey, server?.binding, server?.ids.length]);
 
   const send = (msg: object) => void chrome.runtime?.sendMessage?.(msg)?.catch?.(() => {});
   const running = !!run?.running;
@@ -146,7 +149,11 @@ export function FullTextSection({ reloadKey = 0 }: { reloadKey?: number }) {
             {running && (
               <>
                 <span role="status" class="ft-progress">{run!.skipped ? t('fullTextProgressSkipped', run!.done, run!.total, run!.skipped) : t('fullTextProgress', run!.done, run!.total)}</span>
-                <button onClick={() => send({ type: 'stopFullText' })}>{t('fullTextStop')}</button>
+                <button onClick={() => send(server
+                  ? { type: 'serverFullText', binding: server.binding, stop: true }
+                  : { type: 'stopFullText' })}>
+                  {t('fullTextStop')}
+                </button>
               </>
             )}
           </div>
@@ -164,7 +171,9 @@ export function FullTextSection({ reloadKey = 0 }: { reloadKey?: number }) {
           onCancel={() => setAsk(false)}
           onConfirm={() => {
             setAsk(false);
-            send({ type: 'fetchFullText', kind: 'manual', accountId: getAccountScope() });
+            send(server ? {
+              type: 'serverFullText', binding: server.binding, handle: server.handle, full: server.ids,
+            } : { type: 'fetchFullText', kind: 'manual', accountId: getAccountScope() });
           }}
         />
       )}

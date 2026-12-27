@@ -12,6 +12,7 @@ import { withImageSize } from '../../src/shared/media';
 import { StorageError } from '../../src/shared/storage';
 import { getSettings } from '../../src/shared/settings';
 import { applyLanguage, setDocumentLang, t } from '../../src/shared/strings';
+import { FullTextSection } from '../../src/manager/FullText';
 import { connection, current, observeLibrary, registrationBinding, serverName, type Page } from './session';
 import { Images, Picture } from './Images';
 import { managerBackend } from './managerBackend';
@@ -71,6 +72,13 @@ function Library({ replica, binding, update, surface }: Snapshot & { surface: Su
       setDiagnose(false);
       if (location.hash === '#diagnostics') history.replaceState(null, '', location.pathname);
     }} />}
+    {page.scopes?.includes('save') && <details>
+      <summary>{t('fullTextTitle')}</summary>
+      <FullTextSection server={{
+        binding, handle: page.handle,
+        ids: page.posts.filter(post => !post.archived && post.snapshot.truncated).map(post => post.tweetId),
+      }} />
+    </details>}
     {offline && <div class="banner" role="status">{t('serverOffline')}</div>}
     {notice && <div class="banner">
       {t('acStatSkipped')} ({t('save')} {notice.count} · {t('edit')} {notice.edits})
@@ -97,6 +105,7 @@ function Library({ replica, binding, update, surface }: Snapshot & { surface: Su
     </div>}
   </>;
   return <ManagerContext.Provider value={{
+    collection: page.scopes?.includes('save') ? { binding, handle: page.handle } : undefined,
     ...backend, badge, status,
     diagnose: () => setDiagnose(true),
     async activePost(tab, id) {

@@ -1,21 +1,24 @@
 import { applyActionMode } from '../../src/shared/panel';
 import { getSettings, onSettingsChanged } from '../../src/shared/settings';
 import { handleButtons } from './buttonWorker';
-import { handleCollect } from './collectWorker';
+import { cleanupAtStartup } from '../../src/background/fulltext';
+import { handleCollect, stopFullText } from './collectWorker';
 import { mode } from './session';
 
 // 起動時の受信登録は同期で行い、保存先の判定中に届いた要求だけを引き継ぐ。
 const handleServer: typeof handleCollect = (message, sender, reply) =>
-  message?.type === 'serverCollect' || message?.type === 'serverManager'
+  ['serverCollect', 'serverManager', 'serverSupplement', 'serverFullText'].includes(message?.type)
     ? handleCollect(message, sender, reply) : handleButtons(message, sender, reply);
 let server = false;
-const ready = mode().then(selected => {
+const ready = mode().then(async selected => {
   if (selected === undefined) return import('../../src/background/index');
   server = selected !== 'pending';
   if (server) {
+    await cleanupAtStartup().catch(() => {});
     chrome.runtime.onMessage.addListener(handleServer);
     chrome.storage.session.onChanged.addListener(changes => {
       if (!changes.registrationChanged) return;
+      void stopFullText();
       void chrome.tabs.query({ url: ['https://x.com/*', 'https://twitter.com/*'] }).then(tabs => {
         for (const tab of tabs) {
           if (tab.id) void chrome.tabs.sendMessage(tab.id, { type: 'serverChanged' }).catch(() => {});
@@ -23,7 +26,10 @@ const ready = mode().then(selected => {
       });
     });
     const apply = (s: Awaited<ReturnType<typeof getSettings>>) => void applyActionMode(s.actionMode).catch(() => {});
-    onSettingsChanged(apply);
+    onSettingsChanged(settings => {
+      apply(settings);
+      if (!settings.fullText) void stopFullText();
+    });
     void getSettings().then(apply);
     return;
   }
