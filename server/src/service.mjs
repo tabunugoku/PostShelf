@@ -8,7 +8,10 @@ import { fileURLToPath } from 'node:url';
 const source = fileURLToPath(new URL('../', import.meta.url));
 
 /** 常駐サービスの導入先と配布 ZIP に同じ共有モジュールを収める。 */
-export const sharedLibraryFiles = ['library.ts', 'libraryAccess.ts', 'libraryModels.ts', 'folderRules.ts'];
+export const sharedLibraryFiles = [
+  'library.ts', 'libraryAccess.ts', 'libraryModels.ts', 'libraryFill.ts', 'folderRules.ts',
+  'segments.ts', 'media.ts', 'avatar.ts',
+];
 
 function run(command, args, env = process.env, allowed = []) {
   const result = spawnSync(command, args, { shell: false, encoding: 'utf8', env, windowsHide: true });

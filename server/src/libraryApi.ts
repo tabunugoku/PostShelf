@@ -1,4 +1,6 @@
 import type { Devices } from './devices';
+import { sanitizeSegments } from '../../src/shared/segments.ts';
+import { isXImageUrl } from '../../src/shared/media.ts';
 import { acceptsWrite, browserScope, browserWrites } from '../../src/shared/libraryAccess.ts';
 import type { SqliteLibrary } from './sqlite';
 
@@ -20,39 +22,86 @@ function text(value: unknown, limit: number, empty = false): string {
   return value;
 }
 
-function snapshot(value: unknown) {
-  valid(value && typeof value === 'object');
-  const optional = ['quote', 'translated', 'truncated'].filter(key => Object.hasOwn(value, key));
-  shape(value, ['author', 'handle', 'text', 'media', ...optional].join(' '));
-  valid(value.translated === undefined || value.translated === true);
-  valid(value.truncated === undefined || value.truncated === true);
-  let quote;
-  if (value.quote !== undefined) {
-    shape(value.quote, 'author handle text');
-    const handle = text(value.quote.handle, 16, true);
-    valid(!handle || /^@[a-zA-Z0-9_]{1,15}$/.test(handle));
-    quote = {
-      author: text(value.quote.author, 256, true), handle, text: text(value.quote.text, 50000, true), media: [],
-    };
-  }
-  const { media } = value;
-  valid(Array.isArray(media) && media.length <= 4);
-  const urls = media.map(entry => {
-    const url = text(entry, 2048);
+function image(value: unknown) {
+  const url = text(value, 2048);
+  valid(isXImageUrl(url) && !/[\s\\]/.test(url));
+  return url;
+}
+
+function mediaUrls(value: unknown) {
+  valid(Array.isArray(value) && value.length <= 4);
+  return value.map(entry => {
+    const url = image(entry);
     valid(/^https:\/\/pbs\.twimg\.com\/media\/[A-Za-z0-9_.?&=%:-]+$/.test(url));
     return url;
   });
+}
+
+function details(value: Fields, body: string) {
+  const { avatar, videoPoster, createdAt, segments, translated } = value;
+  valid(translated === undefined || translated === true);
+  const parts = sanitizeSegments(segments);
+  if (segments !== undefined) {
+    valid(parts && Array.isArray(segments) && parts.map(part => part.v).join('') === body);
+    for (const [index, part] of parts.entries()) {
+      const raw = segments[index];
+      shape(raw, part.t === 'link' ? 't v href' : 't v');
+      valid(raw.t === part.t);
+      if (part.t === 'link') valid(/^https?:\/\//i.test(text(raw.href, 2048)));
+    }
+  }
+  const timestamp = createdAt === undefined ? undefined : text(createdAt, 64);
+  if (timestamp) valid(/^\d{4}-\d\d-\d\dT/.test(timestamp) && Number.isFinite(Date.parse(timestamp)));
+  return {
+    ...(translated && { translated: true as const }),
+    ...(avatar !== undefined && { avatar: image(avatar) }),
+    ...(videoPoster !== undefined && { videoPoster: image(videoPoster) }),
+    ...(timestamp && { createdAt: timestamp }),
+    ...(parts && { segments: parts }),
+  };
+}
+
+function snapshot(value: unknown, extended: boolean) {
+  valid(value && typeof value === 'object');
+  const extra = extended ? ['avatar', 'createdAt', 'segments', 'hasVideo', 'videoPoster'] : [];
+  const optional = ['quote', 'translated', 'truncated', ...extra, ...(extended ? ['hasLink'] : [])];
+  shape(value, ['author', 'handle', 'text', 'media', ...optional.filter(key => Object.hasOwn(value, key))].join(' '));
+  valid(value.truncated === undefined || value.truncated === true);
+  valid(value.hasLink === undefined || typeof value.hasLink === 'boolean');
+  valid(value.hasVideo === undefined || typeof value.hasVideo === 'boolean');
+  let quote;
+  const q = value.quote;
+  if (q !== undefined) {
+    valid(q && typeof q === 'object');
+    const keys = extended ? [...extra, 'media', 'url', 'translated'] : [];
+    shape(q, ['author', 'handle', 'text', ...keys.filter(key => Object.hasOwn(q, key))].join(' '));
+    const handle = text(q.handle, 16, true);
+    valid(!handle || /^@[a-zA-Z0-9_]{1,15}$/.test(handle));
+    valid(q.hasVideo === undefined || q.hasVideo === true);
+    const url = q.url === undefined ? undefined : text(q.url, 2048);
+    if (url) valid(/^https:\/\/(?:x|twitter)\.com\/(?:[a-zA-Z0-9_]{1,15}|i\/web)\/status\/[1-9]\d{0,19}\/?$/.test(url));
+    const body = text(q.text, 50000, true);
+    quote = {
+      author: text(q.author, 256, true), handle, text: body, media: q.media === undefined ? [] : mediaUrls(q.media),
+      ...details(q, body),
+      ...(url && { url }),
+      ...(q.hasVideo && { hasVideo: true as const }),
+    };
+  }
   const handle = text(value.handle, 16);
   valid(/^@[a-zA-Z0-9_]{1,15}$/.test(handle));
+  const body = text(value.text, 50000, true);
   return {
-    handle, author: text(value.author, 256, true), text: text(value.text, 50000, true), media: urls,
+    handle, author: text(value.author, 256, true), text: body, media: mediaUrls(value.media),
     ...(quote && { quote }),
-    ...(value.translated && { translated: true as const }),
+    ...details(value, body),
+    ...(value.hasVideo !== undefined && { hasVideo: value.hasVideo }),
+    ...(value.hasLink !== undefined && { hasLink: value.hasLink }),
     ...(value.truncated && { truncated: true as const }),
   };
 }
 
-function operation(fields: Fields) {
+function operation(fields: Fields, extended: boolean) {
   shape(fields, 'account serverId epoch operation kind input base');
   const { kind, input, base } = fields;
   valid(typeof fields.operation === 'string' && /^[0-9a-f-]{36}$/.test(fields.operation));
@@ -70,7 +119,7 @@ function operation(fields: Fields) {
   const tweetId = text(input.tweetId, 20);
   valid(/^[1-9][0-9]*$/.test(tweetId));
   if (kind === 'save' || kind === 'restore' || kind === 'enrich') {
-    const data = snapshot(input.snapshot);
+    const data = snapshot(input.snapshot, extended);
     const url = 'https://x.com/' + data.handle.slice(1) + '/status/' + tweetId;
     const post = { tweetId, snapshot: { ...data, url }, folderIds: [] as string[] };
     if (kind === 'enrich') return { kind, input: post, base: version(base) } as const;
@@ -129,6 +178,7 @@ export function libraryRequest(
       }
       // 同じ操作の再送が片側更新をまたいでも照合できるようにする。
       valid(acceptsWrite(fields.writeApi, action));
+      const extended = fields.writeApi === browserWrites.version;
       delete fields.writeApi;
       const durable = fields.durable === true;
       if (durable) {
@@ -136,7 +186,7 @@ export function libraryRequest(
           /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(fields.operation));
         delete fields.durable;
       }
-      const command = operation(fields);
+      const command = operation(fields, extended);
       if (scope === 'save' && (fields.input as Fields).handle !== handle) return { status: 403 };
       const binding = { handle, serverId: text(fields.serverId, 128), epoch: text(fields.epoch, 128) };
       // 再登録後も同じ UUID の再送は一度だけ確定する。旧形式の再送は従来の名前空間で扱う。

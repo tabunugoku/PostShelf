@@ -3,6 +3,8 @@ import { getSettings } from '../../src/shared/settings';
 import { isBookmarksPath } from '../../src/shared/selectors';
 import { connection, current, registrationBinding } from './session';
 import { capturePost } from './snapshot';
+import { serverFill } from '../../src/shared/libraryFill';
+import { supportsSnapshot, supportsWrite } from '../../src/shared/libraryAccess';
 
 const filters = { query: '', folder: '', offset: 0, metadataOnly: true };
 
@@ -32,7 +34,21 @@ const full = new FullTextQueue({
     const post = await (await clientFor(accountId)).saved(tweetId);
     return !!post && !post.snapshot.truncated;
   },
-  fill: async () => 0,
+  fill: async (item, view) => {
+    const client = await clientFor(item.accountId);
+    const source = expected.get(item);
+    const post = await client.saved(item.tweetId);
+    if (!post || post.archived || source?.generation !== post.version.generation ||
+        post.snapshot.handle !== view.handle || !Object.keys(serverFill(post.snapshot, view)).length) return 0;
+    // 本文の更新と独立して、同じ世代の欠けた情報だけを補う。
+    const input = capturePost(source.handle, item.tweetId, {
+      ...view, url: '', text: '', truncated: true, translated: post.snapshot.translated,
+    });
+    const result = await client.sync(filters, { add: {
+      operation: crypto.randomUUID(), kind: 'enrich', input, base: post.version, automatic: true,
+    } });
+    return result.offline ? 0 : 1;
+  },
   refresh: async (item, text) => {
     const { accountId, tweetId } = item;
     const client = await clientFor(accountId);
@@ -41,7 +57,9 @@ const full = new FullTextQueue({
     const { page } = await client.sync(filters);
     const source = expected.get(item);
     if (source?.generation !== post.version.generation || source.handle !== page.handle) return false;
-    const input = capturePost(page.handle, tweetId, { ...post.snapshot, text: text.text, truncated: undefined });
+    const input = capturePost(page.handle, tweetId, {
+      ...post.snapshot, text: text.text, segments: text.segments, truncated: undefined,
+    });
     const result = await client.sync(filters, { add: {
       operation: crypto.randomUUID(), kind: 'enrich', input, base: post.version, automatic: true,
     } });
@@ -67,6 +85,7 @@ async function collect(message: Request) {
   if (handle !== page.handle || !page.scopes.includes('save')) return;
   if (message.ids) return { ok: true, ids: await client.savedIds() };
   if (Array.isArray(message.full)) {
+    if (!supportsSnapshot(page.writes) || !supportsWrite(page.writes, 'enrich')) return { ok: false };
     const items = message.full.slice(0, AUTO_CAP).map(tweetId => ({ accountId: binding, tweetId }));
     for (const item of items) expected.set(item, { handle });
     void full.enqueue(items, 'auto').catch(() => {});

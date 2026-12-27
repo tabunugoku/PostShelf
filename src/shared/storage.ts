@@ -11,6 +11,7 @@
  * 同じポストやフォルダの同時更新は後の書き込みが残る。同じ実行環境の中では serial() で順に行い、
  * ポストを読んだあと書くまでの間に、別の読み出しの await を挟まない。
  */
+import { fillPatch, missingMetadata, type FillView } from './libraryFill';
 import { isEmojiImageUrl } from './avatar';
 import {
   ALL_FOLDER,
@@ -25,7 +26,6 @@ import {
   type Account,
   type Bookmark,
   type Folder,
-  type QuoteSnapshot,
   type Snapshot,
 } from './models';
 import { t } from './strings';
@@ -1898,69 +1898,13 @@ function importRecords(json: unknown, mode: 'json' | 'merge' | 'replace', prefs?
 export type FillItem = { tweetId: string; snapshot?: FillView };
 
 /** 補えるかの判定に要る、保存側の項目 */
-export type FillView = Pick<
-  Snapshot,
-  'author' | 'handle' | 'avatar' | 'media' | 'hasVideo' | 'hasLink' | 'videoPoster' | 'createdAt' | 'quote'
->;
+export type { FillView } from './libraryFill';
 
-const httpsUrl = (v: unknown): v is string => isStr(v) && HTTPS_URL.test(v);
-
-/** 保存側の引用の、空の項目だけを画面側で埋める。補えるものが無ければ undefined */
-function fillQuote(saved: QuoteSnapshot, incoming: QuoteSnapshot): QuoteSnapshot | undefined {
-  const patch: Partial<QuoteSnapshot> = {};
-  if ((!saved.avatar || isEmojiImageUrl(saved.avatar)) && incoming.avatar && !isEmojiImageUrl(incoming.avatar)) {
-    patch.avatar = incoming.avatar;
-  }
-  if (!saved.media.length && !saved.hasVideo && incoming.media.length) patch.media = [...incoming.media];
-  if (!saved.createdAt && incoming.createdAt) patch.createdAt = incoming.createdAt;
-  if (saved.hasVideo && !saved.videoPoster && incoming.videoPoster) patch.videoPoster = incoming.videoPoster;
-  return Object.keys(patch).length ? { ...saved, ...patch } : undefined;
-}
-
-// 通常の欠損補完と再取り込みで、旧版が表示名の代わりに保存したハンドルも補完する。
-function missingMetadata(saved: FillView, incoming: FillView): Partial<Snapshot> {
-  const patch: Partial<Snapshot> = {};
-  const handle = saved.handle.replace(/^@/, '');
-  const lowerHandle = handle.toLowerCase();
-  const sameHandle = incoming.handle.replace(/^@/, '').toLowerCase() === lowerHandle;
-  const lowerSaved = saved.author.trim().toLowerCase();
-  const placeholder = !lowerSaved || lowerSaved === lowerHandle || lowerSaved === '@' + lowerHandle;
-  const name = incoming.author.trim();
-  const lowerName = name.toLowerCase();
-  const incomingPlaceholder = lowerName === lowerHandle || lowerName === '@' + lowerHandle;
-  if (placeholder && sameHandle && name && name !== saved.author && (!incomingPlaceholder || !lowerSaved)) {
-    patch.author = name;
-  }
-  if (!saved.createdAt && incoming.createdAt) patch.createdAt = incoming.createdAt;
-  if (!saved.hasLink && incoming.hasLink) patch.hasLink = true;
-  return patch;
-}
-
-/**
- * 保存側が空で、画面側に値がある項目だけを返す。既にある値は上書きしない。補えるものが無ければ null。
- * 保存データの更新 (fillMissing) と、画面側での「補える項目があるか」の判定の両方が、この 1 か所の規則を使う。
- */
+/** 引用の形式を検査し、端末とサーバー共通の規則で補完する。 */
 export function missingFields(saved: FillView, incoming: FillView): Partial<Snapshot> | null {
-  const patch = missingMetadata(saved, incoming);
-  if ((!saved.avatar || isEmojiImageUrl(saved.avatar)) && httpsUrl(incoming.avatar) && !isEmojiImageUrl(incoming.avatar)) {
-    patch.avatar = incoming.avatar;
-  }
-  const media = incoming.media.filter(httpsUrl);
-  if (!saved.media.length && !saved.hasVideo && media.length) patch.media = media;
-  const poster = httpsUrl(incoming.videoPoster) ? incoming.videoPoster : undefined;
-  if (saved.hasVideo && !saved.videoPoster && poster) patch.videoPoster = poster;
-  if (!saved.hasVideo && !saved.media.length && incoming.hasVideo) {
-    patch.hasVideo = true;
-    if (poster) patch.videoPoster = poster;
-  }
-  // quote の有無は新規保存時に決める。後から見えた引用候補の誤検出を補完で固定しない。
   const quote = saved.quote ? cleanQuote(incoming.quote) : undefined;
   if (quote && isEmojiImageUrl(quote.avatar)) delete quote.avatar;
-  if (quote && saved.quote) {
-    const merged = fillQuote(saved.quote, quote);
-    if (merged) patch.quote = merged;
-  }
-  return Object.keys(patch).length ? patch : null;
+  return fillPatch(saved, incoming, quote);
 }
 
 function fillViewOf(snapshot: Snapshot): FillView {

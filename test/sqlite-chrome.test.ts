@@ -2,7 +2,11 @@ import { request } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmdirSync } from 'node:fs';
+import { mkdtempSync, openAsBlob, rmdirSync, unlinkSync } from 'node:fs';
+import { capturePost } from '../server/chrome/snapshot';
+import { exportGeneration } from '../server/migration';
+import { inspectBackup } from '../src/shared/backup';
+import type { Snapshot } from '../src/shared/libraryModels';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { IDBFactory } from 'fake-indexeddb';
@@ -22,6 +26,7 @@ const input = {
 };
 const list = { account: 'a', query: '', folder: '', offset: 0 };
 let library: SqliteLibrary;
+let dir: string;
 let devices: Devices;
 let db: DatabaseSync;
 let endpoint: string;
@@ -53,7 +58,7 @@ function operation(kind: string, data: unknown, base: unknown = null) {
 }
 
 beforeEach(async ({ onTestFinished }) => {
-  const dir = mkdtempSync(join(tmpdir(), 'postshelf-chrome-'));
+  dir = mkdtempSync(join(tmpdir(), 'postshelf-chrome-'));
   const file = join(dir, 'library.sqlite');
   library = new SqliteLibrary(file);
   db = new DatabaseSync(file);
@@ -561,6 +566,100 @@ it('削除は専用権限を要求し、古い保存や補完で復活しない'
   const { deletion } = await stale.json();
   expect((await post('operations', operation('restore', input, deletion))).status).toBe(200);
   expect(library.version('a', '100')?.generation).not.toBe(base.generation);
+});
+
+const rich: Snapshot = {
+  ...snapshot, url: 'https://x.com/sample_post/status/100',
+  avatar: 'https://pbs.twimg.com/profile_images/1/a.png', createdAt: '2026-01-02T03:04:05.000Z',
+  hasVideo: true, videoPoster: 'https://pbs.twimg.com/ext_tw_video_thumb/1/pu/img/a.jpg',
+  hasLink: false, segments: [{ t: 'link', v: snapshot.text, href: 'https://x.com/sample_star' }],
+  quote: {
+    ...input.snapshot.quote, avatar: 'https://pbs.twimg.com/profile_images/2/b.png',
+    media: ['https://pbs.twimg.com/media/b?format=jpg&name=small'], translated: true,
+    url: 'https://x.com/sample_quote/status/99', createdAt: '2025-12-31T00:00:00Z',
+    hasVideo: true, videoPoster: 'https://pbs.twimg.com/amplify_video_thumb/2/img/b.jpg',
+    segments: [{ t: 'link', v: '花見', href: 'https://example.invalid/star' }],
+  },
+};
+
+it('取得した本文と引用の全項目が同期、全文補完、通常版への再出力で一致する', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  const before = { ...rich, truncated: true as const };
+  const collect = { handle: input.handle, repair: false, posts: [capturePost(input.handle, '100', before)] };
+  expect((await client.run({ collect })).page.posts[0]?.snapshot).toEqual(before);
+  const full = {
+    ...rich, text: rich.text + 'の続き', segments: [...rich.segments!, { t: 'text' as const, v: 'の続き' }],
+  };
+  const repair = { ...collect, repair: true, posts: [capturePost(input.handle, '100', full)] };
+  expect((await client.run({ collect: repair })).page.posts[0]?.snapshot).toEqual(full);
+  const output = join(dir, 'sample.postshelf');
+  await exportGeneration(dir, output, 'export-db');
+  try {
+    const { data } = await inspectBackup(await openAsBlob(output));
+    expect(data.bookmarks[0].snapshot).toEqual(full);
+  } finally {
+    unlinkSync(output);
+  }
+});
+
+it('旧保存分に同じ投稿の不足項目を補い、既存のアイコンと別の引用を上書きしない', async () => {
+  const client = syncClient(new IDBFactory());
+  await post('operations', operation('save', input));
+  const first = await client.run();
+  expect(first.page.posts[0].snapshot.hasVideo).toBeUndefined();
+  const repair = async (source: Snapshot) => {
+    const posts = [capturePost(input.handle, '100', source)];
+    const result = await client.run({ collect: { handle: input.handle, repair: true, posts } });
+    return result.page.posts[0].snapshot;
+  };
+  const quote = { ...rich.quote! };
+  delete quote.translated;
+  const other = { ...quote, handle: '@sample_other' };
+  const saved = await repair({ ...rich, quote: other });
+  expect(saved.quote).toEqual({ ...input.snapshot.quote, media: [] });
+  expect(saved.hasLink).toBe(false);
+  expect(saved.segments).toEqual(rich.segments);
+  const next = await repair({ ...rich, avatar: quote.avatar, quote });
+  expect(next).toEqual({ ...rich, quote });
+});
+
+it('旧形式で送った追加項目は無視せず拒否し、明示した形式では false を保つ', async () => {
+  const plain = { ...snapshot, url: rich.url, hasVideo: false, hasLink: false };
+  const captured = capturePost(input.handle, '100', plain);
+  const request = operation('save', captured);
+  expect((await post('operations', request)).status).toBe(400);
+  expect((await post('operations', { ...request, writeApi: 1 })).status).toBe(200);
+  expect((await library.account('a').get('100'))?.snapshot).toEqual(plain);
+});
+
+it('追加項目を扱えない旧サーバーには投稿を縮めて送らない', async () => {
+  const storage = new IDBFactory();
+  const legacy = syncClient(storage, token, ({ writes, ...page }) => page);
+  const add: Pending = {
+    operation: randomUUID(), kind: 'save', input: capturePost(input.handle, '100', rich), base: null,
+  };
+  expect((await legacy.run({ add })).pending).toEqual([add]);
+  expect(legacy.sent).toEqual([]);
+  const current = syncClient(storage);
+  expect((await current.run()).page.posts[0]?.snapshot).toEqual(rich);
+});
+
+it.each([
+  { avatar: 'https://pbs.twimg.com.example.invalid/a' },
+  { createdAt: 'invalid' },
+  { hasVideo: 1 },
+  { hasLink: 'true' },
+  { videoPoster: 'file:///a' },
+  { segments: [{ t: 'link', v: snapshot.text, href: 'javascript:void(0)' }] },
+  { segments: [{ t: 'text', v: '別の本文' }] },
+  { quote: { ...rich.quote, url: 'https://example.invalid/sample_quote/status/2' } },
+  { quote: { ...rich.quote, media: ['file:///a'] } },
+  { quote: { ...rich.quote, segments: [{ t: 'text', v: '花見', extra: true }] } },
+])('不正な投稿項目を保存前に拒否する %j', async patch => {
+  const request = operation('save', { ...input, snapshot: { ...snapshot, ...patch } });
+  expect((await post('operations', { ...request, writeApi: 1 })).status).toBe(400);
+  expect(await library.account('a').get('100')).toBeFalsy();
 });
 
 it('自動取り込みの重複を抑え、保存済みの短い本文だけを補完する', async () => {

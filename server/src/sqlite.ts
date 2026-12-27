@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { serverFill } from '../../src/shared/libraryFill.ts';
 import { canParent, withoutDescendants } from '../../src/shared/folderRules.ts';
 import {
   preparePost,
@@ -281,7 +282,7 @@ export class SqliteLibrary {
         if (prev.snapshot.handle !== next.handle || !!prev.snapshot.translated !== !!next.translated) {
           throw new Error('STALE_POST');
         }
-        const snapshot = { ...prev.snapshot };
+        const snapshot = { ...prev.snapshot, ...serverFill(prev.snapshot, next) };
         if ((!snapshot.text || snapshot.truncated) && !next.truncated && next.text.length >= snapshot.text.length) {
           // カードは本文より断片を優先する。全文と一致する断片がなければ本文から表示する。
           const segments = next.segments ?? snapshot.segments;
@@ -290,8 +291,8 @@ export class SqliteLibrary {
           snapshot.text = next.text;
           delete snapshot.truncated;
         }
-        if (!snapshot.quote && next.quote) snapshot.quote = next.quote;
-        if (!snapshot.media.length) snapshot.media = next.media;
+        if (!snapshot.segments && snapshot.text === next.text && next.segments &&
+            next.segments.map(part => part.v).join('') === snapshot.text) snapshot.segments = next.segments;
         result = prev.archived || JSON.stringify(snapshot) === JSON.stringify(prev.snapshot)
           ? prev : storePost(db, account, { ...prev, snapshot });
       } else if (command.kind === 'save' || command.kind === 'restore') {

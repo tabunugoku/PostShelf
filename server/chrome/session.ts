@@ -424,7 +424,7 @@ export function connection(session: Session) {
       // 同期を使わない端末では、投稿を取得せずに対応操作だけを確認する。
       await check();
       const { writes } = await readTotals(initial, check);
-      if (!supportsWrite(writes, kind)) throw new Error('409');
+      if (!supportsWrite(writes, kind, input)) throw new Error('409');
       const writeApi = writes === undefined ? undefined : browserWrites.version;
       const fields = { account, serverId, epoch, operation: crypto.randomUUID(), kind, input, base, writeApi };
       await check();

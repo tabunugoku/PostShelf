@@ -31,7 +31,7 @@ export type BrowserChange = Exclude<keyof typeof browserScopes, 'list'>;
 const legacyOperations: readonly BrowserChange[] = ['save', 'enrich', 'restore', 'classify', 'create', 'delete'];
 
 /** ブラウザ API の書込形式。端末ごとの許可は別に検査する。 */
-export const browserWrites = { version: 1, operations: legacyOperations } as const;
+export const browserWrites = { version: 1, operations: legacyOperations, snapshot: 2 } as const;
 
 /** 旧端末からの版なし要求と、現行形式で明示した要求だけを受ける。 */
 export function acceptsWrite(version: unknown, action: string) {
@@ -39,8 +39,21 @@ export function acceptsWrite(version: unknown, action: string) {
   return version === browserWrites.version && browserWrites.operations.some(kind => kind === action);
 }
 
+/** 詳細ページを開く前にも、追加項目を欠かさず送れるか確かめる。 */
+export function supportsSnapshot(writes: unknown): boolean {
+  return !!writes && typeof writes === 'object' && 'snapshot' in writes && writes.snapshot === browserWrites.snapshot;
+}
+
 /** 宣言の欠落だけを旧版とみなし、壊れた宣言や未対応の版では読み取りに限る。 */
-export function supportsWrite(writes: unknown, kind: BrowserChange) {
+export function supportsWrite(writes: unknown, kind: BrowserChange, input?: unknown) {
+  const post = input && typeof input === 'object' && 'snapshot' in input && input.snapshot;
+  if (post && typeof post === 'object' && !supportsSnapshot(writes)) {
+    const extended = Object.keys(post).some(key =>
+      !['author', 'handle', 'text', 'media', 'translated', 'truncated', 'quote'].includes(key)) ||
+      ('quote' in post && post.quote && typeof post.quote === 'object' &&
+        Object.keys(post.quote).some(key => !['author', 'handle', 'text'].includes(key)));
+    if (extended) return false;
+  }
   if (writes === undefined) return acceptsWrite(undefined, kind);
   if (!writes || typeof writes !== 'object' || !('version' in writes) || !('operations' in writes)) return false;
   const { version, operations } = writes;

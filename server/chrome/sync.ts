@@ -165,7 +165,7 @@ export async function synchronize(
             const prior = await get(input.tweetId);
             if (prior?.archived || (repair && !prior)) continue;
             const kind = prior ? 'enrich' : 'save';
-            if (!supportsWrite(meta.writes, kind)) throw new Error('409');
+            if (!supportsWrite(meta.writes, kind, input)) throw new Error('409');
             pending.push({
               operation: crypto.randomUUID(), kind,
               input, base: prior?.version ?? null, automatic: true,
@@ -187,7 +187,7 @@ export async function synchronize(
             const existing = await get(id);
             if (existing) item = { ...item, kind: 'enrich', base: existing.version };
           }
-          if (!supportsWrite(meta?.writes, item.kind)) throw new Error('409');
+          if (meta && !supportsWrite(meta.writes, item.kind, item.input)) throw new Error('409');
           // 拒否応答が古くても、呼び出し元の操作に競合や失敗回数を書き戻さない。
           pending.push(structuredClone(item));
         }
@@ -243,7 +243,7 @@ export async function synchronize(
           if (item.conflict) continue;
           await api.check();
           // 片側更新中は未対応の操作を元の ID のまま保留する。
-          if (!supportsWrite(meta!.writes, item.kind)) continue;
+          if (!supportsWrite(meta!.writes, item.kind, item.input)) continue;
           const scope = browserScope(item.kind);
           if (!scope || scope === 'read' || !meta!.scopes.includes(scope)) {
             item.conflict = true;
@@ -259,7 +259,8 @@ export async function synchronize(
               continue;
             }
             await pull();
-            if (item.conflict || !supportsWrite(meta!.writes, item.kind) || !meta!.scopes.includes(scope)) continue;
+            if (item.conflict || !supportsWrite(meta!.writes, item.kind, item.input) ||
+                !meta!.scopes.includes(scope)) continue;
             const post = item.input.tweetId ? await get(item.input.tweetId) : undefined;
             if (post && !post.archived && item.kind === 'classify' &&
                 typeof item.base === 'object' && item.base?.generation === post.version.generation) {
