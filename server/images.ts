@@ -6,7 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { imageKeys, raster, sha256 } from '../src/shared/backup';
 import { imageInputs } from './migration';
 import { transaction } from './src/transaction.mjs';
-import { imageSchema } from './src/imageSchema';
+import { imageSchema, profileSchema } from './src/imageSchema';
+import { randomUUID } from 'node:crypto';
 
 type Incoming = { account: string; key: string; file: string; hash: string };
 type Ref = { account: string; tweet: string; key: string };
@@ -54,7 +55,9 @@ function references({ original, posts }: Inputs) {
   return { refs, source };
 }
 
-function previous(path: string, input: Inputs) {
+type Profile = { account: string; key: string; generation: string };
+
+function previous(path: string, input: Inputs, profiles: Map<string, Profile>) {
   const known = new Map<string, string>();
   if (!info(path)) return known;
   check(info(path)?.isFile());
@@ -64,6 +67,9 @@ function previous(path: string, input: Inputs) {
     check(db.prepare('PRAGMA integrity_check').get()?.integrity_check === 'ok');
     const meta = db.prepare('SELECT * FROM generation').get();
     check(meta?.server === input.serverId && meta.epoch === input.epoch, 'GENERATION_CHANGED');
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='profiles'").get()) {
+      for (const row of db.prepare('SELECT * FROM profiles').all() as Profile[]) profiles.set(row.account, row);
+    }
     for (const row of db.prepare('SELECT account, key, hash FROM refs').iterate()) {
       const id = identity(String(row.account), String(row.key));
       const hash = String(row.hash);
@@ -78,13 +84,16 @@ function previous(path: string, input: Inputs) {
 
 function writeIndex(
   path: string, input: Inputs, rows: (Ref & { hash: string })[], sizes: Map<string, number>,
-  originalKeys: Map<string, string>,
+  originalKeys: Map<string, string>, profiles: Map<string, Profile>,
 ) {
   writeFileSync(path, '', { flag: 'wx', mode: 0o600 });
   const db = new DatabaseSync(path);
   try {
     transaction(db, () => {
       db.exec(imageSchema);
+      db.exec(profileSchema);
+      const profile = db.prepare('INSERT INTO profiles VALUES (?, ?, ?)');
+      for (const row of profiles.values()) profile.run(row.account, row.key, row.generation);
       if (input.original) {
         // 現在の参照がなくても、同じ画像キーへの別内容の追加で原本と衝突させない。
         db.exec('CREATE TABLE source_keys(identity TEXT PRIMARY KEY, hash TEXT NOT NULL) STRICT');
@@ -116,9 +125,15 @@ export async function indexImages(dir: string, incoming?: Incoming) {
   try {
     const input = await imageInputs(dir);
     locked = input;
-    const { refs, source } = references(input);
+    const { refs: initial, source } = references(input);
     const originalKeys = new Map(source);
-    const known = previous(index, input);
+    const profiles = new Map<string, Profile>();
+    for (const { account, tweet, key } of initial) {
+      if (!tweet) profiles.set(account, { account, key, generation: randomUUID() });
+    }
+    const known = previous(index, input, profiles);
+    const refs = initial.filter(ref => ref.tweet);
+    for (const { account, key } of profiles.values()) refs.push({ account, tweet: '', key });
     const blobs = new Map(input.original?.backup.blobs);
     if (incoming) {
       const { account, key, file, hash } = incoming;
@@ -160,7 +175,7 @@ export async function indexImages(dir: string, incoming?: Incoming) {
     const { bavail, bsize } = statfsSync(dir, { bigint: true });
     const reserve = rows.reduce((sum, row) => sum + 512 + 3 * Buffer.byteLength(row.key), 1024 * 1024);
     check(bavail * bsize >= BigInt(bytes + reserve) + BigInt(missing.size) * bsize, 'INSUFFICIENT_SPACE');
-    writeIndex(staged, input, rows, sizes, originalKeys);
+    writeIndex(staged, input, rows, sizes, originalKeys, profiles);
     for (const [hash, blob] of missing) {
       const path = join(work, hash);
       writeFileSync(path, new Uint8Array(await blob.arrayBuffer()), { flag: 'wx', mode: 0o600, flush: true });

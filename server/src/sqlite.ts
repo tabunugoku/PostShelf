@@ -350,13 +350,15 @@ export class SqliteLibrary {
   /** 画像の参照照合から転送処理の確定まで、投稿と本人対応の変更を待たせる。 */
   withImagePost<T>(
     account: string, handle: string, tweet: string, server: string, epoch: string,
-    run: (path: string, post: Bookmark, version: Version) => T,
+    run: (path: string, post?: Bookmark, version?: Version) => T,
   ) {
     return transaction(this.db, () => {
       const meta = this.db.prepare('SELECT server_id, epoch FROM metadata').get()!;
       if (server !== meta.server_id || epoch !== meta.epoch || resolveHandle(this.db, handle) !== account) {
         throw new Error('STALE_IMAGE');
       }
+      // プロフィールと予約の取消は投稿に依存しない。画像索引内で本人の参照または転送の所有を検査する。
+      if (tweet === '') return run(this.path);
       const post = readPost(this.db, account, tweet);
       const version = this.version(account, tweet);
       if (!post || !version) throw new Error('STALE_IMAGE');

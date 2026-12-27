@@ -11,12 +11,13 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL(manager) ||
       message !== 'currentPost') return;
   const id = /^\/(?:[^/]+|i\/web)\/status\/(\d+)(?:\/|$)/.exec(location.pathname)?.[1];
-  const handle = detectAccount()?.handle.toLowerCase();
+  const account = detectAccount();
+  const handle = account?.handle.toLowerCase();
   const article = id && queryAllFirst(document, 'tweet').els.find(el => tweetIdOf(el) === id);
   const post = article && extractTweet(article);
   if (!post || !handle) {
     reply(null);
     return;
   }
-  reply(capturePost(handle, post.tweetId, post.snapshot));
+  reply({ ...capturePost(handle, post.tweetId, post.snapshot), profileAvatar: account?.avatar });
 });

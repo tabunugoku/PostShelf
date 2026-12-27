@@ -305,6 +305,19 @@ it('プロフィールだけの画像にも固定 ID を割り当てる', async 
   const { dir, mapping } = await indexedFixture('avatarOnly');
   await indexImages(dir);
   expect(imageRows(dir)).toMatchObject([{ account: mapping[1].id, tweet: '', key: imageKey(media) }]);
+  const file = join(dir, 'images.sqlite');
+  const db = new DatabaseSync(file);
+  const key = 'https://pbs.twimg.com/profile_images/updated.jpg';
+  db.prepare('UPDATE profiles SET key = ?, generation = ? WHERE account = ?').run(key, 'next', mapping[1].id);
+  db.close();
+  await indexImages(dir);
+  expect(imageRows(dir)).toEqual([]);
+  const rebuilt = new DatabaseSync(file, { readOnly: true });
+  try {
+    expect(rebuilt.prepare('SELECT * FROM profiles').all()).toEqual([{ account: mapping[1].id, key, generation: 'next' }]);
+  } finally {
+    rebuilt.close();
+  }
 });
 
 it('未収録画像は同じキーでも追加したアカウントだけに結びつける', async () => {

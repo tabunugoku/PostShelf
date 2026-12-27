@@ -136,6 +136,46 @@ it.each([true, false])('転送中の切断後は検査済みの区間を再送�
   expect(readdirSync(join(dir, 'images'))).toEqual([await sha256(sample)]);
 });
 
+it('表示中断時に取得の予約を解放する', async () => {
+  const target = await imageTarget();
+  await imageTransfer(imageSend, target, sample)();
+  const controller = new AbortController();
+  const actions: string[] = [];
+  const run = imageTransfer(async body => {
+    if ('action' in body) {
+      actions.push(String(body.action));
+      if (body.action === 'part') controller.abort();
+    }
+    return imageSend(body);
+  }, target, undefined, controller.signal);
+  await expect(run()).rejects.toThrow();
+  expect(actions).toEqual(['start', 'status', 'part', 'cancel']);
+});
+
+it('投稿削除後でも同じ登録だけが予約を取り消せる', async () => {
+  const start = await uploadStart();
+  const { id } = await imageSend(start);
+  const other = await register('read,save');
+  const cancel = { ...start, id, action: 'cancel' };
+  library.apply('a', randomUUID(), { kind: 'delete', input: { tweetId: '100' }, base: library.version('a', '100')! });
+  await expect(imageSend(cancel, other.token)).rejects.toThrow('409');
+  expect(await imageSend(cancel)).toEqual({ cancelled: true });
+});
+
+it('本人のアイコン変更で旧版を無効化し、読み取り登録には変更させない', async () => {
+  const profile = { action: 'profile', imageApi: 1 };
+  const key = 'https://pbs.twimg.com/profile_images/sample.jpg';
+  const read = await register('read');
+  await expect(imageSend({ ...profile, key }, read.token)).rejects.toThrow('403');
+  expect((await imageSend(profile)).profile).toBeNull();
+  const result = await imageSend({ ...profile, key });
+  const ref = { ...result.profile, tweet: '', revision: 1 };
+  await imageTransfer(imageSend, ref, sample)();
+  expect(await sha256(await imageTransfer(body => imageSend(body, read.token), ref)())).toBe(await sha256(sample));
+  await imageSend({ ...profile, key: key + '2' });
+  await expect(imageTransfer(imageSend, ref)()).rejects.toThrow('409');
+});
+
 it('逆順・重複を許し、区間の改変・欠落・範囲外を拒否し、確定結果を再取得する', async () => {
   const start = await uploadStart();
   const { id, chunk } = await imageSend(start);

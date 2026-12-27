@@ -1,4 +1,6 @@
 import { render } from 'preact';
+import { Images } from './Images';
+import { imageScope, supplementPage } from './imageCache';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { ancestors, folderDepth, leafMemberFolders } from '../../src/shared/folderRules';
 import { INBOX_ID, type Folder } from '../../src/shared/libraryModels';
@@ -14,10 +16,11 @@ function path(folders: Folder[], folder: Folder) {
   return [...ancestors(folders, folder.id), folder].map(f => f.name).join(' / ');
 }
 
-function Card({ post, page, update, remove }: {
+function Card({ post, page, update, remove, offline }: {
   remove: () => void;
   post: Post;
-  page: Page;
+  page: Page & { binding: string };
+  offline: boolean;
   update: (ids: string[]) => void;
 }) {
   const [edit, setEdit] = useState(false);
@@ -27,6 +30,11 @@ function Card({ post, page, update, remove }: {
     <strong>{snapshot.author}</strong> <small>{snapshot.handle}</small>
     <p>{snapshot.text}</p>
     {snapshot.quote && <blockquote>{snapshot.quote.text}</blockquote>}
+    {beta && <Images
+      page={page}
+      post={post}
+      offline={offline}
+    />}
     <div class="row">
       <small>{members.map(f => path(page.folders, f)).join(' · ') || t('inboxName')}</small>
       {page.scopes.includes('delete') && <button onClick={() => {
@@ -107,6 +115,9 @@ function Manager() {
   const [filters, setFilters] = useState({ query: '', folder: '', offset: 0 });
   const [notice, setNotice] = useState('');
   const [revision, setRevision] = useState(0);
+  const [cacheEnabled, setCacheEnabled] = useState(false);
+  const batch = useRef<AbortController>();
+  const [progress, setProgress] = useState('');
   const { query, folder, offset } = filters;
 
   async function load(
@@ -115,7 +126,7 @@ function Manager() {
     success = '',
     refreshOnly = false,
   ) {
-    if (loading.current) return;
+    if (loading.current || batch.current) return;
     loading.current = true;
     setBusy(true);
     if (!refreshOnly) setNotice('');
@@ -155,12 +166,21 @@ function Manager() {
   }
 
   useEffect(() => {
-    if (beta) void getSettings().then(s => setAuto(s.autoCollect.enabled));
+    if (beta) void getSettings().then(s => {
+      setAuto(s.autoCollect.enabled);
+      setCacheEnabled(s.imageCache.enabled);
+    });
     void load();
     // 別画面で登録先を変えた場合、以前の一覧から書き込ませない。
     const changed = () => location.reload();
     chrome.storage.session.onChanged.addListener(changed);
-    return () => chrome.storage.session.onChanged.removeListener(changed);
+    const stop = () => batch.current?.abort();
+    window.addEventListener('pagehide', stop);
+    return () => {
+      stop();
+      window.removeEventListener('pagehide', stop);
+      chrome.storage.session.onChanged.removeListener(changed);
+    };
   }, []);
 
   useEffect(() => {
@@ -193,6 +213,28 @@ function Manager() {
     else setNotice(t('saveCurrentFail'));
   }
 
+  async function supplement() {
+    if (!page || loading.current || batch.current) return;
+    const controller = new AbortController();
+    batch.current = controller;
+    setProgress('…');
+    setNotice('');
+    try {
+      const session = await current();
+      if (!session || registrationBinding(session) !== page.binding || !session.scopes?.includes('save')) {
+        throw new Error('403');
+      }
+      const scope = await imageScope(session.endpoint ?? '', page);
+      setNotice(await supplementPage(connection(session), scope, page, controller.signal, setProgress));
+    } catch (error) {
+      if (!controller.signal.aborted) setNotice(t('mcpStatusError', String(error)));
+    } finally {
+      batch.current = undefined;
+      setProgress('');
+      setRevision(value => value + 1);
+    }
+  }
+
   function capture() {
     // タブの応答を待つ間も操作をロックして、連打で別の操作 ID を発行しない。
     return load({ query: '', folder: '', offset: 0 }, async () => {
@@ -202,7 +244,13 @@ function Manager() {
         setNotice(post ? t('saveCurrentWrongAccount', post.handle) : t('saveCurrentFail'));
         return false;
       }
-      return { add: { operation: crypto.randomUUID(), kind: 'save', input: post, base: null } };
+      const { profileAvatar, ...input } = post;
+      if (typeof profileAvatar === 'string' && page?.scopes.includes('save')) {
+        const session = await current();
+        if (!session || registrationBinding(session) !== page.binding) throw new Error('409');
+        await connection(session).profile(profileAvatar).catch(() => {});
+      }
+      return { add: { operation: crypto.randomUUID(), kind: 'save', input, base: null } };
     });
   }
 
@@ -214,13 +262,26 @@ function Manager() {
         <button onClick={() => void load()} disabled={busy}>↻</button>
       </div>
       <div class="row">
-        {page && <strong>@{page.handle}</strong>}
+        {page && <strong>
+          {beta && <Images
+            page={page}
+            offline={!!replica?.offline}
+            key={revision}
+          />}
+          @{page.handle}
+        </strong>}
         <a href="manager.html" target="_blank" rel="noopener">{t('openManager')}</a>
       </div>
     </header>
     <output aria-live="polite">{busy ? '…' : error || notice}</output>
     {replica?.offline && <output>{t('serverOffline')}</output>}
-    {page && <fieldset disabled={busy}>
+    {progress && <div class="row">
+      <span role="status">{progress}</span>
+      <button onClick={() => batch.current?.abort()}>{t('cacheBulkStop')}</button>
+    </div>}
+    {page && <fieldset disabled={busy || !!progress}>
+      {cacheEnabled && !replica?.offline && page.scopes.includes('save') &&
+        <button onClick={() => void supplement()}>{t('cacheBulk')}</button>}
       {replica && <Queue replica={replica} resolve={change => void load(filters, async () => change)} />}
       {page.scopes.includes('save') &&
         <button class="primary capture" onClick={() => void capture()}>{t('saveCurrentPost')}</button>}
@@ -271,6 +332,7 @@ function Manager() {
       {page.posts.length === 0 && <p>{t('empty')}</p>}
       {page.posts.map(post => <Card
         key={revision + ':' + post.tweetId}
+        offline={!!replica?.offline}
         page={page}
         post={post}
         remove={() => void load(filters, async () => ({ add: {

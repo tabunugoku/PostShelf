@@ -413,13 +413,31 @@ export function connection(session: Session) {
       throw error;
     }
   }
+  async function imageCall(body: object) {
+    const result = await send('images', { ...body, ...identity, imageApi: 1 });
+    await check();
+    return result;
+  }
   return {
-    image(target: Parameters<typeof imageTransfer>[1], source?: Blob) {
+    check,
+    async profile(key?: string) {
+      const result = await imageCall({ action: 'profile', ...(key && { key }) });
+      if (key && beta) {
+        const updates = channel(initial);
+        updates.postMessage(null);
+        updates.close();
+      }
+      return result.profile;
+    },
+    async missing(target: Parameters<typeof imageTransfer>[1]) {
+      return (await imageCall({ ...target, upload: false, action: 'lookup' })).available === false;
+    },
+    image(target: Parameters<typeof imageTransfer>[1], source?: Blob, signal?: AbortSignal) {
       const resume = imageTransfer(async body => {
         const result = await send('images', { ...body, ...identity });
         await check();
         return result;
-      }, target, source);
+      }, target, source, signal);
       return async () => {
         if ((await readTotals(initial, check)).imageApi !== 1) throw new Error('409');
         const blob = await resume();

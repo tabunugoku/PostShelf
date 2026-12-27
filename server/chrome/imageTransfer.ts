@@ -15,11 +15,13 @@ function encode(data: Uint8Array) {
 }
 
 /** 同じ関数を再実行すると、検査済みの区間を再利用し、完成した画像だけを返す。 */
-export function imageTransfer(send: Request, target: Target, source?: Blob) {
+export function imageTransfer(send: Request, target: Target, source?: Blob, signal?: AbortSignal) {
   const binding = { ...target, upload: !!source, imageApi: 1 };
   const received = new Map<number, Blob>();
   let previous: unknown;
-  return async () => {
+  let cancel: (() => Promise<unknown>) | undefined;
+  async function run() {
+    signal?.throwIfAborted();
     if (source) {
       valid(source.size > 0 && source.size <= 32 * 1024 * 1024);
       valid(rasterType(new Uint8Array(await source.slice(0, 16).arrayBuffer())));
@@ -33,11 +35,14 @@ export function imageTransfer(send: Request, target: Target, source?: Blob) {
     if (previous !== id) received.clear();
     previous = id;
     const request = (action: string, data?: object) => send({ ...binding, ...input, id, action, ...data });
+    cancel = () => request('cancel');
+    signal?.throwIfAborted();
     const status = await request('status');
     valid(Array.isArray(status.parts) && typeof status.done === 'boolean');
     if (source && status.done) return source;
     const parts: Blob[] = [];
     for (let part = 0; part * chunk < bytes; part++) {
+      signal?.throwIfAborted();
       const offset = part * chunk;
       if (source) {
         if (status.parts.includes(part)) continue;
@@ -63,8 +68,23 @@ export function imageTransfer(send: Request, target: Target, source?: Blob) {
       received.clear();
       throw new Error('INVALID_IMAGE_TRANSFER');
     }
+    signal?.throwIfAborted();
     valid((await request('finish')).done === true);
     received.clear();
     return blob.slice(0, bytes, type);
+  }
+  return async () => {
+    cancel = undefined;
+    try {
+      return await run();
+    } catch (error) {
+      // 表示用の転送は再試行する関数を画面に保持しない。明示的に再開する呼び出しは予約を残す。
+      if (signal) await release();
+      throw error;
+    }
   };
+
+  async function release() {
+    await cancel?.().catch(() => {});
+  }
 }

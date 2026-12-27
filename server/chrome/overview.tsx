@@ -8,9 +8,10 @@ import { ALL_FOLDER_ID, INBOX_ID, displayName, userFoldersOf, type Folder } from
 import { ARCHIVE_ID, RECENT_ID, countFolder, countFolders, queryBookmarks } from '../../src/shared/query';
 import { getSettings } from '../../src/shared/settings';
 import { applyLanguage, setDocumentLang, t } from '../../src/shared/strings';
-import { connection, current, observeLibrary, serverName, type Page } from './session';
+import { connection, current, observeLibrary, registrationBinding, serverName, type Page } from './session';
+import { Images } from './Images';
 
-type Snapshot = { page: Page; offline: boolean; ancestors: boolean };
+type Snapshot = { page: Page & { binding: string }; offline: boolean; ancestors: boolean };
 
 function Library({ page, offline, ancestors }: Snapshot) {
   const { posts, folders, handle } = page;
@@ -53,7 +54,7 @@ function Library({ page, offline, ancestors }: Snapshot) {
 
   return <div class="app layout-wide surface-tab">
     <aside class="side">
-      <strong class="fr">@{handle}</strong>
+      <strong class="fr"><Images page={page} offline={offline} />@{handle}</strong>
       <div class="sec">{t('smartViews')}</div>
       {smart.map(f => row(f))}
       <div class="sec">{t('foldersSection')}</div>
@@ -89,6 +90,11 @@ function Library({ page, offline, ancestors }: Snapshot) {
       <div class="rows view-list" role="list">
         {shown.slice(0, limit).map(b =>
           <div key={b.tweetId} class="mini" role="listitem" data-row={b.tweetId} title={b.snapshot.text}>
+            <Images
+              page={page}
+              post={b as Page['posts'][number]}
+              offline={offline}
+            />
             <ListContents
               b={b}
               folders={folders}
@@ -133,7 +139,7 @@ function Overview() {
         });
         if (stopped) return;
         previous = page;
-        setData({ page, offline, ancestors: settings.showInAncestors });
+        setData({ page: { ...page, binding: registrationBinding(session) }, offline, ancestors: settings.showInAncestors });
         setError('');
       } catch (err) {
         if (stopped) return;
