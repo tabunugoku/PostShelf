@@ -94,7 +94,8 @@ export async function makeParityBackup() {
   return backup();
 }
 
-function views(data: ExportData) {
+/** 更新と復元で共通の検索・並び順・所属を照合する。 */
+export function parityViews(data: ExportData) {
   const posts = data.bookmarks.filter(b => b.accountId === 'sample_a');
   const ids = (folderId = 'all', search = '', sort: SortKey = 'savedDesc') =>
     queryBookmarks(posts, { folderId, search, sort, now }).map(b => b.tweetId);
@@ -122,8 +123,8 @@ export async function observeParity(file: Blob) {
   await removeBookmarkOf('sample_a', '102');
   const final = await exportData();
   return {
-    restored, settings: { language, showXSidebar, syncNative, mcpBridge }, views: views(restored),
-    afterEnrichment: views(enriched),
+    restored, settings: { language, showXSidebar, syncNative, mcpBridge }, views: parityViews(restored),
+    afterEnrichment: parityViews(enriched),
     sameId: enriched.bookmarks.filter(b => b.tweetId === '102'),
     remaining: final.bookmarks.map(b => [b.accountId, b.tweetId]),
     images: { missing: initial.missing, before, sharedRemaining, lastRemoved: await refs() },

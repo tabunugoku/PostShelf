@@ -30,12 +30,22 @@ node reports/migrate.mjs preview reports/parity/library.postshelf reports/parity
 
 1. [採取スクリプト](../scripts/parity-reference.mjs)はローカルのタグが `c7a4bce` を指すことを確認し、
    一時ディレクトリにタグ版を展開する。作業ブランチは切り替えない。
-   `reports/parity/` の `library.postshelf` と `reference.json` を再生成し、追跡中の期待値とは読み取りだけで照合する。
+   `reports/parity/` の `library.postshelf`、`reference.json`、更新前の `update.json` を再生成し、追跡中の期待値とは読み取りだけで照合する。
 2. [通常の自動試験](../test/parity-library.test.ts)はタグのない CI でも動く。開発版で同じ入力から作ったバックアップを
    空の環境へ復元し、期待値と比較する。開発版の移行前検査でもアカウント別件数を照合する。
    R01 では SQLite への移行を確定後、101、102、103 の順に削除し、再出力ごとに画像参照と原本の保全を確認する。
 3. 最後の2コマンドでは、タグ版が出力したファイルを直接検査する。画像は PNG と GIF が各1件。
    アイコン1件は URL だけを残しており、未収録数 `missing` は 1 が正しい。
+
+P03 の[更新試験](../test/local-update.test.ts)は、タグ版の chrome.storage.local と IndexedDB の
+[保存状態](../test/fixtures/parity-update.json)を直接用意する。復元と違い、端末の X 連動と MCP の設定も引き継ぐ。
+新規・更新時に任意権限がない状態で、権限要求、Native Messaging 接続、fetch、WebSocket 呼び出しがないことを確認する。
+[配布検査](../scripts/dist-check.mjs)では static と dist の拡張 ID・必須と任意の権限、検査側の通信許可先をタグ版と比較する。
+コンテンツスクリプトの設定、外部接続、Web に公開するリソース、CSP も比較する。
+6D-0 で許可範囲を変える場合は、所有者が承認した差分と試験 ID を記録し、検査側で承認分のみを許す。
+タグ版の期待値は固定する。採取項目を増やすときは上記の手順で再生成し、既存の値が変わらないことを確認する。
+配布物の静的検査とモックでの起動試験では、動的な通信先の全経路や Chrome 本体の権限確認までは保証できない。
+実機での確認は [手動試験](MANUAL_TEST.md#server-tests) に残す。Server 試用版は対象外。
 
 | 対象 | 初期状態と比較する結果 |
 |---|---|
@@ -58,7 +68,7 @@ node reports/migrate.mjs preview reports/parity/library.postshelf reports/parity
 
 | 機能 ID | v2.2.2 から維持する操作・照合点 | Server 差分 | 担当 |
 |---|---|---|---|
-| UP-01 | 同じ拡張 ID で更新。既存アカウント、スキーマ 3、設定と画像を保つ | 要比較 | P03 |
+| UP-01 | 同じ拡張 ID で更新。既存アカウント、スキーマ 3、設定と画像を保つ | 要比較（通常版の自動試験済み。統合版は未確認） | P03 |
 | UP-02 | Server を選ばない場合、Node.js 不要。接続・権限要求を増やさない | 要比較 | 6D-0 |
 | UP-03 | 初回案内、設定内検索、言語の自動選択と手動変更、8 言語の代替表示 | 未接続 | 6C-1 |
 | UP-04 | 任意の更新確認。既定オフ、管理画面とパネルで24時間に1回まで、popup は前回結果だけ | 未接続 | 6C-1 |

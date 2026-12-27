@@ -1,0 +1,355 @@
+{
+  "id": "aglgbnegdnodlmbmlfmaagjkneokagnc",
+  "permissions": {
+    "permissions": [
+      "storage",
+      "unlimitedStorage",
+      "sidePanel"
+    ],
+    "optional_permissions": [
+      "nativeMessaging"
+    ],
+    "host_permissions": [
+      "https://x.com/*",
+      "https://twitter.com/*"
+    ],
+    "optional_host_permissions": [
+      "https://pbs.twimg.com/*"
+    ]
+  },
+  "exposure": {
+    "content_scripts": [
+      {
+        "matches": [
+          "https://x.com/*",
+          "https://twitter.com/*"
+        ],
+        "js": [
+          "content.js"
+        ],
+        "run_at": "document_idle"
+      }
+    ],
+    "externally_connectable": null,
+    "web_accessible_resources": [
+      {
+        "resources": [
+          "icons/keyline.css",
+          "overlay.html"
+        ],
+        "matches": [
+          "https://x.com/*",
+          "https://twitter.com/*"
+        ]
+      }
+    ],
+    "content_security_policy": null
+  },
+  "hosts": [
+    "x.com",
+    "twitter.com",
+    "pbs.twimg.com"
+  ],
+  "urls": [
+    "https://api.github.com/repos/tabunugoku/PostShelf/releases/latest"
+  ],
+  "local": {
+    "schemaVersion": 3,
+    "folderIdsRepaired": true,
+    "bm:sample_a:101": {
+      "accountId": "sample_a",
+      "tweetId": "101",
+      "folderIds": [
+        "leaf",
+        "other",
+        "root",
+        "child"
+      ],
+      "savedAt": 1736380800000,
+      "snapshot": {
+        "author": "星の観測係",
+        "handle": "@sample_star",
+        "text": "ＡＢＣ 星図",
+        "url": "https://x.com/sample_star/status/101",
+        "media": [
+          "https://pbs.twimg.com/media/sample_shared.png"
+        ],
+        "avatar": "https://pbs.twimg.com/profile_images/1/sample.png",
+        "hasLink": true,
+        "createdAt": "2024-12-01T00:00:00Z",
+        "segments": [
+          {
+            "t": "text",
+            "v": "ＡＢＣ "
+          },
+          {
+            "t": "link",
+            "v": "星図",
+            "href": "https://example.invalid/map"
+          }
+        ],
+        "quote": {
+          "author": "月の観測係",
+          "handle": "@sample_moon",
+          "text": "引用だけの語",
+          "media": [
+            "https://pbs.twimg.com/media/sample_shared.png"
+          ],
+          "createdAt": "2024-11-30T00:00:00Z",
+          "url": "https://x.com/sample_moon/status/200",
+          "translated": true
+        }
+      }
+    },
+    "bm:sample_a:102": {
+      "accountId": "sample_a",
+      "tweetId": "102",
+      "folderIds": [
+        "inbox"
+      ],
+      "savedAt": 1735862400000,
+      "snapshot": {
+        "author": "星の観測係",
+        "handle": "@sample_star",
+        "text": "観測メモの冒頭",
+        "url": "https://x.com/sample_star/status/102",
+        "media": [
+          "https://pbs.twimg.com/media/sample_shared.png"
+        ],
+        "createdAt": "2025-01-02T00:00:00Z",
+        "segments": [
+          {
+            "t": "text",
+            "v": "観測メモの冒頭"
+          }
+        ],
+        "truncated": true
+      }
+    },
+    "bm:sample_a:103": {
+      "accountId": "sample_a",
+      "tweetId": "103",
+      "folderIds": [
+        "root"
+      ],
+      "savedAt": 1735776000000,
+      "snapshot": {
+        "author": "星の観測係",
+        "handle": "@sample_star",
+        "text": "記録 103",
+        "url": "https://x.com/sample_star/status/103",
+        "media": [],
+        "videoPoster": "https://pbs.twimg.com/ext_tw_video_thumb/103/sample.gif",
+        "hasVideo": true
+      }
+    },
+    "bm:sample_a:104": {
+      "accountId": "sample_a",
+      "tweetId": "104",
+      "folderIds": [],
+      "savedAt": 1736294400000,
+      "snapshot": {
+        "author": "星の観測係",
+        "handle": "@sample_star",
+        "text": "記録 104",
+        "url": "https://x.com/sample_star/status/104",
+        "media": []
+      },
+      "archived": true,
+      "archivedAt": 1736467200000
+    },
+    "bm:sample_b:102": {
+      "accountId": "sample_b",
+      "tweetId": "102",
+      "folderIds": [
+        "b"
+      ],
+      "savedAt": 1736208000000,
+      "snapshot": {
+        "author": "星の観測係",
+        "handle": "@sample_star",
+        "text": "記録 102",
+        "url": "https://x.com/sample_star/status/102",
+        "media": []
+      }
+    },
+    "bm:unknown:105": {
+      "accountId": "unknown",
+      "tweetId": "105",
+      "folderIds": [
+        "inbox"
+      ],
+      "savedAt": 1736121600000,
+      "snapshot": {
+        "author": "星の観測係",
+        "handle": "@sample_star",
+        "text": "観測メモの冒頭。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。観測終了",
+        "url": "https://x.com/sample_star/status/105",
+        "media": []
+      }
+    },
+    "folders": [
+      {
+        "id": "root",
+        "name": "観測",
+        "icon": "ti-star",
+        "order": 0,
+        "accountId": "sample_a",
+        "color": "#E24B4A"
+      },
+      {
+        "id": "child",
+        "name": "冬",
+        "icon": "ti-folder",
+        "order": 0,
+        "parentId": "root",
+        "accountId": "sample_a"
+      },
+      {
+        "id": "leaf",
+        "name": "夜",
+        "icon": "ti-book",
+        "order": 0,
+        "parentId": "child",
+        "accountId": "sample_a"
+      },
+      {
+        "id": "other",
+        "name": "資料",
+        "icon": "ti-code",
+        "order": 1,
+        "accountId": "sample_a"
+      },
+      {
+        "id": "b",
+        "name": "資料",
+        "icon": "ti-heart",
+        "order": 0,
+        "accountId": "sample_b"
+      },
+      {
+        "id": "inbox",
+        "name": "",
+        "icon": "ti-star",
+        "order": 2,
+        "accountId": "sample_a"
+      },
+      {
+        "id": "inbox",
+        "name": "",
+        "icon": "ti-star",
+        "order": 0,
+        "accountId": "unknown"
+      }
+    ],
+    "accounts": {
+      "sample_a": {
+        "id": "sample_a",
+        "handle": "sample_a",
+        "lastSeenAt": 1736467200000
+      },
+      "sample_b": {
+        "id": "sample_b",
+        "handle": "sample_b",
+        "lastSeenAt": 1736467200000
+      }
+    },
+    "settings": {
+      "showXSidebar": true,
+      "language": "ja",
+      "syncNative": true,
+      "buttonMode": "separate",
+      "actionMode": "popup",
+      "managerMode": "tab",
+      "lastFolderId": "all",
+      "viewMode": "post",
+      "sortKey": "savedDesc",
+      "viewAccount": "",
+      "imageCache": {
+        "enabled": false,
+        "backend": "idb",
+        "maxBytes": 1073741824,
+        "quality": "large",
+        "onFull": "evict"
+      },
+      "autoCollect": {
+        "enabled": true,
+        "speed": "slow",
+        "cap": 300,
+        "countdown": true,
+        "offers": {}
+      },
+      "fullText": true,
+      "fullTextSpeed": "slow",
+      "fullTextTabs": 1,
+      "triageMulti": false,
+      "triageKeyMode": "auto",
+      "triageKeyFolders": [],
+      "folderTreeCollapsed": [],
+      "showInAncestors": true,
+      "sidebarWidth": 240,
+      "recentFolderIds": [],
+      "updateCheck": false,
+      "mcpBridge": true,
+      "mcpAllowWrite": false,
+      "mcpAllowArchive": false,
+      "mcpTailscale": false,
+      "mcpPort": 17322
+    },
+    "mcpSettings": {
+      "mcpBridge": true,
+      "mcpAllowWrite": false,
+      "mcpAllowArchive": false,
+      "mcpTailscale": false,
+      "mcpPort": 17322
+    }
+  },
+  "images": {
+    "name": "postshelf-images",
+    "version": 1,
+    "stores": {
+      "blobs": [
+        [
+          "101/1",
+          {
+            "buf": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            "type": "image/png"
+          }
+        ],
+        [
+          "103/video-thumb",
+          {
+            "buf": "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+            "type": "image/gif"
+          }
+        ]
+      ],
+      "dirmeta": [],
+      "handles": [],
+      "meta": [
+        [
+          "101/1",
+          {
+            "tweetId": "101",
+            "name": "1",
+            "size": 68,
+            "type": "image/png",
+            "savedAt": 1736467200000,
+            "postSavedAt": 1736467200000
+          }
+        ],
+        [
+          "103/video-thumb",
+          {
+            "tweetId": "103",
+            "name": "video-thumb",
+            "size": 34,
+            "type": "image/gif",
+            "savedAt": 1736467200000,
+            "postSavedAt": 1736467200000
+          }
+        ]
+      ]
+    }
+  }
+}
