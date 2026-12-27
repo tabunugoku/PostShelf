@@ -29,9 +29,7 @@ import { extensionIdFromKey } from '../scripts/lib.mjs';
 
 // 通常の書き出しでは落ちる端末設定、画像のキーとメタデータも更新前の形で残す。
 async function captureUpdate() {
-  const manifest = readJson('static/manifest.json');
-  const { key, permissions, optional_permissions, host_permissions, optional_host_permissions } = manifest;
-  const exposure = ['content_scripts', 'externally_connectable', 'web_accessible_resources', 'content_security_policy'];
+  const { key, version, ...manifest } = readJson('static/manifest.json');
   const db = await openDb();
   const stores = {};
   const read = request => new Promise((resolve, reject) => {
@@ -46,8 +44,7 @@ async function captureUpdate() {
   db.close();
   const update = {
     id: extensionIdFromKey(key),
-    permissions: { permissions, optional_permissions, host_permissions, optional_host_permissions },
-    exposure: Object.fromEntries(exposure.map(name => [name, manifest[name] ?? null])),
+    manifest,
     hosts: ALLOWED_NETWORK_HOSTS, urls: ALLOWED_NETWORK_URLS,
     local: await chrome.storage.local.get(null),
     images: { name: db.name, version: db.version, stores },

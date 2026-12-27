@@ -27,13 +27,10 @@ function checkLocalUpdate() {
   const errors = [];
   for (const [dir, item] of Object.entries({ static: manifest, dist: distManifest })) {
     if (!item.key || extensionIdFromKey(item.key) !== previous.id) errors.push(dir + ': 拡張 ID が変更された');
-    for (const [name, value] of Object.entries(previous.exposure)) {
-      if (!isDeepStrictEqual(item[name] ?? null, value)) errors.push(dir + ': ' + name);
-    }
-    for (const [name, values] of Object.entries(previous.permissions)) {
-      if (!Array.isArray(item[name]) || !isDeepStrictEqual([...item[name]].sort(), [...values].sort())) {
-        errors.push(dir + ': ' + name);
-      }
+    // 未知の入口の追加も検出する。版は package.json、公開鍵は拡張 ID で別途検査する。
+    for (const name of new Set([...Object.keys(previous.manifest), ...Object.keys(item)])) {
+      if (name === 'version' || name === 'key') continue;
+      if (!isDeepStrictEqual(item[name], previous.manifest[name])) errors.push(dir + ': ' + name);
     }
   }
   if (!isDeepStrictEqual(ALLOWED_NETWORK_HOSTS, previous.hosts)) errors.push('通信先ホストの変更');

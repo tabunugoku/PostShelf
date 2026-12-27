@@ -1,13 +1,13 @@
 {
   "id": "aglgbnegdnodlmbmlfmaagjkneokagnc",
-  "permissions": {
+  "manifest": {
+    "manifest_version": 3,
+    "name": "__MSG_extName__",
+    "description": "__MSG_extDescription__",
     "permissions": [
       "storage",
       "unlimitedStorage",
       "sidePanel"
-    ],
-    "optional_permissions": [
-      "nativeMessaging"
     ],
     "host_permissions": [
       "https://x.com/*",
@@ -15,9 +15,13 @@
     ],
     "optional_host_permissions": [
       "https://pbs.twimg.com/*"
-    ]
-  },
-  "exposure": {
+    ],
+    "optional_permissions": [
+      "nativeMessaging"
+    ],
+    "background": {
+      "service_worker": "background.js"
+    },
     "content_scripts": [
       {
         "matches": [
@@ -30,7 +34,15 @@
         "run_at": "document_idle"
       }
     ],
-    "externally_connectable": null,
+    "action": {
+      "default_title": "__MSG_extActionTitle__",
+      "default_popup": "popup.html",
+      "default_icon": {
+        "16": "brand/icon-16.png",
+        "32": "brand/icon-32.png",
+        "48": "brand/icon-48.png"
+      }
+    },
     "web_accessible_resources": [
       {
         "resources": [
@@ -43,7 +55,17 @@
         ]
       }
     ],
-    "content_security_policy": null
+    "default_locale": "en",
+    "side_panel": {
+      "default_path": "sidepanel.html"
+    },
+    "minimum_chrome_version": "130",
+    "icons": {
+      "16": "brand/icon-16.png",
+      "32": "brand/icon-32.png",
+      "48": "brand/icon-48.png",
+      "128": "brand/icon-128.png"
+    }
   },
   "hosts": [
     "x.com",

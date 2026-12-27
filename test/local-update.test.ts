@@ -56,6 +56,11 @@ it('通常版の更新後もスキーマ 3、端末設定、検索結果と画�
   expect(await getSettings()).toMatchObject(previous.local.settings);
   expect(data).toEqual(previous.local);
 
+  await expectImages();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+async function expectImages() {
   const cache = new IdbStore();
   const { meta, blobs } = previous.images.stores;
   expect(await cache.list()).toEqual(meta.map(([, value]: [string, unknown]) => value));
@@ -65,12 +70,14 @@ it('通常版の更新後もスキーマ 3、端末設定、検索結果と画�
     expect(blob?.type).toBe(value.type);
     expect(Buffer.from(await blob!.arrayBuffer()).toString('base64')).toBe(value.buf);
   }
-  expect(fetch).not.toHaveBeenCalled();
-});
+}
 
 it.each([false, true])('未登録の通常版で起動と更新が権限や通信を要求しない（更新前データあり %s）', async (existing) => {
   const data = installChromeMock();
-  if (existing) Object.assign(data, structuredClone(previous.local));
+  if (existing) {
+    Object.assign(data, structuredClone(previous.local));
+    await seedImages();
+  }
   const panel = installPanelMock();
   const request = vi.fn().mockResolvedValue(false);
   Object.assign(chrome, { permissions: { contains: vi.fn().mockResolvedValue(false), request } });
@@ -89,7 +96,10 @@ it.each([false, true])('未登録の通常版で起動と更新が権限や通�
   expect(migration).toHaveBeenCalled();
   await Promise.all(migration.mock.results.map(result => result.value));
   await vi.waitFor(() => expect(panel.behavior.length).toBeGreaterThan(0));
-  if (existing) expect(data).toEqual(previous.local);
+  if (existing) {
+    expect(data).toEqual(previous.local);
+    await expectImages();
+  }
   expect(request).not.toHaveBeenCalled();
   expect(chrome.runtime.connectNative).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
