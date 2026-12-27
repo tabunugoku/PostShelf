@@ -1,6 +1,8 @@
 import { cached, pendingCount, synchronize, type Change } from './sync';
 import { frozenLibrary } from '../../src/shared/storage';
-import { assertLibraryMode, assertLibraryTarget, type LibraryMode } from '../../src/shared/libraryAccess';
+import {
+  assertLibraryMode, assertLibraryTarget, browserWrites, type LibraryMode, supportsWrite,
+} from '../../src/shared/libraryAccess';
 import { libraryProof } from '../proof';
 import type { Bookmark, Folder } from '../../src/shared/libraryModels';
 import { destination } from '../src/destination.mjs';
@@ -51,6 +53,7 @@ export type Page = {
   handle: string;
   scopes: string[];
   api: number;
+  writes?: unknown;
   folders: Folder[];
   posts: (Bookmark & { version: { generation: string; revision: number } })[];
   more: boolean;
@@ -402,8 +405,8 @@ export function connection(session: Session) {
       return synchronize({
         identity, endpoint, check, granted: initial.scopes,
         pull: (after, key) => send('changes', { ...identity, after, key }),
-        push: ({ operation, kind, input, base }) =>
-          send('operations', { ...identity, durable: true, operation, kind, input, base }),
+        push: ({ operation, kind, input, base }, writeApi) =>
+          send('operations', { ...identity, durable: true, operation, kind, input, base, writeApi }),
       }, filters, change);
     },
     async list(query: string, folder: string, offset: number): Promise<Page> {
@@ -418,7 +421,12 @@ export function connection(session: Session) {
       return { ...page, account };
     },
     async write(kind: 'save' | 'create' | 'classify', input: unknown, base: unknown = null) {
-      const fields = { account, serverId, epoch, operation: crypto.randomUUID(), kind, input, base };
+      // 同期を使わない端末では、投稿を取得せずに対応操作だけを確認する。
+      await check();
+      const { writes } = await readTotals(initial, check);
+      if (!supportsWrite(writes, kind)) throw new Error('409');
+      const writeApi = writes === undefined ? undefined : browserWrites.version;
+      const fields = { account, serverId, epoch, operation: crypto.randomUUID(), kind, input, base, writeApi };
       await check();
       try {
         await post(endpoint, 'operations', token, fields, check);
@@ -441,19 +449,24 @@ export async function mode() {
 // 件数が同じでも再登録後は再照合する。画面の表示データに資格情報を含めない。
 const confirmations = new WeakMap<object, Session>();
 
-/** 登録先を読み取り、確定時にも同じアカウントの件数を再確認する。 */
-export async function totals() {
-  const device = await current();
-  if (!device) throw new Error('401');
+async function readTotals(device: Session, check?: () => Promise<void>) {
   const { account, token, serverId, epoch, endpoint = loopback } = device;
-  const result = await post(endpoint, 'library', token, { account, totals: true });
+  const result = await post(endpoint, 'library', token, { account, totals: true }, check);
   await checkDevice(device);
   if (result.api !== 1 || result.serverId !== serverId || result.epoch !== epoch ||
       !validHandle(result.handle) || (device.handle && device.handle !== result.handle) ||
       ![result.posts, result.archived, result.folders].every(n => Number.isSafeInteger(n) && n >= 0)) {
     throw new Error('409');
   }
-  const { handle, posts, archived, folders } = result;
+  return result;
+}
+
+/** 登録先を読み取り、確定時にも同じアカウントの件数を再確認する。 */
+export async function totals() {
+  const device = await current();
+  if (!device) throw new Error('401');
+  const { account, serverId, epoch, endpoint = loopback } = device;
+  const { handle, posts, archived, folders } = await readTotals(device);
   const summary = {
     endpoint, serverId, epoch, account, handle: String(handle),
     posts: Number(posts), archived: Number(archived), folders: Number(folders),

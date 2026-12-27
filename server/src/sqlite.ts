@@ -149,8 +149,10 @@ function editPost(db: DatabaseSync, account: string, command: Extract<Operation,
 function classify(db: DatabaseSync, account: string, input: Pick<SavePost, 'tweetId' | 'folderIds'>) {
   const post = readPost(db, account, input.tweetId);
   if (!post || post.archived) throw new Error('STALE_POST');
-  // 所属だけを編集するときは、端末に渡していない本文や引用を既存レコードから引き継ぐ。
-  return save(db, account, { ...input, snapshot: post.snapshot });
+  // 所属の検査と祖先の補完だけを使い、端末が知らない投稿項目も残す。
+  const folders = readFolders(db, account);
+  const { folderIds } = preparePost(account, folders, post, { ...input, snapshot: post.snapshot });
+  return storePost(db, account, { ...post, folderIds }, folders);
 }
 
 // 端末で再シリアライズしても同じ要求になるように、配列の順は保ち、オブジェクトのキーだけを並べる。
@@ -300,7 +302,10 @@ export class SqliteLibrary {
           }
         }
         result = save(db, account, command.input);
-      } else result = editPost(db, account, command);
+      } else if (command.kind === 'add' || command.kind === 'remove' ||
+          command.kind === 'archive' || command.kind === 'unarchive') {
+        result = editPost(db, account, command);
+      } else throw new Error('INVALID_REQUEST');
       const target = 'tweetId' in result ? result.tweetId : result.id;
       const row = db.prepare('INSERT INTO operations(account, operation, kind, target, committed_at, request) VALUES (?, ?, ?, ?, ?, ?)')
         .run(account, operation, command.kind === 'create' ? 'create' : 'save', target, Date.now(), request);

@@ -1,5 +1,5 @@
 import type { Page } from './session';
-import { browserScope, type BrowserChange } from '../../src/shared/libraryAccess';
+import { browserScope, browserWrites, supportsWrite, type BrowserChange } from '../../src/shared/libraryAccess';
 import { leafMemberFolders } from '../../src/shared/folderRules';
 import { INBOX_ID } from '../../src/shared/libraryModels';
 
@@ -55,7 +55,7 @@ type Transport = {
   endpoint: string;
   check: () => Promise<void>;
   pull: (after: number | null, key: string | null) => Promise<Batch>;
-  push: (item: Pending) => Promise<void>;
+  push: (item: Pending, writeApi: number | undefined) => Promise<void>;
 };
 
 function request<T>(req: IDBRequest<T>) {
@@ -145,7 +145,9 @@ export async function synchronize(
       let meta: Meta | undefined = await request(read('state').get('meta'));
       // 同じ固定 ID に権限を狭めて再登録した直後は、旧キャッシュの権限を使わない。
       const allowed = (scopes: string[]) => scopes.filter(scope => !api.granted || api.granted.includes(scope));
+      if (meta && meta.api !== 1) throw new Error('409');
       if (meta) meta.scopes = allowed(meta.scopes);
+      const writeApi = () => meta?.writes === undefined ? undefined : browserWrites.version;
       let pending: Pending[] = await request(read('state').get('pending')) ?? [];
       // 登録の再確認から IDB の確定まで解除・再登録を待たせる。通信中は端末ロックを持たない。
       const guardedCommit = (changes: Parameters<typeof commit>[1]) => navigator.locks.request('device', async () => {
@@ -162,8 +164,10 @@ export async function synchronize(
             if (!input.tweetId || queued.has(input.tweetId)) continue;
             const prior = await get(input.tweetId);
             if (prior?.archived || (repair && !prior)) continue;
+            const kind = prior ? 'enrich' : 'save';
+            if (!supportsWrite(meta.writes, kind)) throw new Error('409');
             pending.push({
-              operation: crypto.randomUUID(), kind: prior ? 'enrich' : 'save',
+              operation: crypto.randomUUID(), kind,
               input, base: prior?.version ?? null, automatic: true,
             });
             queued.add(input.tweetId);
@@ -183,6 +187,7 @@ export async function synchronize(
             const existing = await get(id);
             if (existing) item = { ...item, kind: 'enrich', base: existing.version };
           }
+          if (!supportsWrite(meta?.writes, item.kind)) throw new Error('409');
           // 拒否応答が古くても、呼び出し元の操作に競合や失敗回数を書き戻さない。
           pending.push(structuredClone(item));
         }
@@ -212,7 +217,7 @@ export async function synchronize(
             throw new Error('409');
           }
           const next: Meta = { account, serverId, epoch, handle, cursor, key, scopes: allowed(scopes), api: version,
-            folders: folders ?? meta!.folders };
+            writes: batch.writes, folders: folders ?? meta!.folders };
           await guardedCommit((state, posts) => {
             if (!meta) posts.clear();
             for (const post of batch.posts) posts.put(post);
@@ -237,6 +242,8 @@ export async function synchronize(
         for (const item of [...pending]) {
           if (item.conflict) continue;
           await api.check();
+          // 片側更新中は未対応の操作を元の ID のまま保留する。
+          if (!supportsWrite(meta!.writes, item.kind)) continue;
           const scope = browserScope(item.kind);
           if (!scope || scope === 'read' || !meta!.scopes.includes(scope)) {
             item.conflict = true;
@@ -244,7 +251,7 @@ export async function synchronize(
             continue;
           }
           try {
-            await api.push(item);
+            await api.push(item, writeApi());
           } catch (error) {
             if (!rejected(error)) throw error;
             if (error.message !== '409') {
@@ -252,7 +259,7 @@ export async function synchronize(
               continue;
             }
             await pull();
-            if (item.conflict) continue;
+            if (item.conflict || !supportsWrite(meta!.writes, item.kind) || !meta!.scopes.includes(scope)) continue;
             const post = item.input.tweetId ? await get(item.input.tweetId) : undefined;
             if (post && !post.archived && item.kind === 'classify' &&
                 typeof item.base === 'object' && item.base?.generation === post.version.generation) {
@@ -273,7 +280,7 @@ export async function synchronize(
               await persist();
               try {
                 await api.check();
-                await api.push(merged);
+                await api.push(merged, writeApi());
               } catch (retry) {
                 if (!rejected(retry)) throw retry;
                 await defer(merged, retry);

@@ -63,12 +63,13 @@ it('同じ保存先・同じ件数でも再登録前の確認結果で切り替�
 it('送信中に保存先が変わったら旧応答を成功として扱わない', async () => {
   const api = await import('../server/chrome/session');
   local.get.mockResolvedValue({ serverMode: identity });
+  fetch.mockResolvedValueOnce(Response.json(totals));
   fetch.mockImplementationOnce(async () => {
     local.get.mockResolvedValue({ serverMode: 'pending' });
     return Response.json({});
   });
   await expect(api.connection(device).write('create', { name: '見本' })).rejects.toThrow('409');
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledTimes(2);
 });
 
 it('端末ロック待ちで登録が変わったら取得結果をキャッシュに書かない', async () => {

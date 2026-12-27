@@ -27,6 +27,27 @@ const browserScopes = {
 /** ブラウザが未送信一覧に保持できる操作。 */
 export type BrowserChange = Exclude<keyof typeof browserScopes, 'list'>;
 
+// 版指定のない beta.3 の操作は固定する。将来の権限表の追加で暗黙に広げない。
+const legacyOperations: readonly BrowserChange[] = ['save', 'enrich', 'restore', 'classify', 'create', 'delete'];
+
+/** ブラウザ API の書込形式。端末ごとの許可は別に検査する。 */
+export const browserWrites = { version: 1, operations: legacyOperations } as const;
+
+/** 旧端末からの版なし要求と、現行形式で明示した要求だけを受ける。 */
+export function acceptsWrite(version: unknown, action: string) {
+  if (version === undefined) return legacyOperations.some(kind => kind === action);
+  return version === browserWrites.version && browserWrites.operations.some(kind => kind === action);
+}
+
+/** 宣言の欠落だけを旧版とみなし、壊れた宣言や未対応の版では読み取りに限る。 */
+export function supportsWrite(writes: unknown, kind: BrowserChange) {
+  if (writes === undefined) return acceptsWrite(undefined, kind);
+  if (!writes || typeof writes !== 'object' || !('version' in writes) || !('operations' in writes)) return false;
+  const { version, operations } = writes;
+  return version === browserWrites.version && acceptsWrite(version, kind) && Array.isArray(operations) &&
+    operations.every(name => typeof name === 'string' && name.length > 0) && operations.includes(kind);
+}
+
 /** 未知の操作とプロトタイプのプロパティはどの権限でも許可しない。 */
 export function browserScope(action: string) {
   return Object.hasOwn(browserScopes, action) ? browserScopes[action as keyof typeof browserScopes] : undefined;

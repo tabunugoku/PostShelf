@@ -1,5 +1,5 @@
 import type { Devices } from './devices';
-import { browserScope } from '../../src/shared/libraryAccess.ts';
+import { acceptsWrite, browserScope, browserWrites } from '../../src/shared/libraryAccess.ts';
 import type { SqliteLibrary } from './sqlite';
 
 type Fields = Record<string, unknown>;
@@ -114,19 +114,22 @@ export function libraryRequest(
         valid(key === null || (after !== null && typeof key === 'string' && /^[0-9]{1,20}$/.test(key)));
         const page = library.sync(account, handle, after, key);
         if (page.serverId !== fields.serverId || page.epoch !== fields.epoch) return { status: 409 };
-        return { status: 200, body: { ...page, scopes: scopes.split(',') } };
+        return { status: 200, body: { ...page, scopes: scopes.split(','), writes: browserWrites } };
       }
       if (read) {
         if (fields.totals === true) {
           shape(fields, 'account totals');
-          return { status: 200, body: { ...library.totals(account, handle), handle } };
+          return { status: 200, body: { ...library.totals(account, handle), handle, writes: browserWrites } };
         }
         shape(fields, 'account query folder offset');
         const { offset } = fields;
         valid(typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0);
         const page = library.page(account, handle, text(fields.query, 200, true), text(fields.folder, 128, true), offset);
-        return { status: 200, body: { ...page, handle, scopes: scopes.split(',') } };
+        return { status: 200, body: { ...page, handle, scopes: scopes.split(','), writes: browserWrites } };
       }
+      // 同じ操作の再送が片側更新をまたいでも照合できるようにする。
+      valid(acceptsWrite(fields.writeApi, action));
+      delete fields.writeApi;
       const durable = fields.durable === true;
       if (durable) {
         valid(typeof fields.operation === 'string' &&
