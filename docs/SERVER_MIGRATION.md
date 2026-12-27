@@ -144,7 +144,8 @@ node reports/migrate.mjs preview OUTPUT PARENT
 ### 新規 DB または SQLite 単体の復元先の場合
 
 DIR は `library.sqlite` がある所有者専用ディレクトリ。PARENT は検査用の親ディレクトリ。
-出力は暗号化されない。OUTPUT は DIR の外に置く。
+出力は暗号化されない。OUTPUT は DIR の外に置く。直下や子ディレクトリへの出力は
+`OUTPUT_INSIDE_SERVER` で拒否する。
 
 ```sh
 node server/db.mjs accounts DIR/library.sqlite

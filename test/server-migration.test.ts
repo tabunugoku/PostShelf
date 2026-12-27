@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { confirmAccount } from '../server/src/accounts';
-import { existsSync, mkdtempSync, openAsBlob, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, openAsBlob, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, expect, it } from 'vitest';
@@ -19,9 +19,10 @@ const image = new Blob([Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUw
 const json = (value: unknown) => new Blob([JSON.stringify(value)]);
 
 beforeEach(({ onTestFinished }) => {
-  parent = mkdtempSync(join(tmpdir(), 'postshelf-trial-'));
+  const root = mkdtempSync(join(tmpdir(), 'postshelf-trial-'));
+  parent = root;
   file = join(parent, 'input.postshelf');
-  onTestFinished(() => rmSync(parent, { recursive: true, force: true }));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
 });
 
 async function fixture(mode = '') {
@@ -70,6 +71,7 @@ async function fixture(mode = '') {
 }
 
 it('init した DB から現在のハンドルと保存内容を出力し、固定 ID は移送しない', async () => {
+  parent = join(parent, 'server');
   execFileSync(process.execPath, ['server/cli.mjs', 'init', parent]);
   const path = join(parent, 'library.sqlite');
   const db = new DatabaseSync(path);
@@ -104,6 +106,15 @@ it('init した DB から現在のハンドルと保存内容を出力し、固�
   expect(JSON.stringify(data)).not.toContain(id);
   expect(missing).toBe(1);
   await expect(exportGeneration(parent, file, 'export-db')).rejects.toThrow('OUTPUT_EXISTS');
+});
+
+it('DB 単体の出力を保存先の直下や配下に作らない', async () => {
+  new SqliteLibrary(join(parent, 'library.sqlite')).close();
+  mkdirSync(join(parent, 'nested'));
+  for (const target of [join(parent, 'source.postshelf'), join(parent, 'nested', 'copy.postshelf')]) {
+    await expect(exportGeneration(parent, target, 'export-db')).rejects.toThrow('OUTPUT_INSIDE_SERVER');
+    expect(existsSync(target)).toBe(false);
+  }
 });
 
 it.each(['source.postshelf', 'mapping.json', 'pending.sqlite'])('移行中の %s が残る場合は DB 単体で出力しない', async name => {

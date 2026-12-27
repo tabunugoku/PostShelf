@@ -593,7 +593,7 @@ it('取得した本文と引用の全項目が同期、全文補完、通常版�
   };
   const repair = { ...collect, repair: true, posts: [capturePost(input.handle, '100', full)] };
   expect((await client.run({ collect: repair })).page.posts[0]?.snapshot).toEqual(full);
-  const output = join(dir, 'sample.postshelf');
+  const output = join(tmpdir(), randomUUID() + '.postshelf');
   await exportGeneration(dir, output, 'export-db');
   try {
     const { data } = await inspectBackup(await openAsBlob(output));

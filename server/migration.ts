@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   constants, createReadStream, createWriteStream, linkSync, lstatSync, mkdtempSync, openAsBlob, readFileSync,
-  rmSync, statfsSync, unlinkSync, writeFileSync,
+  realpathSync, rmSync, statfsSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -314,6 +314,11 @@ const json = (value: unknown) => new Blob([JSON.stringify(value)]);
 export async function exportGeneration(dir: string, output: string, mode: ExportMode = 'export') {
   check(!lstatSync(output, { throwIfNoEntry: false }), 'OUTPUT_EXISTS');
   const { data, backup } = await readGeneration(dir, mode);
+  if (mode === 'export-db') {
+    // 自分で出力したファイルを次回の移行原本と取り違えない。別名で参照した親も照合する。
+    const path = relative(realpathSync(dir), realpathSync(dirname(output)));
+    check(isAbsolute(path) || path === '..' || path.startsWith('..' + sep), 'OUTPUT_INSIDE_SERVER');
+  }
   const verifiedCounts = counts(data);
   data.exportedAt = Date.now();
   const posts = json(data);
