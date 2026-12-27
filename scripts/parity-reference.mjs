@@ -1,0 +1,45 @@
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import assert from 'node:assert/strict';
+
+// 基準の採り直しで開発版の実装や移動したタグを混ぜない。
+const revision = 'c7a4bce1a4b78f7358533f02f8f9bb2cf0e86454';
+const tag = execFileSync('git', ['rev-parse', 'v2.2.2^{commit}'], { encoding: 'utf8' }).trim();
+assert.equal(tag, revision);
+const out = resolve('reports/parity');
+mkdirSync(out, { recursive: true });
+const dir = mkdtempSync(join(out, 'reference-'));
+try {
+  const archive = join(dir, 'source.tar');
+  execFileSync('git', [
+    'archive', '--format=tar', '-o', archive, revision, 'src', 'static/_locales', 'test/chrome-mock.ts', 'package.json',
+  ]);
+  execFileSync('tar', ['-xf', archive, '-C', dir]);
+  writeFileSync(join(dir, 'vitest.config.mjs'), 'export default {};\n');
+  copyFileSync('test/parity-library.ts', join(dir, 'test/parity-library.ts'));
+  writeFileSync(join(dir, 'test/reference.test.ts'), `
+import { writeFileSync } from 'node:fs';
+import { it, expect } from 'vitest';
+import { makeParityBackup, observeParity } from './parity-library';
+
+it('タグ版から互換試験の基準を採取する', async () => {
+  const file = await makeParityBackup();
+  const result = await observeParity(file);
+  expect(fetch).not.toHaveBeenCalled();
+  writeFileSync('library.postshelf', new Uint8Array(await file.arrayBuffer()));
+  writeFileSync('reference.json', JSON.stringify(result, null, 2) + '\\n');
+});
+`);
+  execFileSync(process.execPath, [resolve('node_modules/vitest/vitest.mjs'), 'run', 'test/reference.test.ts'], {
+    cwd: dir, stdio: 'inherit',
+  });
+  for (const name of ['reference.json', 'library.postshelf']) {
+    copyFileSync(join(dir, name), join(out, name));
+  }
+  const read = path => JSON.parse(readFileSync(path, 'utf8'));
+  assert.deepEqual(read(join(out, 'reference.json')), read('test/fixtures/parity-reference.json'));
+  console.log('v2.2.2 と一致:', out);
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}

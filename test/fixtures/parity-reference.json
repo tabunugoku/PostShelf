@@ -1,0 +1,372 @@
+{
+  "restored": {
+    "app": "PostShelf",
+    "version": 2,
+    "exportedAt": 1736467200000,
+    "accounts": [
+      {
+        "id": "sample_a",
+        "handle": "sample_a",
+        "lastSeenAt": 1736467200000
+      },
+      {
+        "id": "sample_b",
+        "handle": "sample_b",
+        "lastSeenAt": 1736467200000
+      }
+    ],
+    "folders": [
+      {
+        "id": "root",
+        "name": "観測",
+        "icon": "ti-star",
+        "order": 0,
+        "accountId": "sample_a",
+        "color": "#E24B4A"
+      },
+      {
+        "id": "child",
+        "name": "冬",
+        "icon": "ti-folder",
+        "order": 0,
+        "parentId": "root",
+        "accountId": "sample_a"
+      },
+      {
+        "id": "leaf",
+        "name": "夜",
+        "icon": "ti-book",
+        "order": 0,
+        "parentId": "child",
+        "accountId": "sample_a"
+      },
+      {
+        "id": "other",
+        "name": "資料",
+        "icon": "ti-code",
+        "order": 1,
+        "accountId": "sample_a"
+      },
+      {
+        "id": "b",
+        "name": "資料",
+        "icon": "ti-heart",
+        "order": 0,
+        "accountId": "sample_b"
+      },
+      {
+        "id": "inbox",
+        "name": "",
+        "icon": "ti-star",
+        "order": 2,
+        "accountId": "sample_a"
+      },
+      {
+        "id": "inbox",
+        "name": "",
+        "icon": "ti-star",
+        "order": 0,
+        "accountId": "unknown"
+      }
+    ],
+    "bookmarks": [
+      {
+        "accountId": "sample_a",
+        "tweetId": "101",
+        "folderIds": [
+          "leaf",
+          "other",
+          "root",
+          "child"
+        ],
+        "savedAt": 1736380800000,
+        "snapshot": {
+          "author": "星の観測係",
+          "handle": "@sample_star",
+          "text": "ＡＢＣ 星図",
+          "url": "https://x.com/sample_star/status/101",
+          "media": [
+            "https://pbs.twimg.com/media/sample_shared.png"
+          ],
+          "avatar": "https://pbs.twimg.com/profile_images/1/sample.png",
+          "hasLink": true,
+          "createdAt": "2024-12-01T00:00:00Z",
+          "segments": [
+            {
+              "t": "text",
+              "v": "ＡＢＣ "
+            },
+            {
+              "t": "link",
+              "v": "星図",
+              "href": "https://example.invalid/map"
+            }
+          ],
+          "quote": {
+            "author": "月の観測係",
+            "handle": "@sample_moon",
+            "text": "引用だけの語",
+            "media": [
+              "https://pbs.twimg.com/media/sample_shared.png"
+            ],
+            "createdAt": "2024-11-30T00:00:00Z",
+            "url": "https://x.com/sample_moon/status/200",
+            "translated": true
+          }
+        }
+      },
+      {
+        "accountId": "sample_a",
+        "tweetId": "102",
+        "folderIds": [
+          "inbox"
+        ],
+        "savedAt": 1735862400000,
+        "snapshot": {
+          "author": "星の観測係",
+          "handle": "@sample_star",
+          "text": "観測メモの冒頭",
+          "url": "https://x.com/sample_star/status/102",
+          "media": [
+            "https://pbs.twimg.com/media/sample_shared.png"
+          ],
+          "createdAt": "2025-01-02T00:00:00Z",
+          "segments": [
+            {
+              "t": "text",
+              "v": "観測メモの冒頭"
+            }
+          ],
+          "truncated": true
+        }
+      },
+      {
+        "accountId": "sample_a",
+        "tweetId": "103",
+        "folderIds": [
+          "root"
+        ],
+        "savedAt": 1735776000000,
+        "snapshot": {
+          "author": "星の観測係",
+          "handle": "@sample_star",
+          "text": "記録 103",
+          "url": "https://x.com/sample_star/status/103",
+          "media": [],
+          "videoPoster": "https://pbs.twimg.com/ext_tw_video_thumb/103/sample.gif",
+          "hasVideo": true
+        }
+      },
+      {
+        "accountId": "sample_a",
+        "tweetId": "104",
+        "folderIds": [],
+        "savedAt": 1736294400000,
+        "snapshot": {
+          "author": "星の観測係",
+          "handle": "@sample_star",
+          "text": "記録 104",
+          "url": "https://x.com/sample_star/status/104",
+          "media": []
+        },
+        "archived": true,
+        "archivedAt": 1736467200000
+      },
+      {
+        "accountId": "sample_b",
+        "tweetId": "102",
+        "folderIds": [
+          "b"
+        ],
+        "savedAt": 1736208000000,
+        "snapshot": {
+          "author": "星の観測係",
+          "handle": "@sample_star",
+          "text": "記録 102",
+          "url": "https://x.com/sample_star/status/102",
+          "media": []
+        }
+      },
+      {
+        "accountId": "unknown",
+        "tweetId": "105",
+        "folderIds": [
+          "inbox"
+        ],
+        "savedAt": 1736121600000,
+        "snapshot": {
+          "author": "星の観測係",
+          "handle": "@sample_star",
+          "text": "観測メモの冒頭。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。観測終了",
+          "url": "https://x.com/sample_star/status/105",
+          "media": []
+        }
+      }
+    ]
+  },
+  "settings": {
+    "language": "ja",
+    "showXSidebar": true,
+    "syncNative": false,
+    "mcpBridge": false
+  },
+  "views": {
+    "saved": [
+      "101",
+      "102",
+      "103"
+    ],
+    "posted": [
+      "102",
+      "101",
+      "103"
+    ],
+    "recent": [
+      "101",
+      "102"
+    ],
+    "archive": [
+      "104"
+    ],
+    "inbox": [
+      "102"
+    ],
+    "ancestor": [
+      "101",
+      "103"
+    ],
+    "leaf": [
+      "101"
+    ],
+    "width": [
+      "101"
+    ],
+    "quoteOnly": [],
+    "ending": []
+  },
+  "afterEnrichment": {
+    "saved": [
+      "101",
+      "102",
+      "103"
+    ],
+    "posted": [
+      "102",
+      "101",
+      "103"
+    ],
+    "recent": [
+      "101",
+      "102"
+    ],
+    "archive": [
+      "104"
+    ],
+    "inbox": [
+      "102"
+    ],
+    "ancestor": [
+      "101",
+      "103"
+    ],
+    "leaf": [
+      "101"
+    ],
+    "width": [
+      "101"
+    ],
+    "quoteOnly": [],
+    "ending": [
+      "102"
+    ]
+  },
+  "sameId": [
+    {
+      "accountId": "sample_a",
+      "tweetId": "102",
+      "folderIds": [
+        "inbox"
+      ],
+      "savedAt": 1735862400000,
+      "snapshot": {
+        "author": "星の観測係",
+        "handle": "@sample_star",
+        "text": "観測メモの冒頭。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。観測終了",
+        "url": "https://x.com/sample_star/status/102",
+        "media": [
+          "https://pbs.twimg.com/media/sample_shared.png"
+        ],
+        "createdAt": "2025-01-02T00:00:00Z",
+        "truncated": false,
+        "segments": [
+          {
+            "t": "text",
+            "v": "観測メモの冒頭。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。架空の星を記録しました。観測終了"
+          }
+        ]
+      }
+    },
+    {
+      "accountId": "sample_b",
+      "tweetId": "102",
+      "folderIds": [
+        "b"
+      ],
+      "savedAt": 1736208000000,
+      "snapshot": {
+        "author": "星の観測係",
+        "handle": "@sample_star",
+        "text": "記録 102",
+        "url": "https://x.com/sample_star/status/102",
+        "media": []
+      }
+    }
+  ],
+  "remaining": [
+    [
+      "sample_a",
+      "103"
+    ],
+    [
+      "sample_a",
+      "104"
+    ],
+    [
+      "sample_b",
+      "102"
+    ],
+    [
+      "unknown",
+      "105"
+    ]
+  ],
+  "images": {
+    "missing": 1,
+    "before": [
+      [
+        "https://pbs.twimg.com/media/sample_shared.png",
+        "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
+      ],
+      [
+        "https://pbs.twimg.com/ext_tw_video_thumb/103/sample.gif",
+        "1e85ec81b9800b4c443d39caca0d0926089a3ac201120db1ceb45b93789480b8"
+      ]
+    ],
+    "sharedRemaining": [
+      [
+        "https://pbs.twimg.com/media/sample_shared.png",
+        "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
+      ],
+      [
+        "https://pbs.twimg.com/ext_tw_video_thumb/103/sample.gif",
+        "1e85ec81b9800b4c443d39caca0d0926089a3ac201120db1ceb45b93789480b8"
+      ]
+    ],
+    "lastRemoved": [
+      [
+        "https://pbs.twimg.com/ext_tw_video_thumb/103/sample.gif",
+        "1e85ec81b9800b4c443d39caca0d0926089a3ac201120db1ceb45b93789480b8"
+      ]
+    ]
+  }
+}
