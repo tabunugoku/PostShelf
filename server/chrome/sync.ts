@@ -46,12 +46,14 @@ export type Pending = {
   conflict?: boolean;
   deletion?: number;
   automatic?: boolean;
+  runStartedAt?: number;
   failures?: number;
 };
 /** 所有者の選択による置換は未送信一覧の更新と同時に確定する。 */
 export type Change = {
   add?: Pending;
   remove?: string;
+  dismiss?: string;
   collect?: {
     handle: string;
     posts: (Pending['input'] & { tweetId: string; listIndex?: number })[];
@@ -183,10 +185,39 @@ function merge(item: Pending, meta: Meta, post?: Post): Pending | undefined {
   };
 }
 
+// 作成・移動・削除の基準はアカウント全体。先行する自分の書き込みでも位置が進む。
+function structural(item: Pending) {
+  return item.kind === 'folder' && item.input.edit?.action !== 'edit';
+}
+
+function overlaps(prior: Pending, next: Pending) {
+  // 競合済みのフォルダ操作は自動再送しないので、別の保存の位置を進めることはない。
+  if (prior.kind === 'folder' && prior.conflict) return false;
+  if (structural(prior) || (structural(next) && !prior.conflict)) return true;
+  if (next.input.tweetId) return prior.input.tweetId === next.input.tweetId;
+  const a = prior.input.edit;
+  const b = next.input.edit;
+  return a?.action === 'edit' && b?.action === 'edit' && a.id === b.id;
+}
+
+type SkipNotice = { id: string; count: number; edits: number; tweetId: string; reason: 'pending' | 'conflict' };
+
+function canReplace(target: Pending, next: Pending) {
+  if (next.operation === target.operation || !target.input.tweetId || next.input.tweetId !== target.input.tweetId) {
+    return false;
+  }
+  if (target.kind === 'save' || target.kind === 'restore') {
+    return !!target.deletion && next.kind === 'restore' && next.base === target.deletion;
+  }
+  return (target.kind === 'delete' || target.kind === 'classify') && next.kind === target.kind;
+}
+
 /** アカウント内でだけ未送信操作と現在のサーバー側の内容を比較する。 */
 export type Replica = {
   page: Page;
   pending: Pending[];
+  notice?: SkipNotice;
+  skipped?: string[];
   remote: Record<string, Post | undefined>;
   offline: boolean;
 };
@@ -220,12 +251,36 @@ export async function synchronize(
         await api.check();
         await commit(db, changes);
       });
-      const persist = () => guardedCommit(state => state.put(pending, 'pending'));
+      let notice: SkipNotice | undefined = await request(read('state').get('notice'));
+      const skipped = new Set<string>();
+      const skip = (tweetId: string, reason: SkipNotice['reason'], edit: boolean) => {
+        notice = {
+          id: crypto.randomUUID(), tweetId, reason,
+          count: (notice?.count ?? 0) + Number(!edit),
+          edits: (notice?.edits ?? 0) + Number(edit),
+        };
+      };
+      const persist = () => guardedCommit(state => {
+        state.put(pending, 'pending');
+        if (notice) state.put(notice, 'notice');
+        else state.delete('notice');
+      });
       if (change) {
+        if (change.dismiss && notice?.id === change.dismiss) notice = undefined;
         if (change.collect) {
+          if (pending.some(item => !item.conflict && structural(item))) throw new Error('PENDING');
           const { handle, posts, repair, startedAt } = change.collect;
           if (!meta || meta.handle !== handle || !meta.scopes.includes('save')) throw new Error('403');
           const queued = new Map(pending.map(item => [item.input.tweetId, item]));
+          for (const { tweetId, snapshot } of posts) {
+            const prior = queued.get(tweetId);
+            if (!snapshot || !prior || skipped.has(tweetId)) continue;
+            // 同じ取り込みの再試行なら既に受け付けた保存を使う。補完の見送りは別に数える。
+            if (!repair && prior.automatic && !prior.conflict &&
+                startedAt !== undefined && prior.runStartedAt === startedAt) continue;
+            skipped.add(tweetId);
+            skip(tweetId, 'pending', repair);
+          }
           const saved = new Map<string, Post>();
           for (const id of new Set(posts.map(p => p.tweetId))) {
             const post = await get(id);
@@ -233,7 +288,8 @@ export async function synchronize(
           }
           const enqueue = (kind: BrowserChange, input: Pending['input'], base: Pending['base']) => {
             if (!supportsWrite(meta?.writes, kind, input)) throw new Error('409');
-            const item = { operation: crypto.randomUUID(), kind, input, base, automatic: true };
+            const item: Pending = { operation: crypto.randomUUID(), kind, input, base, automatic: true };
+            if (startedAt !== undefined) item.runStartedAt = startedAt;
             pending.push(item);
             queued.set(input.tweetId, item);
           };
@@ -273,14 +329,16 @@ export async function synchronize(
           if (!target || (!target.conflict && (change.add || !meta || !holdReason(meta, target)))) {
             throw new Error('409');
           }
-          pending = pending.filter(item => item.operation !== change.remove);
+          const next = change.add;
+          if (next && !canReplace(target, next)) throw new Error('409');
+          pending.splice(pending.indexOf(target), 1);
         }
         if (change.add) {
           const scope = browserScope(change.add.kind);
           if (!scope || scope === 'read' || (api.granted && !api.granted.includes(scope))) throw new Error('403');
           const id = change.add.input.tweetId;
-          if (id && pending.some(item => item.input.tweetId === id)) throw new Error('PENDING');
           let item = change.add;
+          if (pending.some(prior => overlaps(prior, item))) throw new Error('PENDING');
           if (item.kind === 'folder' && (!meta || meta.key !== null || meta.incomplete)) throw new Error('409');
           // 端末が見ていた木で祖先を除く。送信時には移動済みかもしれない。未知の ID は黙って消さない。
           if (item.kind === 'classify' && meta && item.input.folderIds) {
@@ -302,6 +360,7 @@ export async function synchronize(
             if (existing) item = { ...item, kind: 'enrich', base: existing.version };
           }
           if (meta && !supportsWrite(meta.writes, item.kind, item.input)) throw new Error('409');
+          if (pending.some(prior => prior.operation === item.operation)) throw new Error('PENDING');
           // 拒否応答が古くても、呼び出し元の操作に競合や失敗回数を書き戻さない。
           pending.push(structuredClone(item));
         }
@@ -352,6 +411,7 @@ export async function synchronize(
         await persist();
       }
       const acknowledged = new Set<Pending>();
+      const superseded: Pending[] = [];
       try {
         await pull();
         // 管理タブは差分の受信だけを行う。閲覧を送信の契機にしない。
@@ -381,6 +441,7 @@ export async function synchronize(
             }
             // 自動取り込みは他の端末の保存・削除を取り消さない。
             if (item.automatic) {
+              superseded.push(item);
               acknowledged.add(item);
               continue;
             }
@@ -409,6 +470,12 @@ export async function synchronize(
         // 送信後の取得に失敗した場合も、次回は同じ操作 ID で結果を確認する。
         if (acknowledged.size) {
           await pull();
+          // 応答後の再取得が失敗した場合、次回の再送で二重に数えない。
+          for (const item of superseded) {
+            const id = item.input.tweetId!;
+            skip(id, 'conflict', item.kind !== 'save');
+            skipped.add(id);
+          }
           pending = pending.filter(entry => !acknowledged.has(entry));
           await persist();
         }
@@ -452,7 +519,7 @@ export async function synchronize(
       }).sort((a, b) => b.savedAt - a.savedAt || a.position - b.position);
       await api.check();
       return { page: { ...meta, posts: posts.slice(offset, offset + 25), more: posts.length > offset + 25 },
-        pending, remote, offline };
+        pending, remote, offline, notice, skipped: [...skipped] };
     } finally {
       db.close();
     }

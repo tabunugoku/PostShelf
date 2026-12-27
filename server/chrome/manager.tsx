@@ -74,24 +74,37 @@ function Queue({ replica, resolve }: { replica: Replica; resolve: (change: Chang
       const post = remote[item.operation];
       const reason = !item.conflict && holdReason(page, item);
       const { tweetId, folderIds, name, snapshot } = item.input;
+      const edit = item.input.edit;
+      const label = edit && ('name' in edit ? edit.name || t('inboxName') :
+        page.folders.find(f => f.id === edit.id)?.name || edit.id);
+      const target = tweetId || name || label;
       const retry = post && !post.archived && typeof item.base === 'object' &&
         item.base?.generation === post.version.generation && (item.kind === 'classify' || item.kind === 'delete');
-      const restore = item.kind === 'save' && !post && !!item.deletion;
+      const restore = (item.kind === 'save' || item.kind === 'restore') && !post && !!item.deletion;
+      const undoDelete = t('undo') + ' (' + t('deletePost') + ')';
       return <article key={item.operation}>
-        <strong>{item.conflict && t('serverConflict')} {tweetId || name}</strong>
+        <strong>{item.conflict && t('serverConflict')} {target}</strong>
+        {edit && <p>
+          {t(({ create: 'newFolder', edit: 'edit', move: 'edit', delete: 'delete' })[edit.action])}
+          {edit.action === 'move' && ' → ' + (edit.parentId ? labels([edit.parentId]) : '/')}
+        </p>}
+        {(restore || item.kind === 'restore') && <p>{undoDelete}</p>}
         <p>{snapshot?.text || post?.snapshot.text}</p>
         {folderIds && <p>{post && (post.archived ? t('archiveName') : labels(post.folderIds))} → {labels(folderIds)}</p>}
         {item.kind === 'delete' && <p>{t('deletePost')}</p>}
         {reason && <div class="row">
           <span>⏸ {reason}</span>
           <button onClick={() => {
-            if (confirm([t('serverKeep'), tweetId || name].join('\n'))) resolve({ remove: item.operation });
+            if (confirm([t('serverKeep'), target].join('\n'))) resolve({ remove: item.operation });
           }}>{t('serverKeep')}</button>
         </div>}
         {item.conflict && <div class="row">
           <button onClick={() => resolve({ remove: item.operation })}>{t('serverKeep')}</button>
           {(retry || restore) && <button onClick={() => {
             if (item.kind === 'delete' && !confirm(t('serverDelete'))) return;
+            if (restore && !confirm([
+              t('serverConflict'), tweetId, snapshot?.text, undoDelete, t('serverApply'),
+            ].join('\n'))) return;
             const add: Pending = {
               operation: crypto.randomUUID(), input: item.input,
               kind: restore ? 'restore' : item.kind,
@@ -153,7 +166,7 @@ function Manager() {
       if (!refreshOnly) setNotice(result.pending.length ? '' : success);
     } catch (err) {
       if (err instanceof Error && err.message === 'PENDING') {
-        setNotice(t('serverPending'));
+        setNotice([t('acStatFailed'), t('serverPending')].join(' · '));
         return;
       }
       setReplica(undefined);
@@ -282,6 +295,14 @@ function Manager() {
     {page && <fieldset disabled={busy || !!progress}>
       {cacheEnabled && !replica?.offline && page.scopes.includes('save') &&
         <button onClick={() => void supplement()}>{t('cacheBulk')}</button>}
+      {replica?.notice && <div role="status">
+        {t('acStatSkipped')} ({t('save')} {replica.notice.count} · {t('edit')} {replica.notice.edits})
+        {' · '}{replica.notice.tweetId}{' · '}
+        {t(replica.notice.reason === 'pending' ? 'serverPending' : 'serverConflict')}
+        <button onClick={() => void load(filters, async () => ({ dismiss: replica.notice?.id }))}>
+          {t('dismiss')}
+        </button>
+      </div>}
       {replica && <Queue replica={replica} resolve={change => void load(filters, async () => change)} />}
       {page.scopes.includes('save') &&
         <button class="primary capture" onClick={() => void capture()}>{t('saveCurrentPost')}</button>}

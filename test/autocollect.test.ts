@@ -185,6 +185,15 @@ describe('scrolling, pausing and finishing', () => {
     expect(SPEED_RANGES).toEqual({ slow: [2000, 4000], normal: [1000, 2500] });
   });
 
+  it('端末で保留中の投稿を取り込み件数から除き、スキップとして表示する', async () => {
+    const { deps } = world(10);
+    deps.addCollected = async () => ({ skipped: ids(2) });
+    const c = new AutoCollector(deps);
+    await c.start(consent);
+    await until(c, s => s.status === 'done');
+    expect(c.state).toMatchObject({ imported: 8, skipped: 2, failed: 0 });
+  });
+
   it('reads the DOM at every scroll (the list drops posts that are off screen), so nothing is missed', async () => {
     const { deps } = world(40);
     const c = new AutoCollector(deps);

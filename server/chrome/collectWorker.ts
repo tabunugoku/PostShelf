@@ -103,7 +103,11 @@ async function collect(message: Request) {
   });
   // 日時の基準にしただけの行の既存の競合で、新規分まで失敗扱いにしない。
   const targets = new Set(posts.filter(p => p.snapshot).map(p => p.tweetId));
-  return { ok: !result.pending.some(item => item.conflict && item.input.tweetId && targets.has(item.input.tweetId)) };
+  const skipped = result.skipped?.filter(id => targets.has(id));
+  // 先に競合していた投稿は今回の書き込みから外した。成功した別の投稿まで再試行させない。
+  for (const id of skipped ?? []) targets.delete(id);
+  const ok = !result.pending.some(item => item.conflict && item.input.tweetId && targets.has(item.input.tweetId));
+  return skipped?.length ? { ok, skipped } : { ok };
 }
 
 /** 登録を確定済みの試用版で、ブックマーク一覧からの要求だけを受ける。 */

@@ -725,7 +725,14 @@ function syncClient(storage: IDBFactory, credential = token, adapt = (page: Reco
     }
     if (path === 'operations') sent.push(body);
     const response = await post(path, { ...identity, ...body }, credential);
-    if (!response.ok) throw new Error(String(response.status));
+    if (!response.ok) {
+      const error = new Error(String(response.status));
+      if (response.status === 409) {
+        const detail = await response.json();
+        if (detail.deletion) Object.assign(error, { deletion: detail.deletion });
+      }
+      throw error;
+    }
     const result = await response.json();
     if (drop && path === 'operations') {
       drop = false;
@@ -1288,6 +1295,21 @@ it('保存済みの間は小数ミリ秒を維持し、同時刻は元の順で�
   expect(page.posts.map(p => p.tweetId)).toEqual(other.page.posts.map(p => p.tweetId));
 });
 
+it('順序補正の保留中に同じ取り込みを再試行しても保存のスキップには数えない', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  await client.run({ collect: batch(9000, '100', '200') });
+  const head = batch(10000, '200', '#100');
+  const collect = { ...head, posts: head.posts.map((p, listIndex) => ({ ...p, listIndex })) };
+  client.offline(true);
+  const first = await client.run({ collect });
+  expect(first.pending).toMatchObject([{ kind: 'order', runStartedAt: 10000 }]);
+  const retry = await client.run({ collect });
+  expect(retry.pending).toEqual(first.pending);
+  expect(retry.skipped).toEqual([]);
+  expect(retry.notice).toBeUndefined();
+});
+
 it('先頭の連続した未分類だけを下から補正する', async () => {
   const client = syncClient(new IDBFactory());
   await client.run();
@@ -1326,7 +1348,9 @@ it('取り込み待ちの間に別端末が削除した投稿は復活させず�
   const remove = operation('delete', { tweetId: '100' }, library.version('a', '100'));
   expect((await post('operations', remove, authorized.token)).status).toBe(200);
   client.offline(false);
-  expect(await client.run()).toMatchObject({ pending: [], page: { posts: [] } });
+  expect(await client.run()).toMatchObject({
+    pending: [], page: { posts: [] }, notice: { count: 1, tweetId: '100', reason: 'conflict' },
+  });
   expect(client.sent).toMatchObject([{ kind: 'save', input: { collectedAt: 9000 } }]);
 });
 
@@ -1468,6 +1492,157 @@ it('全文に対応する新しいリンク断片を本文と一緒に確定す�
   expect(library.detail('a', 'sample_a', '100')).toMatchObject({
     version: { revision: 2 }, snapshot: { text: full.text, segments, quote: input.snapshot.quote },
   });
+});
+
+it('同じ投稿の後続操作と操作 ID の使い回しを拒否し、再起動後も別の投稿を順に送る', async () => {
+  const storage = new IDBFactory();
+  const client = syncClient(storage);
+  await client.run();
+  client.offline(true);
+  const first: Pending = { kind: 'save', operation: randomUUID(), input, base: null };
+  await client.run({ add: first });
+  const second = { ...first, input: { ...input, tweetId: '200' } };
+  await expect(client.run({ add: second })).rejects.toThrow('PENDING');
+  for (const kind of ['save', 'classify', 'delete'] as const) {
+    await expect(client.run({ add: { ...first, kind, operation: randomUUID() } })).rejects.toThrow('PENDING');
+  }
+  second.operation = randomUUID();
+  expect((await client.run({ add: second })).pending).toEqual([first, second]);
+  const restarted = syncClient(storage);
+  restarted.rejectNext(401);
+  await expect(restarted.run()).rejects.toThrow('401');
+  restarted.dropResponse();
+  expect((await restarted.run()).pending).toEqual([first, second]);
+  expect((await restarted.run()).pending).toEqual([]);
+  expect(restarted.sent).toMatchObject([first, first, second]);
+});
+
+it('同じフォルダの再編集を拒否し、別のフォルダの外観は続けて変更できる', async () => {
+  const account = library.account('a');
+  const a = await account.createFolder({ name: '甲' });
+  const b = await account.createFolder({ name: '乙' });
+  const client = syncClient(new IDBFactory(), (await register('read,folders')).token);
+  const cursor = (await client.run()).page.cursor!;
+  client.offline(true);
+  const edit = (id: string, name: string) => folderChange({ action: 'edit', id, name, ...style }, cursor);
+  const first = edit(a.id, '赤');
+  const second = edit(b.id, '青');
+  await client.run({ add: first });
+  await expect(client.run({ add: edit(a.id, '緑') })).rejects.toThrow('PENDING');
+  expect((await client.run({ add: second })).pending).toEqual([first, second]);
+  client.offline(false);
+  expect((await client.run()).pending).toEqual([]);
+  expect(client.sent).toMatchObject([first, second]);
+});
+
+it.each(['move', 'delete'] as const)('未送信の保存と %s はどちらが先でも後からの追加を拒否する', async action => {
+  const { id } = await library.account('a').createFolder({ name: '資料' });
+  const client = syncClient(new IDBFactory(), (await register('read,save,folders')).token);
+  const save: Pending = { kind: 'save', operation: randomUUID(), input, base: null };
+  const change = (base: number) => folderChange(action === 'move'
+    ? { action, id, orderedIds: [id], parentId: null } : { action, id }, base);
+  const first = (await client.run()).page.cursor!;
+  client.offline(true);
+  await client.run({ add: save });
+  await expect(client.run({ add: change(first) })).rejects.toThrow('PENDING');
+  client.offline(false);
+  const edit = change((await client.run()).page.cursor!);
+  client.offline(true);
+  await client.run({ add: edit });
+  await expect(client.run({ add: save })).rejects.toThrow('PENDING');
+  await expect(client.run({ collect: batch(9000, '200') })).rejects.toThrow('PENDING');
+  expect((await client.run()).pending).toEqual([edit]);
+});
+
+it('競合済みのフォルダ削除は残し、保存と自動取り込みは継続する', async () => {
+  const { id } = await library.account('a').createFolder({ name: '資料' });
+  const client = syncClient(new IDBFactory(), (await register('read,save,folders')).token);
+  const stale = folderChange({ action: 'delete', id }, (await client.run()).page.cursor!);
+  await post('operations', operation('save', { ...input, tweetId: '300' }));
+  const conflict = (await client.run({ add: stale })).pending;
+  expect(conflict).toEqual([{ ...stale, conflict: true }]);
+  await client.run({ add: { kind: 'save', operation: randomUUID(), input, base: null } });
+  const result = await client.run({ collect: batch(9000, '200') });
+  expect(result.pending).toEqual(conflict);
+  expect(result.page.posts.map(post => post.tweetId).sort()).toEqual(['100', '200', '300']);
+});
+
+it('自動取り込みのスキップは再起動後も残り、古い画面で新しい通知は閉じられない', async () => {
+  const storage = new IDBFactory();
+  const client = syncClient(storage);
+  await client.run();
+  client.offline(true);
+  const collect = batch(9000, '100');
+  const first = await client.run({ collect });
+  const again = await client.run({ collect });
+  expect(again.pending).toEqual(first.pending);
+  expect(again.skipped).toEqual([]);
+  expect(again.notice).toBeUndefined();
+  const other = await client.run({ collect: batch(9500, '100') });
+  expect(other.skipped).toEqual(['100']);
+  await client.run({ collect: { ...collect, repair: true } });
+  const restarted = syncClient(storage);
+  const result = await restarted.run({ dismiss: other.notice!.id });
+  expect(result.notice).toMatchObject({ count: 1, edits: 1, reason: 'pending', tweetId: '100' });
+  expect((await restarted.run({ dismiss: result.notice!.id })).notice).toBeUndefined();
+  expect(restarted.sent).toHaveLength(1);
+});
+
+it('切断中の分類に続く削除を拒否し、別端末の分類と競合したら、確認後の分類だけを新しい版へ適用する', async () => {
+  const account = library.account('a');
+  const a = await account.createFolder({ name: '海' });
+  const b = await account.createFolder({ name: '山' });
+  await post('operations', operation('save', input));
+  const client = syncClient(new IDBFactory());
+  const base = (await client.run()).page.posts[0].version;
+  client.offline(true);
+  const add: Pending = {
+    operation: randomUUID(), kind: 'classify', base, input: { tweetId: '100', folderIds: [a.id] },
+  };
+  await client.run({ add });
+  await expect(client.run({ add: {
+    operation: randomUUID(), kind: 'delete', base, input: { tweetId: '100' },
+  } })).rejects.toThrow('PENDING');
+  library.apply('a', randomUUID(), { kind: 'add', input: { tweetId: '100', folderIds: [b.id] }, base });
+  client.offline(false);
+  const conflict = await client.run();
+  expect(conflict.pending[0].conflict).toBe(true);
+  const remote = conflict.remote[add.operation]!;
+  expect(remote.folderIds).toEqual([b.id]);
+  const result = await client.run({
+    remove: add.operation, add: { ...add, operation: randomUUID(), base: remote.version },
+  });
+  expect(result.pending).toEqual([]);
+  expect(result.page.posts[0].folderIds).toEqual([a.id]);
+});
+
+it('削除と競合した保存は確認した削除版と同じ投稿だけで置換し、古い確認を再利用しない', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  client.offline(true);
+  const save: Pending = { kind: 'save', operation: randomUUID(), input, base: null };
+  await client.run({ add: save });
+  await post('operations', operation('save', input));
+  const remove = operation('delete', { tweetId: '100' }, library.version('a', '100'));
+  await post('operations', remove, (await register('read,delete')).token);
+  client.offline(false);
+  const conflict = (await client.run()).pending[0];
+  expect(conflict.deletion).toBeGreaterThan(0);
+  const add: Pending = { ...save, kind: 'restore', operation: randomUUID(), base: conflict.deletion! };
+  const resolve = { remove: save.operation, add };
+  await expect(client.run({ ...resolve, add: { ...add, base: 0 } })).rejects.toThrow('409');
+  await expect(client.run({ ...resolve, add: { ...add, input: { ...input, tweetId: '200' } } })).rejects.toThrow('409');
+  expect((await client.run()).pending).toEqual([conflict]);
+  // 確認後に別端末が保存して再び削除したら、古い削除版で復活させない。
+  await post('operations', operation('restore', input, conflict.deletion!));
+  const newer = operation('delete', { tweetId: '100' }, library.version('a', '100'));
+  await post('operations', newer, (await register('read,delete')).token);
+  const retry = (await client.run(resolve)).pending[0];
+  expect(retry.deletion).toBeGreaterThan(conflict.deletion!);
+  await expect(client.run(resolve)).rejects.toThrow('409');
+  const confirmed = { ...add, operation: randomUUID(), base: retry.deletion! };
+  expect((await client.run({ remove: add.operation, add: confirmed })).pending).toEqual([]);
+  expect(client.sent).toMatchObject([save, add, confirmed]);
 });
 
 it('失効後はキャッシュを返さず、読み取り専用で再登録しても未送信の保存を実行しない', async () => {

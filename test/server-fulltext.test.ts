@@ -7,7 +7,9 @@ const state = vi.hoisted(() => ({} as { deps: FullTextDeps }));
 let binding = 'a';
 const queue: FullTextItem[] = [];
 const pending: { conflict: boolean; input: { tweetId: string } }[] = [];
+const skipped: string[] = [];
 const sync = vi.fn(async () => ({
+  skipped,
   pending,
   page: { writes: browserWrites, scopes: ['save'], handle: 'sample_' + binding }, offline: true,
 }));
@@ -44,6 +46,7 @@ async function enqueue(account: string) {
 
 afterEach(() => {
   pending.length = 0;
+  skipped.length = 0;
   queue.length = 0;
   vi.unstubAllGlobals();
   vi.clearAllMocks();
@@ -61,6 +64,9 @@ it('日時の基準行だけに競合がある場合は新規分の取り込み�
   expect(await send()).toEqual({ ok: true });
   pending.push({ conflict: true, input: { tweetId: '200' } });
   expect(await send()).toEqual({ ok: false });
+  posts.push({ handle, tweetId: '300', snapshot: { text: '新規' } });
+  skipped.push('100', '200');
+  expect(await send()).toEqual({ ok: true, skipped: ['200'] });
 });
 
 it('切替前の要求だけを飛ばし、次の登録の同じ投稿を取得する', async () => {

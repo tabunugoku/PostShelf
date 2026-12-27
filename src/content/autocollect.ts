@@ -107,7 +107,7 @@ export interface CollectDeps {
   /** 保存してある取り込みの記録 (owner / commandId の確認用) */
   loadRun?(): Promise<CollectRun | null>;
   /** seq = 前回の保存以降に画面に出た順のポスト (先頭は、保存済みの印のことがある)。保存の savedAt は一覧での位置から決める (ordering.ts) */
-  addCollected(seq: SeqEntry[], startedAt: number, accountId: string): Promise<number>;
+  addCollected(seq: SeqEntry[], startedAt: number, accountId: string): Promise<number | { skipped: string[] }>;
   /** 時間切れで保存したポストの欠けだけを補う。省略時は保存層の fillMissing を使う */
   fillMissing?(items: Parameters<typeof fillMissing>[0], accountId: string): Promise<number>;
   saveRun(run: CollectRun): Promise<void>;
@@ -782,12 +782,20 @@ export class AutoCollector {
       this.writing = true;
       try {
         // 新規がなくても、先頭から確認できた保存済みの並びは最初の一括保存分だけ照合する。
-        if (batch.length) await this.d.addCollected(sent, this.state.startedAt, this.state.accountId);
-        else if (sent[0]?.listIndex === 0 && sent[1]?.listIndex === 1) {
+        let skipped: Set<string> | undefined;
+        if (batch.length) {
+          const result = await this.d.addCollected(sent, this.state.startedAt, this.state.accountId);
+          if (typeof result === 'object') skipped = new Set(result.skipped);
+        } else if (sent[0]?.listIndex === 0 && sent[1]?.listIndex === 1) {
           const head = sent.slice(0, FLUSH_EVERY).map(({ tweetId, listIndex }) => ({ tweetId, listIndex }));
           await this.d.addCollected(head, this.state.startedAt, this.state.accountId);
         }
         for (const it of batch) {
+          if (skipped?.has(it.tweetId)) {
+            this.state.imported--;
+            this.state.skipped++;
+            continue;
+          }
           this.saved?.add(it.tweetId);
           if (it.snapshot.truncated) this.truncatedIds.push(it.tweetId); // 全文の要求は、保存できたものだけ
         }

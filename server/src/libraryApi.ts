@@ -244,7 +244,7 @@ export function libraryRequest(
       return { status: 200, body: { id: 'tweetId' in result ? result.tweetId : result.id } };
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
-      if (code === 'STALE_POST' && action === 'save') {
+      if (code === 'STALE_POST' && (action === 'save' || action === 'restore')) {
         const tweet = String((fields.input as Fields).tweetId);
         if (!library.version(account, tweet)) return { status: 409, body: { deletion: library.deletion(account, tweet) } };
       }
