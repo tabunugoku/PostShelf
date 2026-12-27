@@ -65,8 +65,12 @@ export interface FullTextDeps {
   plan(): Promise<FullTextPlan>;
   collectActive(): Promise<boolean>;
   lookup(item: FullTextItem): Promise<Bookmark | undefined>;
+  /** 取得中に登録が切り替わった場合は、古い要求を連続失敗に数えない。 */
+  isCurrent?(item: FullTextItem): Promise<boolean>;
   /** 既に全文へ更新済みか (裏タブの content script 側が先に更新した場合を skip ではなく成功として扱う) */
   isFull?(item: FullTextItem): Promise<boolean>;
+  /** サーバーでは本文と同時に読んだ補完項目を一つの未送信操作にまとめる。 */
+  refreshWithFill?(item: FullTextItem, result: Extract<AskResult, { ok: true }>): Promise<boolean>;
   refresh(item: FullTextItem, full: { text: string; segments?: Segment[]; translated?: true }): Promise<boolean>;
   /** 読んだ snapshot の、補える項目を保存済みの空の項目へ入れる。本文の更新が失敗しても行う */
   fill(item: FullTextItem, view: FillView): Promise<number>;
@@ -316,7 +320,7 @@ export class FullTextQueue {
         if (r === 'ok') {
           this.failures = 0;
           await this.publish({ done: this.run.done + 1 });
-        } else if (r === 'skip') {
+        } else if (r === 'skip' || (this.d.isCurrent && !await this.d.isCurrent(item))) {
           await this.publish({ skipped: (this.run.skipped ?? 0) + 1 });
         } else {
           this.failures++;
@@ -486,16 +490,20 @@ export class FullTextQueue {
           if (r?.ok) {
             // 新ポストの読み取りが完了したので、所有 ID を新 ID のみに絞る
             this.tabTweets.set(tab, new Set([item.tweetId]));
-            let refreshed = false;
-            try {
-              refreshed = await this.d.refresh(item, {
-                text: r.text,
-                segments: r.segments,
-                ...(r.translated === true ? { translated: true } : {}),
-              });
-            } finally {
-              // 本文の更新が失敗しても、補える項目は補う
-              if (r.fill) await this.d.fill(item, r.fill).catch(() => 0);
+            let refreshed: boolean;
+            if (this.d.refreshWithFill) {
+              refreshed = await this.d.refreshWithFill(item, r);
+            } else {
+              try {
+                refreshed = await this.d.refresh(item, {
+                  text: r.text,
+                  segments: r.segments,
+                  ...(r.translated === true ? { translated: true } : {}),
+                });
+              } finally {
+                // 本文の更新が失敗しても、補える項目は補う
+                if (r.fill) await this.d.fill(item, r.fill).catch(() => 0);
+              }
             }
             if (refreshed || (await this.d.isFull?.(item))) {
               keepTab = this.canReuse && this.pending.length > 0 && !this.aborted;
@@ -512,6 +520,7 @@ export class FullTextQueue {
             return 'limit';
           }
         } catch (err) {
+          if (this.d.isCurrent && !await this.d.isCurrent(item)) return 'skip';
           // ユーザーが裏タブを手動で閉じた場合は期限まで待たずに即終了する
           if (err instanceof Error && /no tab with id/i.test(err.message)) return 'fail';
           // content script 注入前の接続エラーは短い間隔で再試行し、1 件あたりの無駄待ちを減らす

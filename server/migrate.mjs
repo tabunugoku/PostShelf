@@ -8,7 +8,7 @@ async function run() {
     if (confirm === undefined) {
       if (action === 'preview') return preview(path, value);
       if (action === 'stage') return stage(path, value);
-      if (action === 'export') return exportGeneration(path, value);
+      if (action === 'export' || action === 'export-db') return exportGeneration(path, value, action);
     }
   }
   throw new Error('INVALID_ARGUMENTS');

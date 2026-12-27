@@ -1,3 +1,5 @@
+import { INBOX_ID, type Bookmark } from './libraryModels';
+
 /**
  * 自動取り込み / 手動取り込みで、PostShelf の「保存が新しい順」を x.com のブックマークの並びと一致させる (v15-B-2)。
  *
@@ -47,4 +49,40 @@ export function assignOrder(seq: SeqItem[], startedAt: number): Map<string, numb
     s = e;
   }
   return out;
+}
+
+/** 先頭で確認できた未分類の逆転だけを下から直し、補正後の日時で新規分を割り振る。 */
+export function collectionOrder(
+  items: { tweetId: string; snapshot?: unknown; listIndex?: number }[],
+  startedAt: number,
+  read: (tweetId: string) => Pick<Bookmark, 'folderIds' | 'archived' | 'savedAt'> | undefined,
+) {
+  const head: string[] = [];
+  const seen = new Set<string>();
+  for (const { tweetId, listIndex, snapshot } of items) {
+    if (head.length >= COLLECT_BATCH_SIZE || listIndex !== seen.size || seen.has(tweetId)) break;
+    const post = read(tweetId);
+    if (post?.archived) break;
+    seen.add(tweetId);
+    // 先頭の新規分は補正後に日時を割り当てる。欠番や保存済みの間の新規行はまたがない。
+    if (!post && !head.length && snapshot) continue;
+    if (!post) break;
+    head.push(tweetId);
+  }
+  const corrections: { tweetId: string; below: string; savedAt: number }[] = [];
+  const adjusted = new Map<string, number>();
+  const time = (id: string) => adjusted.get(id) ?? read(id)?.savedAt;
+  for (let i = head.length - 2; i >= 0; i--) {
+    const tweetId = head[i];
+    const below = head[i + 1];
+    const upper = read(tweetId)!;
+    const lowerTime = time(below)!;
+    if (upper.folderIds.length !== 1 || upper.folderIds[0] !== INBOX_ID || upper.savedAt > lowerTime) continue;
+    const savedAt = lowerTime + 1;
+    adjusted.set(tweetId, savedAt);
+    corrections.push({ tweetId, below, savedAt });
+  }
+  const usable = items.filter(it => it.snapshot || read(it.tweetId));
+  const order = assignOrder(usable.map(it => ({ id: it.tweetId, savedAt: time(it.tweetId) })), startedAt);
+  return { order, corrections };
 }

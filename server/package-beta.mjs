@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkManifestFilesInZip, distNames, readJson } from '../scripts/checks.mjs';
 import { makeZip } from '../scripts/lib.mjs';
+import { sharedLibraryFiles } from './src/service.mjs';
 
 for (const script of ['build.mjs', 'server/build-beta.mjs', 'server/build-migration.mjs']) {
   execFileSync(process.execPath, [script], { stdio: 'inherit' });
@@ -35,8 +36,8 @@ const server = [
   'server/cli.mjs', 'server/db.mjs', 'server/cleanup.mjs',
   ...['accounts.ts', 'destination.mjs', 'devices.ts', 'libraryApi.ts', 'listener.ts', 'mcp.ts',
     'recovery.ts', 'schema.mjs', 'service.mjs', 'sqlite.ts', 'transaction.mjs', 'version.mjs'].map(file => 'server/src/' + file),
-  ...['library.ts', 'libraryModels.ts', 'folderRules.ts'].map(file => 'src/shared/' + file),
-  ...['CLI', 'SERVICE', 'CHROME', 'MIGRATION', 'MCP', 'SYNC'].map(name => 'docs/SERVER_' + name + '.md'),
+  ...sharedLibraryFiles.map(file => 'src/shared/' + file),
+  ...['CLI', 'DB', 'SERVICE', 'CHROME', 'MIGRATION', 'MCP', 'SYNC'].map(name => 'docs/SERVER_' + name + '.md'),
 ];
 await pack('server', [
   { name: 'README.md', data: readFileSync(`docs/releases/v${version}.md`) },

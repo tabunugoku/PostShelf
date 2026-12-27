@@ -221,12 +221,12 @@ function MediaTile(props: { card: CardProps; kind: 'image' | 'video'; index?: nu
 }
 
 /** 所属先のチップ。左のアイコンで「親 › 子 › 孫」の経路を開閉し、× を押すと所属を外す (名前だけを押しても外れない)。開いた状態は保存しない */
-function MembershipChip(props: { b: Bookmark; f: Folder; folders: readonly Folder[]; removable: boolean; onRemove: (id: string) => void }) {
+function MembershipChip(props: { b: Bookmark; f: Folder; folders: readonly Folder[]; onRemove?: (id: string) => void }) {
   const { b, f } = props;
   const [expanded, setExpanded] = useState(false);
   const path = folderPath(props.folders, f.id, ' › ');
   const hasPath = !!f.parentId && path !== displayName(f);
-  const removable = props.removable && !(b.folderIds.length === 1 && f.id === INBOX_ID); // 未分類しか無いときは外す意味がない
+  const removable = props.onRemove && !(b.folderIds.length === 1 && f.id === INBOX_ID);
   const removeLabel = t('removeFromFolder', displayName(f));
   const name = expanded && hasPath ? path : displayName(f);
   return (
@@ -260,7 +260,7 @@ function MembershipChip(props: { b: Bookmark; f: Folder; folders: readonly Folde
           aria-label={removeLabel}
           onClick={(e) => {
             e.stopPropagation();
-            props.onRemove(f.id);
+            props.onRemove?.(f.id);
           }}
         >
           <Icon name="ti-x" />
@@ -276,8 +276,7 @@ function FolderChips(props: {
   folderOf: CardProps['folderOf'];
   folders?: readonly Folder[];
   leafMembers?: CardProps['leafMembers'];
-  removable: boolean;
-  onRemove: (id: string) => void;
+  onRemove?: (id: string) => void;
 }) {
   if (props.b.archived) return null;
   const folders = props.folders ?? props.b.folderIds.map(props.folderOf).filter((f): f is Folder => !!f);
@@ -287,7 +286,7 @@ function FolderChips(props: {
   return (
     <div class="act">
       {members.map((f) => (
-        <MembershipChip key={f.id} b={props.b} f={f} folders={folders} removable={props.removable} onRemove={props.onRemove} />
+        <MembershipChip key={f.id} b={props.b} f={f} folders={folders} onRemove={props.onRemove} />
       ))}
     </div>
   );
@@ -323,6 +322,17 @@ export class Card extends Component<CardOuterProps> {
   render(props: CardOuterProps) {
     return <CardView {...props} />;
   }
+}
+
+/** リスト表示の共通部分。閲覧時は所属を外す操作を渡さない。 */
+export function ListContents(props: Parameters<typeof FolderChips>[0]) {
+  const s = props.b.snapshot;
+  return <>
+    <FolderChips {...props} />
+    <span class="handle">{s.handle}</span>
+    <span class="t">{s.text}</span>
+    <MediaMark s={s} />
+  </>;
 }
 
 function CardView(outer: CardOuterProps) {
@@ -372,17 +382,13 @@ function CardView(outer: CardOuterProps) {
     return (
       <div {...(common as unknown as JSX.HTMLAttributes<HTMLDivElement>)}>
         {check}
-        <FolderChips
+        <ListContents
           b={b}
           folderOf={props.folderOf}
           folders={props.folders}
           leafMembers={props.leafMembers}
-          removable
           onRemove={props.onRemoveFromFolder}
         />
-        <span class="handle">{s.handle}</span>
-        <span class="t">{s.text}</span>
-        <MediaMark s={s} />
         <Actions {...props} />
       </div>
     );
@@ -410,7 +416,6 @@ function CardView(outer: CardOuterProps) {
             folderOf={props.folderOf}
             folders={props.folders}
             leafMembers={props.leafMembers}
-            removable
             onRemove={props.onRemoveFromFolder}
           />
           <Actions {...props} />
@@ -445,7 +450,6 @@ function CardView(outer: CardOuterProps) {
           folderOf={props.folderOf}
           folders={props.folders}
           leafMembers={props.leafMembers}
-          removable
           onRemove={props.onRemoveFromFolder}
         />
       </div>

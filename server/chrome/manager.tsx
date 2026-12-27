@@ -4,9 +4,9 @@ import { ancestors, folderDepth, leafMemberFolders } from '../../src/shared/fold
 import { INBOX_ID, type Folder } from '../../src/shared/libraryModels';
 import { getSettings } from '../../src/shared/settings';
 import { t } from '../../src/shared/strings';
-import { beta, connection, current, type Page } from './session';
+import { beta, connection, current, registrationBinding, serverName, type Page } from './session';
 
-import type { Change, Pending, Replica } from './sync';
+import { holdReason, type Change, type Pending, type Replica } from './sync';
 type Post = Page['posts'][number];
 
 function path(folders: Folder[], folder: Folder) {
@@ -64,6 +64,7 @@ function Queue({ replica, resolve }: { replica: Replica; resolve: (change: Chang
     <h2>{t('serverPending')} ({pending.length})</h2>
     {pending.map(item => {
       const post = remote[item.operation];
+      const reason = !item.conflict && holdReason(page, item);
       const { tweetId, folderIds, name, snapshot } = item.input;
       const retry = post && !post.archived && typeof item.base === 'object' &&
         item.base?.generation === post.version.generation && (item.kind === 'classify' || item.kind === 'delete');
@@ -73,6 +74,12 @@ function Queue({ replica, resolve }: { replica: Replica; resolve: (change: Chang
         <p>{snapshot?.text || post?.snapshot.text}</p>
         {folderIds && <p>{post && (post.archived ? t('archiveName') : labels(post.folderIds))} → {labels(folderIds)}</p>}
         {item.kind === 'delete' && <p>{t('deletePost')}</p>}
+        {reason && <div class="row">
+          <span>⏸ {reason}</span>
+          <button onClick={() => {
+            if (confirm([t('serverKeep'), tweetId || name].join('\n'))) resolve({ remove: item.operation });
+          }}>{t('serverKeep')}</button>
+        </div>}
         {item.conflict && <div class="row">
           <button onClick={() => resolve({ remove: item.operation })}>{t('serverKeep')}</button>
           {(retry || restore) && <button onClick={() => {
@@ -93,7 +100,7 @@ function Queue({ replica, resolve }: { replica: Replica; resolve: (change: Chang
 function Manager() {
   const [auto, setAuto] = useState(false);
   const [replica, setReplica] = useState<Replica>();
-  const [page, setPage] = useState<Page>();
+  const [page, setPage] = useState<Page & { binding: string }>();
   const [error, setError] = useState('');
   const loading = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -116,7 +123,8 @@ function Manager() {
     try {
       const session = await current();
       if (!session) throw new Error('401');
-      if (write && (session.account !== page?.account || session.serverId !== page.serverId ||
+      const binding = registrationBinding(session);
+      if (write && (binding !== page?.binding || session.account !== page.account || session.serverId !== page.serverId ||
           session.epoch !== page.epoch)) throw new Error('409');
       const client = connection(session);
       const change = await write?.();
@@ -129,7 +137,7 @@ function Manager() {
       if (refreshOnly && document.querySelector('article form, details[open]')) return;
       setFilters(next);
       setReplica(result);
-      setPage(result.page);
+      setPage({ ...result.page, binding });
       setRevision(value => value + 1);
       if (!refreshOnly) setNotice(result.pending.length ? '' : success);
     } catch (err) {
@@ -179,7 +187,7 @@ function Manager() {
     if (!page) return;
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     const opened = tab?.id && await chrome.tabs.sendMessage(tab.id, {
-      type: 'serverDialog', handle: page.handle, binding: JSON.stringify([page.account, page.epoch, page.serverId]),
+      type: 'serverDialog', handle: page.handle, binding: page.binding,
     }).catch(() => false);
     if (opened) window.close();
     else setNotice(t('saveCurrentFail'));
@@ -201,13 +209,13 @@ function Manager() {
   return <main>
     <header>
       <div class="row">
-        <h1>PostShelf Server</h1>
+        <h1>{serverName}</h1>
         <button onClick={() => chrome.runtime.openOptionsPage()}>{t('settings')}</button>
         <button onClick={() => void load()} disabled={busy}>↻</button>
       </div>
       <div class="row">
         {page && <strong>@{page.handle}</strong>}
-        <a href={beta ? 'server.html' : 'manager.html'} target="_blank" rel="noopener">{t('openManager')}</a>
+        <a href="manager.html" target="_blank" rel="noopener">{t('openManager')}</a>
       </div>
     </header>
     <output aria-live="polite">{busy ? '…' : error || notice}</output>

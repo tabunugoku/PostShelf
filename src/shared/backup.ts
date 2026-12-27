@@ -114,6 +114,16 @@ function sources(
   return all;
 }
 
+/** 復元検査と同じ画像キーで、現在も参照されている収録済み画像を選ぶ。 */
+export function referencedImages(data: ExportData, refs: ReadonlyMap<string, string>) {
+  const allowed = sources(data, { media: true, avatars: true });
+  const retained = new Map<string, string>();
+  for (const [key, hash] of refs) {
+    if (allowed.has(key)) retained.set(key, hash);
+  }
+  return retained;
+}
+
 /** 本文や URL を含めず、確認が止まった処理を識別する。 */
 export class BackupPreviewError extends Error {}
 

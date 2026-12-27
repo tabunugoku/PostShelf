@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   constants, createReadStream, createWriteStream, linkSync, lstatSync, mkdtempSync, openAsBlob, readFileSync,
-  rmSync, statfsSync, unlinkSync, writeFileSync,
+  realpathSync, rmSync, statfsSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { inspectBackup, raster, sha256 } from '../src/shared/backup';
+import { inspectBackup, raster, referencedImages, sha256 } from '../src/shared/backup';
 import { PortableZip } from '../src/shared/portableZip';
 import { validatePortableData, type ExportData } from '../src/shared/storage';
 import { accountIdOf, UNKNOWN_ACCOUNT_ID } from '../src/shared/libraryModels';
@@ -244,22 +244,43 @@ export async function stage(file: string, parent: string) {
   }
 }
 
-async function readGeneration(dir: string, before: boolean) {
-  const path = join(dir, before ? pending : active);
+type ExportMode = 'export' | 'export-db';
+
+async function readOriginal(dir: string) {
   const map = join(dir, 'mapping.json');
-  const info = lstatSync(dir);
-  check(info.isDirectory() && (!process.getuid || (info.uid === process.getuid() && !(info.mode & 0o077))));
-  regular(path);
   regular(map);
   const receipt = JSON.parse(readFileSync(map, 'utf8'));
   const mapping: Mapping = receipt.mapping;
   const archive = join(dir, source);
   regular(archive);
   check(receipt.archive === await digest(archive), 'ARCHIVE_CHANGED');
-  const backup = await inspect(join(dir, source));
+  return { receipt, mapping, backup: await inspect(archive) };
+}
+
+async function readGeneration(dir: string, mode: ExportMode | 'activate') {
+  const before = mode === 'activate';
+  const path = join(dir, before ? pending : active);
+  const info = lstatSync(dir);
+  check(info.isDirectory() && (!process.getuid || (info.uid === process.getuid() && !(info.mode & 0o077))));
+  regular(path);
+  // 通常の移行で原本を失った場合に、画像や設定の欠落を見逃さない。
+  if (mode === 'export-db') {
+    for (const name of [pending, source, 'mapping.json']) {
+      check(!lstatSync(join(dir, name), { throwIfNoEntry: false }), 'MIGRATION_FILES_PRESENT');
+    }
+  }
+  const original = mode === 'export-db' ? undefined : await readOriginal(dir);
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     db.exec('BEGIN');
+    if (!original) {
+      // 固定 ID をブラウザへ渡さず、現在の対応表だけから所有者を復元する。
+      const data = snapshot(db, {
+        app: 'PostShelf', version: 2, exportedAt: 0, accounts: [], folders: [], bookmarks: [],
+      }, [], false);
+      return { data, backup: undefined };
+    }
+    const { receipt, mapping, backup } = original;
     const data = snapshot(db, backup.data, mapping, before);
     const meta = db.prepare('SELECT server_id, epoch FROM metadata').get()!;
     check(receipt.serverId === meta.server_id && (!before || receipt.epoch === meta.epoch), 'GENERATION_CHANGED');
@@ -279,7 +300,7 @@ export async function activate(dir: string, confirmation: string) {
     }
   }
   check(confirmation === await seal(dir), 'CONFIRMATION_MISMATCH');
-  const { data } = await readGeneration(dir, true);
+  const { data } = await readGeneration(dir, 'activate');
   const rows = counts(data);
   check(confirmation === await seal(dir), 'CONFIRMATION_MISMATCH');
   linkSync(join(dir, pending), join(dir, active));
@@ -289,18 +310,28 @@ export async function activate(dir: string, confirmation: string) {
 
 const json = (value: unknown) => new Blob([JSON.stringify(value)]);
 
-/** 現在の所属・新規保存分と原本の画像を、既存の Chrome 復元形式で書き出す。 */
-export async function exportGeneration(dir: string, output: string) {
+/** 現在の保存内容を Chrome 復元形式で書き出す。DB 単体の出力は明示した場合だけ許可する。 */
+export async function exportGeneration(dir: string, output: string, mode: ExportMode = 'export') {
   check(!lstatSync(output, { throwIfNoEntry: false }), 'OUTPUT_EXISTS');
-  const { data, backup } = await readGeneration(dir, false);
+  const { data, backup } = await readGeneration(dir, mode);
+  if (mode === 'export-db') {
+    // 自分で出力したファイルを次回の移行原本と取り違えない。別名で参照した親も照合する。
+    const path = relative(realpathSync(dir), realpathSync(dirname(output)));
+    check(isAbsolute(path) || path === '..' || path.startsWith('..' + sep), 'OUTPUT_INSIDE_SERVER');
+  }
+  const verifiedCounts = counts(data);
   data.exportedAt = Date.now();
   const posts = json(data);
-  const settings = backup.prefs && json(backup.prefs);
+  const settings = backup?.prefs && json(backup.prefs);
+  const refs = backup ? referencedImages(data, backup.refs) : new Map<string, string>();
+  // 異なる画像キーで同じ実体を共有することがある。容量と出力はハッシュ単位で数える。
+  const hashes = new Set(refs.values());
+  const blobs = backup ? [...backup.blobs].filter(([hash]) => hashes.has(hash)) : [];
   const manifest = json({
-    app: 'PostShelf', version: 1, images: [...backup.refs], failed: 0,
+    app: 'PostShelf', version: 1, images: [...refs], failed: 0,
     bookmarks: await sha256(posts), settings: settings ? await sha256(settings) : null,
   });
-  const images = [...backup.blobs.values()].reduce((n, blob) => n + blob.size + 512, 0);
+  const images = blobs.reduce((n, [, blob]) => n + blob.size + 512, 0);
   capacity(dirname(output), posts.size + (settings?.size ?? 0) + manifest.size + images + 4096);
   const temp = output + '.' + randomUUID() + '.partial';
   const file = await open(temp, 'wx', 0o600);
@@ -312,16 +343,16 @@ export async function exportGeneration(dir: string, output: string) {
     });
     await zip.add('bookmarks.json', posts);
     if (settings) await zip.add('settings.json', settings);
-    for (const [hash, image] of backup.blobs) await zip.add('images/' + hash, image);
+    for (const [hash, image] of blobs) await zip.add('images/' + hash, image);
     await zip.add('manifest.json', manifest);
     await zip.finish();
     await file.sync();
     await file.close();
     const verified = await inspect(temp);
     check(isDeepStrictEqual(verified.data, data) &&
-      isDeepStrictEqual(verified.refs, backup.refs), 'READBACK_MISMATCH');
+      isDeepStrictEqual(verified.refs, refs), 'READBACK_MISMATCH');
     linkSync(temp, output);
-    return { verified: counts(data), images: verified.refs.size, missing: verified.missing };
+    return { verified: verifiedCounts, images: verified.refs.size, missing: verified.missing, settings: !!verified.prefs };
   } finally {
     await file.close();
     rmSync(temp, { force: true });

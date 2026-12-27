@@ -1,6 +1,7 @@
+import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { confirmAccount } from '../server/src/accounts';
-import { existsSync, mkdtempSync, openAsBlob, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, openAsBlob, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, expect, it } from 'vitest';
@@ -13,13 +14,15 @@ import { imageKey } from '../src/shared/restoredImages';
 let parent: string;
 let file: string;
 const media = 'https://pbs.twimg.com/media/example.jpg';
+const quotedMedia = 'https://pbs.twimg.com/media/sample_quote.jpg';
 const image = new Blob([Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64')]);
 const json = (value: unknown) => new Blob([JSON.stringify(value)]);
 
 beforeEach(({ onTestFinished }) => {
-  parent = mkdtempSync(join(tmpdir(), 'postshelf-trial-'));
+  const root = mkdtempSync(join(tmpdir(), 'postshelf-trial-'));
+  parent = root;
   file = join(parent, 'input.postshelf');
-  onTestFinished(() => rmSync(parent, { recursive: true, force: true }));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
 });
 
 async function fixture(mode = '') {
@@ -28,15 +31,27 @@ async function fixture(mode = '') {
   const folders = ['a', 'b', 'c'].map((id, order) => ({
     id, accountId, name: id, order, icon: 'ti-star', parentId: ['a', 'b'][order - 1],
   }));
-  const quote = { author: '見本', handle: '@sample_quote', text: '引用', media: [] };
+  const quote = { author: '見本', handle: '@sample_quote', text: '引用', media: [] as string[] };
   const snapshot = { ...quote, quote, media: [media], url: 'https://x.com/sample_quote/status/10' };
   const bookmarks = [...ids, 'unknown'].map((owner, i) => ({
     tweetId: '10', accountId: owner, snapshot, savedAt: 100 + i, archived: i > 0,
     folderIds: i > 0 ? [] : mode === 'orphan' ? ['c'] : ['a', 'b', 'c'],
   }));
+  if (mode === 'sharedHash') {
+    // 別アカウントのアーカイブ済み投稿だけが引用画像を参照する。
+    bookmarks[1].snapshot = { ...snapshot, media: [], quote: { ...quote, media: [quotedMedia] } };
+    bookmarks[2].snapshot = { ...snapshot, media: [] };
+  }
+  if (mode === 'avatarOnly') {
+    for (const row of bookmarks) row.snapshot = { ...snapshot, media: [] };
+  }
+  const accounts = (mode === 'noAccount' ? [] : ids).map(id => ({
+    id, handle: id, lastSeenAt: 1,
+    ...(mode === 'avatarOnly' && id === 'sample_b' ? { avatar: media } : {}),
+  }));
   const posts = json({
     app: 'PostShelf', version: 2, exportedAt: 1, folders, bookmarks,
-    accounts: (mode === 'noAccount' ? [] : ids).map(id => ({ id, handle: id, lastSeenAt: 1 })),
+    accounts,
   });
   const settings = json({ language: 'ja' });
   const hash = mode === 'hash' ? '0'.repeat(64) : await sha256(image);
@@ -45,13 +60,82 @@ async function fixture(mode = '') {
   await zip.add('bookmarks.json', posts);
   await zip.add('settings.json', settings);
   if (mode !== 'missing') await zip.add('images/' + hash, image);
+  const images = mode === 'missing' ? [] : [[imageKey(media), hash]];
+  if (mode === 'sharedHash') images.push([imageKey(quotedMedia), hash]);
   await zip.add('manifest.json', json({
     app: 'PostShelf', version: 1, bookmarks: await sha256(posts), settings: await sha256(settings),
-    images: mode === 'missing' ? [] : [[imageKey(media), hash]], failed: 0,
+    images, failed: 0,
   }));
   await zip.finish();
   writeFileSync(file, new Uint8Array(await new Blob(blobs).arrayBuffer()));
 }
+
+it('init した DB から現在のハンドルと保存内容を出力し、固定 ID は移送しない', async () => {
+  parent = join(parent, 'server');
+  execFileSync(process.execPath, ['server/cli.mjs', 'init', parent]);
+  const path = join(parent, 'library.sqlite');
+  const db = new DatabaseSync(path);
+  let id: string;
+  try {
+    id = confirmAccount(db, { kind: 'register', handle: 'sample_old' }).id;
+    confirmAccount(db, { kind: 'link', id, expected: 'sample_old', handle: 'sample_new' });
+    confirmAccount(db, { kind: 'register', handle: 'sample_empty' });
+  } finally {
+    db.close();
+  }
+  const library = new SqliteLibrary(path);
+  try {
+    const account = library.account(id);
+    const folder = await account.createFolder({ name: '星図' });
+    await account.save({
+      tweetId: '10', folderIds: [folder.id],
+      snapshot: {
+        author: '見本', handle: '@sample_star', text: '観測', media: [media], url: 'https://x.com/sample_star/status/10',
+      },
+    });
+  } finally {
+    library.close();
+  }
+  await expect(exportGeneration(parent, file)).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(existsSync(file)).toBe(false);
+  await exportGeneration(parent, file, 'export-db');
+  const { data, missing } = await inspectBackup(await openAsBlob(file));
+  expect(data.accounts.map(a => a.id)).toEqual(['sample_new', 'sample_empty']);
+  expect(data.folders).toMatchObject([{ accountId: 'sample_new', name: '星図' }]);
+  expect(data.bookmarks).toMatchObject([{ accountId: 'sample_new', folderIds: [data.folders[0].id] }]);
+  expect(JSON.stringify(data)).not.toContain(id);
+  expect(missing).toBe(1);
+  await expect(exportGeneration(parent, file, 'export-db')).rejects.toThrow('OUTPUT_EXISTS');
+});
+
+it('DB 単体の出力を保存先の直下や配下に作らない', async () => {
+  new SqliteLibrary(join(parent, 'library.sqlite')).close();
+  mkdirSync(join(parent, 'nested'));
+  for (const target of [join(parent, 'source.postshelf'), join(parent, 'nested', 'copy.postshelf')]) {
+    await expect(exportGeneration(parent, target, 'export-db')).rejects.toThrow('OUTPUT_INSIDE_SERVER');
+    expect(existsSync(target)).toBe(false);
+  }
+});
+
+it.each(['source.postshelf', 'mapping.json', 'pending.sqlite'])('移行中の %s が残る場合は DB 単体で出力しない', async name => {
+  new SqliteLibrary(join(parent, 'library.sqlite')).close();
+  writeFileSync(join(parent, name), 'broken');
+  await expect(exportGeneration(parent, file, 'export-db')).rejects.toThrow('MIGRATION_FILES_PRESENT');
+  expect(existsSync(file)).toBe(false);
+});
+
+it('未割当の固定 ID が複数あるときは旧版の未設定に統合しない', async () => {
+  const path = join(parent, 'library.sqlite');
+  new SqliteLibrary(path).close();
+  const db = new DatabaseSync(path);
+  try {
+    db.exec("INSERT INTO accounts VALUES ('first'), ('second')");
+  } finally {
+    db.close();
+  }
+  await expect(exportGeneration(parent, file, 'export-db')).rejects.toThrow('AMBIGUOUS_ACCOUNT');
+  expect(existsSync(file)).toBe(false);
+});
 
 it('確認後に有効化し、追加したフォルダと全アカウントの画像・引用・所属を再出力する', async () => {
   await fixture();
@@ -77,6 +161,30 @@ it('確認後に有効化し、追加したフォルダと全アカウントの�
   expect(after.prefs).toEqual(before.prefs);
   expect(await sha256([...after.blobs.values()][0])).toBe(await sha256(image));
   await expect(exportGeneration(dir, output)).rejects.toThrow();
+});
+
+it.each([
+  { mode: 'sharedHash', retained: quotedMedia, name: '別キーで同じ実体を参照するアーカイブ済みの引用' },
+  { mode: 'sharedKey', retained: media, name: '別アカウントと未割当の同じ画像キー' },
+  { mode: 'avatarOnly', retained: media, name: 'アカウントのアイコンだけが参照する画像' },
+])('削除後も再出力で画像を保つ（$name）', async ({ mode, retained }) => {
+  await fixture(mode);
+  const { dir, mapping, confirmation } = await stage(file, parent);
+  await activate(dir, confirmation);
+  const db = new SqliteLibrary(join(dir, 'library.sqlite'));
+  try {
+    const { id, handle } = mapping[0];
+    const base = db.detail(id, handle, '10').version!;
+    db.apply(id, 'delete-10', { kind: 'delete', input: { tweetId: '10' }, base });
+  } finally {
+    db.close();
+  }
+  const output = join(parent, 'shared.postshelf');
+  await exportGeneration(dir, output);
+  const { refs, blobs } = await inspectBackup(await openAsBlob(output));
+  const hash = await sha256(image);
+  expect([...refs]).toEqual([[imageKey(retained), hash]]);
+  expect(await sha256(blobs.get(hash)!)).toBe(hash);
 });
 
 it('未収録画像を破損と区別する', async () => {

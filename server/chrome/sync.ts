@@ -1,6 +1,8 @@
 import type { Page } from './session';
+import { browserScope, browserWrites, supportsWrite, type BrowserChange } from '../../src/shared/libraryAccess';
 import { leafMemberFolders } from '../../src/shared/folderRules';
 import { INBOX_ID } from '../../src/shared/libraryModels';
+import { collectionOrder } from '../../src/shared/ordering';
 
 type Post = Page['posts'][number] & { position: number };
 type Identity = Pick<Page, 'account' | 'serverId' | 'epoch'>;
@@ -11,8 +13,11 @@ type Batch = Meta & { removed: string[]; posts: Post[]; more: boolean };
 /** 再送のたびに ID や基準版を作り直さない。認証情報は保存しない。 */
 export type Pending = {
   operation: string;
-  kind: 'classify' | 'create' | 'save' | 'delete' | 'enrich' | 'restore';
-  input: { tweetId?: string; folderIds?: string[]; name?: string; snapshot?: { text: string } };
+  kind: BrowserChange;
+  input: {
+    tweetId?: string; handle?: string; folderIds?: string[]; name?: string; snapshot?: { text: string };
+    collectedAt?: number; below?: string; belowGeneration?: string;
+  };
   base: Post['version'] | number | null;
   original?: string[];
   conflict?: boolean;
@@ -24,12 +29,26 @@ export type Pending = {
 export type Change = {
   add?: Pending;
   remove?: string;
-  collect?: { handle: string; posts: Pending['input'][]; repair: boolean };
+  collect?: {
+    handle: string;
+    posts: (Pending['input'] & { tweetId: string; listIndex?: number })[];
+    startedAt?: number;
+    repair: boolean;
+  };
 };
+
+const prefix = 'postshelf:sync:';
+
+/** 保留の理由を最新の同期情報から求める。競合とは別に扱う。 */
+export function holdReason(meta: Pick<Page, 'writes' | 'scopes'>, item: Pending) {
+  const scope = browserScope(item.kind);
+  if (!scope || scope === 'read' || !meta.scopes.includes(scope)) return 403;
+  if (!supportsWrite(meta.writes, item.kind, item.input)) return 409;
+}
 
 function databaseName(api: Pick<Transport, 'identity' | 'endpoint'>) {
   const { account, serverId, epoch } = api.identity;
-  return 'postshelf:sync:' + JSON.stringify([api.endpoint, serverId, epoch, account]);
+  return prefix + JSON.stringify([api.endpoint, serverId, epoch, account]);
 }
 
 /** 自動取り込みと全文補完では、表示順や検索条件に依存せず同期済みのデータを読む。 */
@@ -49,11 +68,13 @@ export async function cached<T>(
 }
 
 type Transport = {
+  changed?: () => void;
+  granted?: string[];
   identity: Identity;
   endpoint: string;
   check: () => Promise<void>;
   pull: (after: number | null, key: string | null) => Promise<Batch>;
-  push: (item: Pending) => Promise<void>;
+  push: (item: Pending, writeApi: number | undefined) => Promise<void>;
 };
 
 function request<T>(req: IDBRequest<T>) {
@@ -81,6 +102,26 @@ export async function pendingCount(endpoint: string, identity: Identity) {
   } finally {
     db.close();
   }
+}
+
+/** 登録解除済みの複製も含め、復元前の同じ保存先だけを数える。 */
+export async function pendingAccounts(endpoint: string, serverId: string, epoch: string) {
+  const rows: { account: string; count: number }[] = [];
+  for (const { name } of await indexedDB.databases()) {
+    if (!name?.startsWith(prefix)) continue;
+    let key: unknown;
+    try {
+      key = JSON.parse(name.slice(prefix.length));
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(key) || typeof key[3] !== 'string') continue;
+    const identity = { serverId, epoch, account: key[3] };
+    if (databaseName({ endpoint, identity }) !== name) continue;
+    const count = await pendingCount(endpoint, identity);
+    if (count) rows.push({ account: identity.account, count });
+  }
+  return rows;
 }
 
 function rejected(error: unknown): error is Error {
@@ -129,11 +170,13 @@ export type Replica = {
 
 /** 端末内の複数画面を直列化し、再起動後も最後に確定したページから再開する。 */
 export async function synchronize(
-  api: Transport, filters: { query: string; folder: string; offset: number; metadataOnly?: boolean },
+  api: Transport,
+  filters: { query: string; folder: string; offset: number; metadataOnly?: boolean; overview?: boolean | Page },
   change?: Change,
 ): Promise<Replica> {
   const { account, serverId, epoch } = api.identity;
   const name = databaseName(api);
+  if (filters.overview && change) throw new Error('403');
   return navigator.locks.request(name, async () => {
     await api.check();
     const db = await open(name);
@@ -141,29 +184,77 @@ export async function synchronize(
       const read = (store: string) => db.transaction(store).objectStore(store);
       const get = (id: string) => request<Post | undefined>(read('posts').get(id));
       let meta: Meta | undefined = await request(read('state').get('meta'));
+      const previousCursor = meta?.cursor;
+      const previousKey = meta?.key;
+      // 同じ固定 ID に権限を狭めて再登録した直後は、旧キャッシュの権限を使わない。
+      const allowed = (scopes: string[]) => scopes.filter(scope => !api.granted || api.granted.includes(scope));
+      if (meta && meta.api !== 1) throw new Error('409');
+      if (meta) meta.scopes = allowed(meta.scopes);
+      const writeApi = () => meta?.writes === undefined ? undefined : browserWrites.version;
       let pending: Pending[] = await request(read('state').get('pending')) ?? [];
-      const persist = () => commit(db, state => state.put(pending, 'pending'));
+      // 登録の再確認から IDB の確定まで解除・再登録を待たせる。通信中は端末ロックを持たない。
+      const guardedCommit = (changes: Parameters<typeof commit>[1]) => navigator.locks.request('device', async () => {
+        await api.check();
+        await commit(db, changes);
+      });
+      const persist = () => guardedCommit(state => state.put(pending, 'pending'));
       if (change) {
         if (change.collect) {
-          const { handle, posts, repair } = change.collect;
+          const { handle, posts, repair, startedAt } = change.collect;
           if (!meta || meta.handle !== handle || !meta.scopes.includes('save')) throw new Error('403');
-          const queued = new Set(pending.map(item => item.input.tweetId));
-          for (const input of posts) {
-            if (!input.tweetId || queued.has(input.tweetId)) continue;
-            const prior = await get(input.tweetId);
-            if (prior?.archived || (repair && !prior)) continue;
-            pending.push({
-              operation: crypto.randomUUID(), kind: prior ? 'enrich' : 'save',
-              input, base: prior?.version ?? null, automatic: true,
+          const queued = new Map(pending.map(item => [item.input.tweetId, item]));
+          const saved = new Map<string, Post>();
+          for (const id of new Set(posts.map(p => p.tweetId))) {
+            const post = await get(id);
+            if (post) saved.set(id, post);
+          }
+          const enqueue = (kind: BrowserChange, input: Pending['input'], base: Pending['base']) => {
+            if (!supportsWrite(meta?.writes, kind, input)) throw new Error('409');
+            const item = { operation: crypto.randomUUID(), kind, input, base, automatic: true };
+            pending.push(item);
+            queued.set(input.tweetId, item);
+          };
+          if (repair) {
+            for (const { tweetId, snapshot } of posts) {
+              const prior = saved.get(tweetId);
+              if (snapshot && prior && !prior.archived && !queued.has(tweetId)) {
+                enqueue('enrich', { handle, tweetId, snapshot }, prior.version);
+              }
+            }
+          } else {
+            if (typeof startedAt !== 'number' || !Number.isSafeInteger(startedAt)) throw new Error('400');
+            const { order, corrections } = collectionOrder(posts, startedAt, id => {
+              // 切断中の前回末尾は日時の基準にだけ使い、未確定の投稿を補正しない。
+              const item = queued.get(id);
+              if (!item) return saved.get(id);
+              const savedAt = item.input.collectedAt ?? saved.get(id)?.savedAt;
+              if (savedAt !== undefined) return { savedAt, folderIds: [] };
             });
-            queued.add(input.tweetId);
+            for (const { tweetId, below, savedAt } of corrections) {
+              const lower = saved.get(below);
+              if (!lower || queued.has(tweetId)) continue;
+              enqueue('order', {
+                handle, tweetId, below, belowGeneration: lower.version.generation, collectedAt: savedAt,
+              }, saved.get(tweetId)!.version);
+            }
+            for (const { tweetId, snapshot } of posts) {
+              const collectedAt = order.get(tweetId);
+              if (snapshot && collectedAt !== undefined && !queued.has(tweetId)) {
+                enqueue('save', { handle, tweetId, snapshot, collectedAt }, null);
+              }
+            }
           }
         }
         if (change.remove) {
-          if (!pending.some(item => item.conflict && item.operation === change.remove)) throw new Error('409');
+          const target = pending.find(item => item.operation === change.remove);
+          if (!target || (!target.conflict && (change.add || !meta || !holdReason(meta, target)))) {
+            throw new Error('409');
+          }
           pending = pending.filter(item => item.operation !== change.remove);
         }
         if (change.add) {
+          const scope = browserScope(change.add.kind);
+          if (!scope || scope === 'read' || (api.granted && !api.granted.includes(scope))) throw new Error('403');
           const id = change.add.input.tweetId;
           if (id && pending.some(item => item.input.tweetId === id)) throw new Error('PENDING');
           let item = change.add;
@@ -171,7 +262,9 @@ export async function synchronize(
             const existing = await get(id);
             if (existing) item = { ...item, kind: 'enrich', base: existing.version };
           }
-          pending.push(item);
+          if (meta && !supportsWrite(meta.writes, item.kind, item.input)) throw new Error('409');
+          // 拒否応答が古くても、呼び出し元の操作に競合や失敗回数を書き戻さない。
+          pending.push(structuredClone(item));
         }
         await persist();
       }
@@ -198,10 +291,9 @@ export async function synchronize(
               batch.posts.some(post => post.accountId !== account) || folders?.some(f => f.accountId !== account)) {
             throw new Error('409');
           }
-          const next: Meta = { account, serverId, epoch, handle, cursor, key, scopes, api: version,
-            folders: folders ?? meta!.folders };
-          await api.check();
-          await commit(db, (state, posts) => {
+          const next: Meta = { account, serverId, epoch, handle, cursor, key, scopes: allowed(scopes), api: version,
+            writes: batch.writes, folders: folders ?? meta!.folders };
+          await guardedCommit((state, posts) => {
             if (!meta) posts.clear();
             for (const post of batch.posts) posts.put(post);
             for (const id of batch.removed) posts.delete(id);
@@ -222,18 +314,14 @@ export async function synchronize(
       const acknowledged = new Set<Pending>();
       try {
         await pull();
-        for (const item of [...pending]) {
+        // 管理タブは差分の受信だけを行う。閲覧を送信の契機にしない。
+        for (const item of filters.overview ? [] : [...pending]) {
           if (item.conflict) continue;
           await api.check();
-          const scope = item.kind === 'delete' ? 'delete' :
-            ['create', 'classify'].includes(item.kind) ? 'classify' : 'save';
-          if (!meta!.scopes.includes(scope)) {
-            item.conflict = true;
-            await persist();
-            continue;
-          }
+          // 片側更新中は未対応の操作を元の ID のまま保留する。
+          if (holdReason(meta!, item)) continue;
           try {
-            await api.push(item);
+            await api.push(item, writeApi());
           } catch (error) {
             if (!rejected(error)) throw error;
             if (error.message !== '409') {
@@ -241,7 +329,7 @@ export async function synchronize(
               continue;
             }
             await pull();
-            if (item.conflict) continue;
+            if (item.conflict || holdReason(meta!, item)) continue;
             const post = item.input.tweetId ? await get(item.input.tweetId) : undefined;
             if (post && !post.archived && item.kind === 'classify' &&
                 typeof item.base === 'object' && item.base?.generation === post.version.generation) {
@@ -262,7 +350,7 @@ export async function synchronize(
               await persist();
               try {
                 await api.check();
-                await api.push(merged);
+                await api.push(merged, writeApi());
               } catch (retry) {
                 if (!rejected(retry)) throw retry;
                 await defer(merged, retry);
@@ -291,6 +379,22 @@ export async function synchronize(
       }
       await api.check();
       if (!meta) throw new Error('409');
+      if (meta.cursor !== previousCursor || meta.key !== previousKey) api.changed?.();
+      if (filters.overview) {
+        if (meta.key !== null) throw new Error('409');
+        const last = filters.overview;
+        // 通常のページには overviewCursor がない。全件を取得済みの同じ複製だけを再利用する。
+        if (last !== true && last.overviewCursor === meta.cursor && last.account === account &&
+            last.serverId === serverId && last.epoch === epoch && last.handle === meta.handle) {
+          return { page: last, pending: [], remote: {}, offline };
+        }
+        // 25 件のページをつなぐ間に版が混ざらないよう、同じロック内で一覧と集計の元を一度に読む。
+        const posts: Post[] = await request(read('posts').getAll());
+        posts.sort((a, b) => a.position - b.position);
+        await api.check();
+        const page = { ...meta, posts, more: false, overviewCursor: meta.cursor };
+        return { page, pending: [], remote: {}, offline };
+      }
       const remote: Replica['remote'] = {};
       for (const item of pending) {
         if (item.input.tweetId) remote[item.operation] = await get(item.input.tweetId);
@@ -305,7 +409,7 @@ export async function synchronize(
         const haystack = [text, handle, author, quote?.text, quote?.author, quote?.handle]
           .join(' ').normalize('NFKC').toLowerCase();
         return terms.every(term => haystack.includes(term));
-      }).sort((a, b) => b.savedAt - a.savedAt || b.position - a.position);
+      }).sort((a, b) => b.savedAt - a.savedAt || a.position - b.position);
       await api.check();
       return { page: { ...meta, posts: posts.slice(offset, offset + 25), more: posts.length > offset + 25 },
         pending, remote, offline };

@@ -80,6 +80,7 @@ v2〜v93 は実装済み。バージョン 2.2.2 の変更点と更新手順は 
 
 契約は Antigravity (Gemini 枠と 3rd-party `3p` 枠の 2 系統) と ChatGPT Plus (`codex`) を継続し、Claude Pro (`claude`) は 2027-01-02 で解約予定。統括は原則 `--agent antigravity --model gemini-4-neon` (L1 単体作業では `gemini-pro-orchestrator-neon` も可) とし、Antigravity の Gemini 枠が制限中のときは `--agent codex --model gpt-6.3-astra` で代行する (ただし L3 の実装とレビューを別系列に分ける原則は維持する)。
 
+レビュー用モデルの世代は、両期間とも下記の「レビュー用モデルの選び方」に従う。
 2027-01-02 までは Claude Pro 枠を優先消化し、次の組み合わせを使う。
 
 | 担当 | Orca の起動オプション |
@@ -87,23 +88,35 @@ v2〜v93 は実装済み。バージョン 2.2.2 の変更点と更新手順は 
 | L2 の定型作業 | `--agent claude --model claude-haiku-5-5` (枠枯渇時は `--agent codex --model gpt-6-luna`) |
 | L2 の複雑な処理 | `--agent claude --model claude-sonnet-5-5` (負荷分散に `--agent codex --model gpt-6.2-sol`) |
 | L3 の実装 | `--agent claude --model claude-opus-5-5` (最難関は `claude-fable-5-2`) または `--agent codex --model gpt-6.3-astra` |
-| L3 で Claude 系が実装した場合のレビュー | `--agent codex --model gpt-6.3-astra` または `gpt-6.2-sol` |
-| L3 で GPT 系が実装した場合のレビュー | `--agent claude --model claude-opus-5-5` (または `--agent antigravity --model gemini-4-neon`) |
-| L3 で Gemini 系が実装した場合のレビュー | `--agent codex --model gpt-6.3-astra` (または `--agent claude --model claude-opus-5-5`) |
+| L3 で Claude 系が実装した場合のレビュー | GPT 系 (`codex`) |
+| L3 で GPT 系が実装した場合のレビュー | Claude Opus 系 (`claude` または `antigravity`) または Gemini 系 (`antigravity`) |
+| L3 で Gemini 系が実装した場合のレビュー | GPT 系 (`codex`) または Claude Opus 系 (`claude` または `antigravity`) |
 
-2027-01-03 以降は Antigravity (Gemini 枠・`3p` 枠) と Codex (ChatGPT Plus) の 3 枠で次の組み合わせを使う。Antigravity の `3p` 枠 (`claude-opus-5-5` / `claude-sonnet-5-5`) は定型作業には使わず、L2 の複雑処理や L3 の実装・レビューに温存する。
+2027-01-03 以降は Antigravity (Gemini 枠・`3p` 枠) と Codex (ChatGPT Plus) の 3 枠で次の組み合わせを使う。Antigravity の `3p` 枠 (Claude Opus / Sonnet) は定型作業には使わず、L2 の複雑処理や L3 の実装・レビューに温存する。
 
 | 担当 | Orca の起動オプション |
 |---|---|
 | L2 の定型作業 | `--agent codex --model gpt-6-luna` (Gemini 枠で回す場合は `--agent antigravity --model gemini-4-hydrogen`) |
 | L2 の複雑な処理 | `--agent codex --model gpt-6.2-sol` (UI・文言系や負荷分散は `--agent antigravity --model claude-sonnet-5-5`、画面検証系は `--agent codex --model gpt-6.1-terra`) |
 | L3 の実装 | `--agent codex --model gpt-6.3-astra` (設計・文脈重視や GPT 枠温存時は `--agent antigravity --model claude-opus-5-5` または `gemini-4-neon`) |
-| L3 で GPT 系が実装した場合のレビュー | `--agent antigravity --model gemini-4-neon` または `--agent antigravity --model claude-opus-5-5` (`3p` 枠) |
-| L3 で Gemini 系が実装した場合のレビュー | `--agent codex --model gpt-6.3-astra` (または `gpt-6.2-sol`) |
-| L3 で Claude 系 (`3p` 枠) が実装した場合のレビュー | `--agent codex --model gpt-6.3-astra` (または `gpt-6.2-sol`) |
+| L3 で GPT 系が実装した場合のレビュー | Gemini 系または Claude Opus 系 (`antigravity`) |
+| L3 で Gemini 系が実装した場合のレビュー | GPT 系 (`codex`) |
+| L3 で Claude 系 (`3p` 枠) が実装した場合のレビュー | GPT 系 (`codex`) |
 
 起動前に `orca agent models --agent <agent> --environment local` で指定した ID が一覧にあるか確かめる。
-指定のモデルが使えない場合は、同じ系列の同等以上のモデルを選ぶ。L3 で実装とレビューを別系列に分けられない場合は、レビュー未完了と明記して統括に戻す。
+実装用の指定モデルが使えない場合は、同じ系列の同等以上のモデルを選ぶ。
+
+### レビュー用モデルの選び方
+
+1. レビューを別ワーカーに依頼するたびに、上表の候補となる各契約枠で
+   `orca agent models --agent <agent> --environment local` を実行する。再レビューでも確認する。
+2. Claude Opus、Gemini、GPT の各系列で、利用可能な上位モデルの最新世代を選ぶ。
+   マイナー版も比較する。同じ系列を複数の枠で使える場合は、世代を優先し、同世代なら契約枠の優先順に従う。
+   例えば Claude Pro に Opus 5.5、Antigravity に Opus 5.6 がある場合は後者を使う。
+3. 確認した ID を `--model` に指定する。既存ワーカーが旧世代なら新しいワーカーを起動する。
+   実行時に選ばれたモデルを確認し、レビュー結果とともに実際のモデル名と版を報告する。
+4. 最新世代を使えないときは、表の別系列の最新世代を試す。L3 では実装と異なる系列を必須とする。
+   条件を満たせなければ旧世代へ自動で切り替えず、理由とレビュー未完了を統括に報告する。
 
 ### レビューと統合
 

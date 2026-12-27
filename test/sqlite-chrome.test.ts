@@ -2,17 +2,25 @@ import { request } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmdirSync } from 'node:fs';
+import { mkdtempSync, openAsBlob, rmdirSync, unlinkSync } from 'node:fs';
+import { capturePost } from '../server/chrome/snapshot';
+import { exportGeneration } from '../server/migration';
+import { inspectBackup } from '../src/shared/backup';
+import type { Snapshot } from '../src/shared/libraryModels';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { IDBFactory } from 'fake-indexeddb';
-import { pendingCount, synchronize, type Pending, type Change } from '../server/chrome/sync';
+import { pendingAccounts, pendingCount, synchronize, type Pending, type Change } from '../server/chrome/sync';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { temporaryDatabaseCleanup, withCleanup } from '../server/cleanup.mjs';
 import { verifyDatabase } from '../server/src/recovery';
 import { Devices } from '../server/src/devices';
 import { listen } from '../server/src/listener';
 import { SqliteLibrary } from '../server/src/sqlite';
+import { addCollected, listBookmarksOf } from '../src/shared/storage';
+import { installChromeMock } from './chrome-mock';
+import type { Page } from '../server/chrome/session';
+import { seedBookmarks } from './stored-bookmarks';
 
 const origin = 'chrome-extension://' + 'a'.repeat(32);
 const snapshot = { author: '見本', handle: '@sample_post', text: '春のＡＢＣと桜', media: [] };
@@ -22,6 +30,7 @@ const input = {
 };
 const list = { account: 'a', query: '', folder: '', offset: 0 };
 let library: SqliteLibrary;
+let dir: string;
 let devices: Devices;
 let db: DatabaseSync;
 let endpoint: string;
@@ -53,7 +62,7 @@ function operation(kind: string, data: unknown, base: unknown = null) {
 }
 
 beforeEach(async ({ onTestFinished }) => {
-  const dir = mkdtempSync(join(tmpdir(), 'postshelf-chrome-'));
+  dir = mkdtempSync(join(tmpdir(), 'postshelf-chrome-'));
   const file = join(dir, 'library.sqlite');
   library = new SqliteLibrary(file);
   db = new DatabaseSync(file);
@@ -156,8 +165,8 @@ it('保存日時が同じでもページの重複を避け、アーカイブを�
   const second = await (await post('library', { ...list, offset: 25 })).json();
   expect(first.posts).toHaveLength(25);
   expect(first.more).toBe(true);
-  expect(first.posts[0].tweetId).toBe('26');
-  expect(second.posts.map((p: { tweetId: string }) => p.tweetId)).toEqual(['1']);
+  expect(first.posts[0].tweetId).toBe('1');
+  expect(second.posts.map((p: { tweetId: string }) => p.tweetId)).toEqual(['26']);
   expect(second.more).toBe(false);
 });
 
@@ -181,6 +190,28 @@ it('Origin・サーバー ID・ハンドルが異なる場合は拒否する', a
   expect(() => devices.issue('sample', 'agent', 'a', 'read,save', endpoint, '-', 1)).toThrow('INVALID_GRANT');
 });
 
+it('旧端末の分類でも未知の投稿項目と本文の追加情報を残す', async () => {
+  await post('operations', operation('save', input));
+  db.exec(`UPDATE posts SET data = json_set(data, '$.future', json('[1,2]'), '$.snapshot.future', '見本')`);
+  const base = library.version('a', '100');
+  const request = operation('classify', { tweetId: '100', folderIds: [] }, base);
+  expect((await post('operations', request)).status).toBe(200);
+  expect(await library.account('a').get('100')).toMatchObject({ future: [1, 2], snapshot: { future: '見本' } });
+});
+
+it('未知の書込版と操作は確定せず、版指定の有無をまたいだ再送は一度だけ確定する', async () => {
+  const page = await (await post('library', list)).json();
+  expect(page.writes).toMatchObject({ version: 1, operations: expect.arrayContaining(['save']) });
+  const request = { ...operation('save', input), durable: true };
+  expect((await post('operations', { ...request, writeApi: 2 })).status).toBe(400);
+  expect((await post('operations', { ...request, writeApi: 1, kind: 'future' })).status).toBe(400);
+  expect(db.prepare('SELECT * FROM operations').all()).toHaveLength(0);
+  expect(await library.account('a').get('100')).toBeFalsy();
+  expect((await post('operations', request)).status).toBe(200);
+  expect((await post('operations', { ...request, writeApi: 1 })).status).toBe(200);
+  expect(db.prepare('SELECT * FROM operations').all()).toHaveLength(1);
+});
+
 it('アーカイブしたポストは現在の版を指定しても分類できない', async () => {
   await post('operations', operation('save', input));
   db.exec(`UPDATE posts SET data = json_set(data, '$.archived', json('true'));
@@ -197,7 +228,9 @@ it('移行の件数は登録したアカウントに限定し、本文を返さ�
   expect(response.status).toBe(200);
   const counts = await response.json();
   expect(counts).toMatchObject({ handle: 'sample_a', posts: 0, archived: 0, folders: 0 });
-  expect(Object.keys(counts).sort()).toEqual(['api', 'archived', 'epoch', 'folders', 'handle', 'posts', 'serverId']);
+  expect(Object.keys(counts).sort()).toEqual([
+    'api', 'archived', 'epoch', 'folders', 'handle', 'posts', 'serverId', 'writes',
+  ]);
   expect((await post('library', { account: 'b', totals: true })).status).toBe(403);
 });
 
@@ -370,7 +403,9 @@ it('MCP は不正な Host を拒否し、長さ未定の転送にも上限と旧
   expect(JSON.parse(result.content[0].text).account).toBe('a');
 });
 
-function syncClient(storage: IDBFactory, credential = token) {
+function syncClient(storage: IDBFactory, credential = token, adapt = (page: Record<string, unknown>) => page) {
+  const changed = vi.fn();
+  const sent: unknown[] = [];
   let offline = false;
   let drop = false;
   let expired = false;
@@ -387,6 +422,7 @@ function syncClient(storage: IDBFactory, credential = token) {
       refused = 0;
       throw new Error(String(status));
     }
+    if (path === 'operations') sent.push(body);
     const response = await post(path, { ...identity, ...body }, credential);
     if (!response.ok) throw new Error(String(response.status));
     const result = await response.json();
@@ -394,26 +430,77 @@ function syncClient(storage: IDBFactory, credential = token) {
       drop = false;
       throw new Error('OFFLINE');
     }
-    return result;
+    return path === 'changes' ? adapt(result) : result;
   };
   return {
+    sent,
     offline(value: boolean) { offline = value; },
     expireCursor() { expired = true; },
     rejectNext(status: number) { refused = status; },
     dropResponse() { drop = true; },
-    run(change?: Change) {
+    changed,
+    run(change?: Change, overview: boolean | Page = false) {
       vi.stubGlobal('indexedDB', storage);
       vi.stubGlobal('navigator', { locks: { request: (_: string, run: () => unknown) => run() } });
       return synchronize({
-        identity, endpoint, check: async () => {},
+        identity, endpoint, changed, check: async () => {},
         pull: (after, key) => send('changes', { after, key }),
-        push: ({ operation, kind, input, base }) => send('operations', { operation, kind, input, base, durable: true }),
-      }, list, change);
+        push: ({ operation, kind, input, base }, writeApi) =>
+          send('operations', { operation, kind, input, base, durable: true, writeApi }),
+      }, { ...list, overview }, change);
     },
   };
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('別画面の保存を通知し、管理タブではページをまたいで全件を読む', async () => {
+  const storage = new IDBFactory();
+  const writer = syncClient(storage);
+  const view = syncClient(storage);
+  for (let n = 101; n <= 126; n++) {
+    await library.account('a').save({ tweetId: String(n), folderIds: [], snapshot: { ...snapshot, url: '' } });
+  }
+  const initial = (await view.run(undefined, true)).page;
+  expect(initial.posts).toHaveLength(26);
+  expect((await view.run(undefined, initial)).page).toBe(initial);
+  await writer.run({ add: { operation: randomUUID(), kind: 'save', input, base: null } });
+  expect(writer.changed).toHaveBeenCalledTimes(1);
+  const { page } = await view.run(undefined, initial);
+  expect(page.posts).toHaveLength(27);
+  expect(page.posts.some(p => p.tweetId === input.tweetId)).toBe(true);
+  await writer.run();
+  expect(writer.changed).toHaveBeenCalledTimes(1);
+});
+
+it('初回同期の途中で切断したら部分件数を出さず、続きから取得する', async () => {
+  const storage = new IDBFactory();
+  for (let n = 101; n <= 126; n++) {
+    await library.account('a').save({ tweetId: String(n), folderIds: [], snapshot: { ...snapshot, url: '' } });
+  }
+  const view = syncClient(storage, token, batch => {
+    if (batch.key) view.offline(true);
+    return batch;
+  });
+  await expect(view.run(undefined, true)).rejects.toThrow('OFFLINE');
+  view.offline(false);
+  expect((await view.run(undefined, true)).page.posts).toHaveLength(26);
+});
+
+it('管理タブの閲覧では保留中の保存を送らず、新しい操作も受け付けない', async () => {
+  const storage = new IDBFactory();
+  const writer = syncClient(storage);
+  const view = syncClient(storage);
+  await writer.run();
+  writer.offline(true);
+  const add: Pending = { operation: randomUUID(), kind: 'save', input, base: null };
+  await writer.run({ add });
+  const result = await view.run(undefined, true);
+  expect(result.page.posts).toHaveLength(0);
+  expect(view.sent).toEqual([]);
+  expect(await pendingCount(endpoint, { ...meta, account: 'a' })).toBe(1);
+  await expect(view.run({ add }, true)).rejects.toThrow('403');
+});
 
 it('初期取得中の更新は次の差分で回収し、異なる世代やアカウントを拒否する', async () => {
   const account = library.account('a');
@@ -432,6 +519,45 @@ it('初期取得中の更新は次の差分で回収し、異なる世代やア�
   expect((await post('changes', { ...start, account: 'b' })).status).toBe(403);
   expect((await post('changes', { ...start, epoch: 'old' })).status).toBe(409);
   expect((await post('changes', { ...start, after: 99999 })).status).toBe(410);
+});
+
+it('旧版で保留した操作は非対応の間送らず、対応後に同じ ID で送る', async () => {
+  const storage = new IDBFactory();
+  const legacy = syncClient(storage, token, ({ writes, ...page }) => page);
+  await legacy.run();
+  legacy.offline(true);
+  const add: Pending = { operation: randomUUID(), kind: 'save', input, base: null };
+  await legacy.run({ add });
+  const limited = syncClient(storage, token, page => ({ ...page, writes: { version: 1, operations: ['future'] } }));
+  expect(await limited.run()).toMatchObject({ pending: [add], offline: false });
+  await expect(limited.run({ add: { ...add, kind: 'create', input: { name: '見本' } } })).rejects.toThrow('409');
+  expect(limited.sent).toEqual([]);
+  const current = syncClient(storage);
+  expect((await current.run()).pending).toEqual([]);
+  expect(current.sent).toEqual([{ ...add, durable: true, writeApi: 1 }]);
+});
+
+it('読み取り版が違う間は未送信操作を破棄せず復帰後の旧形式で送る', async () => {
+  const storage = new IDBFactory();
+  const client = syncClient(storage, token, page => ({ ...page, api: 2 }));
+  const add: Pending = { operation: randomUUID(), kind: 'save', input, base: null };
+  await expect(client.run({ add })).rejects.toThrow('409');
+  expect(client.sent).toEqual([]);
+  const legacy = syncClient(storage, token, ({ writes, ...page }) => page);
+  await legacy.run();
+  expect(legacy.sent).toEqual([{ ...add, durable: true, writeApi: undefined }]);
+});
+
+it('既存の投稿は旧版の新規保存で置き換えず、全文補完でも未知の項目を残す', async () => {
+  await post('operations', operation('save', input));
+  db.exec(`UPDATE posts SET data = json_set(data, '$.future', 1, '$.snapshot.quote.extra', '見本')`);
+  const base = library.version('a', '100');
+  const full = { ...input, snapshot: { ...snapshot, text: snapshot.text + 'の続き' } };
+  expect((await post('operations', operation('save', full))).status).toBe(409);
+  expect((await post('operations', operation('enrich', full, base))).status).toBe(200);
+  expect(await library.account('a').get('100')).toMatchObject({
+    future: 1, snapshot: { text: full.snapshot.text, quote: { extra: '見本' } },
+  });
 });
 
 it('オフライン保存と応答消失をまたいで再登録しても同じ操作を一度だけ確定する', async () => {
@@ -496,10 +622,271 @@ it('削除は専用権限を要求し、古い保存や補完で復活しない'
   expect(library.version('a', '100')?.generation).not.toBe(base.generation);
 });
 
+const rich: Snapshot = {
+  ...snapshot, url: 'https://x.com/sample_post/status/100',
+  avatar: 'https://pbs.twimg.com/profile_images/1/a.png', createdAt: '2026-01-02T03:04:05.000Z',
+  hasVideo: true, videoPoster: 'https://pbs.twimg.com/ext_tw_video_thumb/1/pu/img/a.jpg',
+  hasLink: false, segments: [{ t: 'link', v: snapshot.text, href: 'https://x.com/sample_star' }],
+  quote: {
+    ...input.snapshot.quote, avatar: 'https://pbs.twimg.com/profile_images/2/b.png',
+    media: ['https://pbs.twimg.com/media/b?format=jpg&name=small'], translated: true,
+    url: 'https://x.com/sample_quote/status/99', createdAt: '2025-12-31T00:00:00Z',
+    hasVideo: true, videoPoster: 'https://pbs.twimg.com/amplify_video_thumb/2/img/b.jpg',
+    segments: [{ t: 'link', v: '花見', href: 'https://example.invalid/star' }],
+  },
+};
+
+it('取得した本文と引用の全項目が同期、全文補完、通常版への再出力で一致する', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  const before = { ...rich, truncated: true as const };
+  const collect = {
+    handle: input.handle, repair: false, startedAt: 9000, posts: [capturePost(input.handle, '100', before)],
+  };
+  expect((await client.run({ collect })).page.posts[0]?.snapshot).toEqual(before);
+  const full = {
+    ...rich, text: rich.text + 'の続き', segments: [...rich.segments!, { t: 'text' as const, v: 'の続き' }],
+  };
+  const repair = { ...collect, repair: true, posts: [capturePost(input.handle, '100', full)] };
+  expect((await client.run({ collect: repair })).page.posts[0]?.snapshot).toEqual(full);
+  const output = join(tmpdir(), randomUUID() + '.postshelf');
+  await exportGeneration(dir, output, 'export-db');
+  try {
+    const { data } = await inspectBackup(await openAsBlob(output));
+    expect(data.bookmarks[0].savedAt).toBe(9000);
+    expect(data.bookmarks[0].snapshot).toEqual(full);
+  } finally {
+    unlinkSync(output);
+  }
+});
+
+it('旧保存分に同じ投稿の不足項目を補い、既存のアイコンと別の引用を上書きしない', async () => {
+  const client = syncClient(new IDBFactory());
+  await post('operations', operation('save', input));
+  const first = await client.run();
+  expect(first.page.posts[0].snapshot.hasVideo).toBeUndefined();
+  const repair = async (source: Snapshot) => {
+    const posts = [capturePost(input.handle, '100', source)];
+    const result = await client.run({ collect: { handle: input.handle, repair: true, posts } });
+    return result.page.posts[0].snapshot;
+  };
+  const quote = { ...rich.quote! };
+  delete quote.translated;
+  const other = { ...quote, handle: '@sample_other' };
+  const saved = await repair({ ...rich, quote: other });
+  expect(saved.quote).toEqual({ ...input.snapshot.quote, media: [] });
+  expect(saved.hasLink).toBe(false);
+  expect(saved.segments).toEqual(rich.segments);
+  const next = await repair({ ...rich, avatar: quote.avatar, quote });
+  expect(next).toEqual({ ...rich, quote });
+});
+
+it('旧形式で送った追加項目は無視せず拒否し、明示した形式では false を保つ', async () => {
+  const plain = { ...snapshot, url: rich.url, hasVideo: false, hasLink: false };
+  const captured = capturePost(input.handle, '100', plain);
+  const request = operation('save', captured);
+  expect((await post('operations', request)).status).toBe(400);
+  expect((await post('operations', { ...request, writeApi: 1 })).status).toBe(200);
+  expect((await library.account('a').get('100'))?.snapshot).toEqual(plain);
+});
+
+it('通常の未送信操作は破棄できず、非対応の版で保留した場合だけ破棄できる', async () => {
+  const storage = new IDBFactory();
+  const client = syncClient(storage);
+  await client.run();
+  client.offline(true);
+  const add: Pending = {
+    operation: randomUUID(), kind: 'save', input: capturePost(input.handle, '100', rich), base: null,
+  };
+  await client.run({ add });
+  await expect(client.run({ remove: add.operation })).rejects.toThrow('409');
+  const legacy = syncClient(storage, token, ({ writes, ...page }) => page);
+  expect((await legacy.run()).pending).toEqual([add]);
+  expect((await legacy.run({ remove: add.operation })).pending).toEqual([]);
+  expect(legacy.sent).toEqual([]);
+});
+
+it('追加項目を扱えない旧サーバーには投稿を縮めて送らない', async () => {
+  const storage = new IDBFactory();
+  const legacy = syncClient(storage, token, ({ writes, ...page }) => page);
+  const add: Pending = {
+    operation: randomUUID(), kind: 'save', input: capturePost(input.handle, '100', rich), base: null,
+  };
+  expect((await legacy.run({ add })).pending).toEqual([add]);
+  expect(legacy.sent).toEqual([]);
+  const current = syncClient(storage);
+  expect((await current.run()).page.posts[0]?.snapshot).toEqual(rich);
+});
+
+it.each([
+  { avatar: 'https://pbs.twimg.com.example.invalid/a' },
+  { createdAt: 'invalid' },
+  { hasVideo: 1 },
+  { hasLink: 'true' },
+  { videoPoster: 'file:///a' },
+  { segments: [{ t: 'link', v: snapshot.text, href: 'javascript:void(0)' }] },
+  { segments: [{ t: 'text', v: '別の本文' }] },
+  { quote: { ...rich.quote, url: 'https://example.invalid/sample_quote/status/2' } },
+  { quote: { ...rich.quote, media: ['file:///a'] } },
+  { quote: { ...rich.quote, segments: [{ t: 'text', v: '花見', extra: true }] } },
+])('不正な投稿項目を保存前に拒否する %j', async patch => {
+  const request = operation('save', { ...input, snapshot: { ...snapshot, ...patch } });
+  expect((await post('operations', { ...request, writeApi: 1 })).status).toBe(400);
+  expect(await library.account('a').get('100')).toBeFalsy();
+});
+
+function batch(startedAt: number, ...ids: string[]) {
+  const posts = ids.map(id => id.startsWith('#')
+    ? { tweetId: id.slice(1) }
+    : { ...input, tweetId: id });
+  return { handle: input.handle, repair: false, startedAt, posts };
+}
+
+it('通常版と同じ20件の区切り・同時刻・再取り込みで全投稿の順序と日時が一致する', async () => {
+  vi.stubGlobal('chrome', undefined);
+  seedBookmarks(installChromeMock(), []);
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  const ids = Array.from({ length: 22 }, (_, index) => String(200 - index));
+  const startedAt = 1_800_000_000_000;
+  for (const collect of [
+    batch(startedAt, ...ids.slice(0, 20)),
+    batch(startedAt, '#' + ids[19], ...ids.slice(20)),
+    batch(startedAt, '300'),
+    batch(startedAt + 5000, ids[0], ids[1]),
+  ]) {
+    const items = collect.posts.map(p => 'snapshot' in p
+      ? { tweetId: p.tweetId, snapshot: { ...snapshot, url: 'https://x.com/sample_post/status/' + p.tweetId } }
+      : { tweetId: p.tweetId });
+    await addCollected(items, collect.startedAt, 'sample_a');
+    const local = (await listBookmarksOf('sample_a')).sort((a, b) => b.savedAt - a.savedAt);
+    const remote = (await client.run({ collect })).page.posts;
+    expect(remote.map(p => [p.tweetId, p.savedAt])).toEqual(local.map(p => [p.tweetId, p.savedAt]));
+  }
+});
+
+it('通信断をまたぐ一括保存で前回末尾を基準にし、再送しても日時を変えない', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  client.offline(true);
+  await client.run({ collect: batch(9000, '200', '100') });
+  const next = batch(9000, '#100', '300', '400');
+  await client.run({ collect: next });
+  client.offline(false);
+  client.dropResponse();
+  await client.run();
+  const result = await client.run();
+  expect(result.page.posts.map(p => [p.tweetId, p.savedAt])).toEqual([
+    ['200', 9000], ['100', 8000], ['300', 7000], ['400', 6000],
+  ]);
+  expect(client.sent[1]).toEqual(client.sent[0]);
+  await client.run({ collect: { ...next, startedAt: 99000 } });
+  expect(client.sent).toHaveLength(5);
+});
+
+it('保存済みの間は小数ミリ秒を維持し、同時刻は元の順で別端末にも表示する', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  await client.run({ collect: batch(9001, '200') });
+  await client.run({ collect: batch(9000, '100') });
+  await client.run({ collect: batch(9000, '50') });
+  await client.run({ collect: batch(9999, '#200', '300', '#100') });
+  const other = await syncClient(new IDBFactory()).run();
+  expect(other.page.posts.map(p => [p.tweetId, p.savedAt])).toEqual([
+    ['200', 9001], ['300', 9000.5], ['100', 9000], ['50', 9000],
+  ]);
+  const page = library.page('a', input.handle, '', '', 0);
+  expect(page.posts.map(p => p.tweetId)).toEqual(other.page.posts.map(p => p.tweetId));
+});
+
+it('先頭の連続した未分類だけを下から補正する', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  await client.run({ collect: batch(9000, '100', '200', '300') });
+  const head = batch(10000, '#300', '#200', '#100');
+  const posts = head.posts.map((p, listIndex) => ({ ...p, listIndex }));
+  const result = await client.run({ collect: { ...head, posts } });
+  expect(result.page.posts.map(p => [p.tweetId, p.savedAt])).toEqual([
+    ['300', 9002], ['200', 9001], ['100', 9000],
+  ]);
+});
+
+it('日時指定は対応版の新規保存だけに限り、同じ操作 ID の日時変更を拒否する', async () => {
+  const timed = { ...input, collectedAt: 9000 };
+  const request = operation('save', timed);
+  expect((await post('operations', request)).status).toBe(400);
+  for (const collectedAt of ['9000', null, 1e20]) {
+    const bad = { ...request, writeApi: 1, input: { ...input, collectedAt } };
+    expect((await post('operations', bad)).status).toBe(400);
+  }
+  expect((await post('operations', { ...request, writeApi: 1 })).status).toBe(200);
+  const changed = { ...request, writeApi: 1, input: { ...input, collectedAt: 9999 } };
+  expect((await post('operations', changed)).status).toBe(409);
+  const update = operation('enrich', timed, library.version('a', '100'));
+  expect((await post('operations', { ...update, writeApi: 1 })).status).toBe(400);
+  expect(library.detail('a', input.handle, '100').savedAt).toBe(9000);
+});
+
+it('取り込み待ちの間に別端末が削除した投稿は復活させず、競合にも残さない', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  client.offline(true);
+  await client.run({ collect: batch(9000, '100') });
+  await post('operations', operation('save', input));
+  const authorized = await register('read,delete');
+  const remove = operation('delete', { tweetId: '100' }, library.version('a', '100'));
+  expect((await post('operations', remove, authorized.token)).status).toBe(200);
+  client.offline(false);
+  expect(await client.run()).toMatchObject({ pending: [], page: { posts: [] } });
+  expect(client.sent).toMatchObject([{ kind: 'save', input: { collectedAt: 9000 } }]);
+});
+
+it('片側更新中は順序情報を捨てず、対応後に取り込み開始時の日時を送る', async () => {
+  const storage = new IDBFactory();
+  const client = syncClient(storage);
+  await client.run();
+  client.offline(true);
+  const held = await client.run({ collect: batch(9000, '100') });
+  const old = syncClient(storage, token, page => ({
+    ...page, writes: { version: 1, operations: ['save'], snapshot: 2 },
+  }));
+  expect((await old.run()).pending).toEqual(held.pending);
+  expect(old.sent).toEqual([]);
+  await expect(old.run({ collect: batch(8000, '200') })).rejects.toThrow('409');
+  client.offline(false);
+  expect((await client.run()).page.posts).toMatchObject([{ tweetId: '100', savedAt: 9000 }]);
+});
+
+it.each(['classify', 'archive'] as const)('補正の送信前に別端末が %s した投稿を変更しない', async kind => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  const first = await client.run({ collect: batch(9000, '100', '200') });
+  client.offline(true);
+  const head = batch(10000, '#200', '#100');
+  const posts = head.posts.map((p, listIndex) => ({ ...p, listIndex }));
+  const held = await client.run({ collect: { ...head, posts } });
+  expect(held.pending).toMatchObject([{ kind: 'order' }]);
+  const base = first.page.posts[1].version;
+  const tweetId = '200';
+  if (kind === 'classify') {
+    const folder = await library.account('a').createFolder({ name: '見本' });
+    library.apply('a', randomUUID(), { kind, input: { tweetId, folderIds: [folder.id] }, base });
+  } else {
+    library.apply('a', randomUUID(), { kind, input: { tweetId }, base });
+  }
+  const current = library.version('a', tweetId);
+  client.offline(false);
+  expect((await client.run()).pending).toEqual([]);
+  const retry = operation('order', held.pending[0].input, current);
+  expect((await post('operations', { ...retry, writeApi: 1 })).status).toBe(409);
+  expect(library.version('a', tweetId)).toEqual(current);
+  expect(library.detail('a', input.handle, tweetId).savedAt).toBe(8000);
+});
+
 it('自動取り込みの重複を抑え、保存済みの短い本文だけを補完する', async () => {
   const client = syncClient(new IDBFactory());
   await client.run();
-  const collect = { handle: input.handle, repair: false, posts: [input, input] };
+  const collect = { handle: input.handle, repair: false, startedAt: 9000, posts: [input, input] };
   const first = await client.run({ collect });
   expect(first.page.posts).toHaveLength(1);
   const full = { ...input, snapshot: { ...snapshot, text: snapshot.text + 'の続き' } };
@@ -509,6 +896,89 @@ it('自動取り込みの重複を抑え、保存済みの短い本文だけを�
   expect(next.page.posts[0].snapshot.truncated).toBeUndefined();
   expect((await client.run({ collect })).page.posts).toEqual(next.page.posts);
   await expect(client.run({ collect: { ...collect, handle: 'sample_b' } })).rejects.toThrow('403');
+});
+
+it('補完で本文が変わらない場合は保存済みのリンクを保つ', async () => {
+  const segments = [{ t: 'link' as const, v: snapshot.text, href: 'https://example.invalid/star' }];
+  await library.account('a').save({
+    tweetId: '100', folderIds: [],
+    snapshot: { ...snapshot, url: 'https://x.com/sample_post/status/100', truncated: true, segments },
+  });
+  const base = library.version('a', '100');
+  const shorter = { ...input, snapshot: { ...snapshot, text: '春' } };
+  expect((await post('operations', operation('enrich', shorter, base))).status).toBe(200);
+  expect(library.detail('a', 'sample_a', '100')).toMatchObject({
+    version: base, snapshot: { text: snapshot.text, truncated: true, segments },
+  });
+  const same = operation('enrich', { ...input, snapshot }, base);
+  expect((await post('operations', same)).status).toBe(200);
+  const result = library.detail('a', 'sample_a', '100');
+  expect(result.snapshot.segments).toEqual(segments);
+  expect(result.snapshot.truncated).toBeUndefined();
+});
+
+it.each([true, false])('同じ全文を受け取って古い短文の断片を修復する（新しい断片 %s）', async withParts => {
+  await library.account('a').save({
+    tweetId: '100', folderIds: [],
+    snapshot: { ...rich, segments: [{ t: 'text', v: '春' }] },
+  });
+  const next = capturePost(input.handle, '100', { ...rich, segments: withParts ? rich.segments : undefined });
+  const command = operation('enrich', next, library.version('a', '100'));
+  expect((await post('operations', { ...command, writeApi: 1 })).status).toBe(200);
+  expect(library.detail('a', 'sample_a', '100').snapshot.segments).toEqual(next.snapshot.segments);
+});
+
+it.each([true, false])('省略から全文への更新時だけ翻訳の印も入れ替える（翻訳済み %s）', async translated => {
+  await library.account('a').save({
+    tweetId: '100', folderIds: [],
+    snapshot: { ...rich, truncated: true, translated: translated ? undefined : true },
+  });
+  const next = { ...snapshot, text: '全文', ...(translated && { translated: true }) };
+  const command = operation('enrich', { ...input, snapshot: next }, library.version('a', '100'));
+  expect((await post('operations', command)).status).toBe(200);
+  const result = library.detail('a', 'sample_a', '100');
+  expect(result.snapshot.text).toBe('全文');
+  expect(!!result.snapshot.translated).toBe(translated);
+  expect(result.snapshot.truncated).toBeUndefined();
+  expect(result.snapshot.segments).toBeUndefined();
+  const other = { ...snapshot, ...(!translated && { translated: true }) };
+  const stale = operation('enrich', { ...input, snapshot: other }, result.version);
+  expect((await post('operations', stale)).status).toBe(409);
+});
+
+it('写真付きの旧投稿に動画とリンクを全文と同じ操作で再送する', async () => {
+  const media = ['https://pbs.twimg.com/media/a.jpg'];
+  await library.account('a').save({
+    tweetId: '100', folderIds: [],
+    snapshot: { ...snapshot, url: rich.url, media, truncated: true, createdAt: 'legacy' },
+  });
+  const client = syncClient(new IDBFactory());
+  const base = (await client.run()).page.posts[0].version;
+  client.offline(true);
+  const full = capturePost(input.handle, '100', { ...rich, text: '春のＡＢＣと桜の全文', hasLink: true });
+  const add: Pending = { operation: randomUUID(), kind: 'enrich', input: full, base, automatic: true };
+  expect((await client.run({ add })).pending).toEqual([add]);
+  client.offline(false);
+  expect((await client.run()).page.posts[0].snapshot).toMatchObject({
+    text: full.snapshot.text, media, hasLink: true, hasVideo: true, videoPoster: rich.videoPoster,
+  });
+  expect(client.sent).toHaveLength(1);
+});
+
+it('全文に対応する新しいリンク断片を本文と一緒に確定する', async () => {
+  await post('operations', operation('save', input));
+  const segments = [
+    { t: 'text' as const, v: snapshot.text },
+    { t: 'link' as const, v: '続き', href: 'https://example.invalid/more' },
+  ];
+  const full = { ...snapshot, url: 'https://x.com/sample_post/status/100', text: snapshot.text + '続き', segments };
+  library.apply('a', randomUUID(), {
+    kind: 'enrich', base: library.version('a', '100')!,
+    input: { tweetId: '100', folderIds: [], snapshot: full },
+  });
+  expect(library.detail('a', 'sample_a', '100')).toMatchObject({
+    version: { revision: 2 }, snapshot: { text: full.text, segments, quote: input.snapshot.quote },
+  });
 });
 
 it('失効後はキャッシュを返さず、読み取り専用で再登録しても未送信の保存を実行しない', async () => {
@@ -522,7 +992,14 @@ it('失効後はキャッシュを返さず、読み取り専用で再登録し�
   client.offline(false);
   await expect(client.run()).rejects.toThrow('401');
   const reader = syncClient(storage, (await register('read')).token);
-  expect(await reader.run()).toMatchObject({ pending: [{ conflict: true }], page: { posts: [] } });
+  const held = await reader.run();
+  expect(held.page.posts).toEqual([]);
+  expect(held.pending[0].conflict).toBeFalsy();
+  expect(reader.sent).toEqual([]);
+  const writer = syncClient(storage, (await register('read,save')).token);
+  expect((await writer.run()).pending).toEqual([]);
+  await writer.run();
+  expect(writer.sent).toMatchObject([{ operation: held.pending[0].operation }]);
 });
 
 it.each([400, 403, 404])('送信拒否 %i でも次の保存を妨げず、失敗分だけを取り消せる', async status => {
@@ -530,10 +1007,33 @@ it.each([400, 403, 404])('送信拒否 %i でも次の保存を妨げず、失�
   await client.run();
   client.rejectNext(status);
   const posts = [input, { ...input, tweetId: '101' }];
-  const result = await client.run({ collect: { handle: input.handle, posts, repair: false } });
+  const result = await client.run({ collect: { handle: input.handle, posts, repair: false, startedAt: 9000 } });
   expect(result.pending).toMatchObject([{ conflict: true, input: { tweetId: '100' } }]);
   expect(result.page.posts.map(p => p.tweetId)).toEqual(['101']);
   expect((await client.run({ remove: result.pending[0].operation })).pending).toEqual([]);
+});
+
+it('復元前の未送信を同じ保存先の全アカウントで集計する', async () => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  for (const [account, epoch, count] of [['a', 'old', 1], ['b', 'old', 2], ['a', 'other', 3]] as const) {
+    await pendingCount(endpoint, { serverId: 'sample', epoch, account });
+    const key = JSON.stringify([endpoint, 'sample', epoch, account]);
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open('postshelf:sync:' + key);
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const tx = req.result.transaction('state', 'readwrite');
+        tx.objectStore('state').put(Array(count).fill({}), 'pending');
+        req.result.close();
+        tx.oncomplete = () => resolve();
+      };
+    });
+  }
+  expect(await pendingAccounts(endpoint, 'sample', 'old')).toEqual([
+    { account: 'a', count: 1 }, { account: 'b', count: 2 },
+  ]);
+  expect(await pendingAccounts(endpoint, 'other', 'old')).toEqual([]);
+  expect(await pendingAccounts('other', 'sample', 'old')).toEqual([]);
 });
 
 it('差分の期限切れ時は操作を退避し、復元前の未送信件数だけを取得できる', async () => {

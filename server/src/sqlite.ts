@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { serverFill } from '../../src/shared/libraryFill.ts';
 import { canParent, withoutDescendants } from '../../src/shared/folderRules.ts';
 import {
   preparePost,
@@ -87,10 +88,11 @@ function create(db: DatabaseSync, account: string, input: NewFolder): Folder {
   return folder;
 }
 
-function save(db: DatabaseSync, account: string, input: SavePost): Bookmark {
+function save(db: DatabaseSync, account: string, input: SavePost, collectedAt?: number): Bookmark {
   const prev = readPost(db, account, input.tweetId);
   const folders = readFolders(db, account);
   const post = preparePost(account, folders, prev, input);
+  if (!prev && collectedAt !== undefined) post.savedAt = collectedAt;
   if (post.archived) return post;
   return storePost(db, account, post, folders);
 }
@@ -120,7 +122,9 @@ type Operation =
   | { kind: 'restore'; input: SavePost; base: null; deletion: number }
   | { kind: 'enrich'; input: SavePost; base: Version }
   | { kind: 'create'; input: NewFolder }
-  | { kind: 'save'; input: SavePost; base?: Version | null }
+  | { kind: 'save'; input: SavePost; base?: Version | null; collectedAt?: number }
+  | { kind: 'order'; base: Version;
+      input: { tweetId: string; below: string; belowGeneration: string; collectedAt: number } }
   | { kind: 'classify'; input: Pick<SavePost, 'tweetId' | 'folderIds'>; base: Version };
 
 function editPost(db: DatabaseSync, account: string, command: Extract<Operation, { kind: 'add' | 'remove' | 'archive' | 'unarchive' }>) {
@@ -149,8 +153,10 @@ function editPost(db: DatabaseSync, account: string, command: Extract<Operation,
 function classify(db: DatabaseSync, account: string, input: Pick<SavePost, 'tweetId' | 'folderIds'>) {
   const post = readPost(db, account, input.tweetId);
   if (!post || post.archived) throw new Error('STALE_POST');
-  // 所属だけを編集するときは、端末に渡していない本文や引用を既存レコードから引き継ぐ。
-  return save(db, account, { ...input, snapshot: post.snapshot });
+  // 所属の検査と祖先の補完だけを使い、端末が知らない投稿項目も残す。
+  const folders = readFolders(db, account);
+  const { folderIds } = preparePost(account, folders, post, { ...input, snapshot: post.snapshot });
+  return storePost(db, account, { ...post, folderIds }, folders);
 }
 
 // 端末で再シリアライズしても同じ要求になるように、配列の順は保ち、オブジェクトのキーだけを並べる。
@@ -207,7 +213,7 @@ export class SqliteLibrary {
         AND coalesce(json_extract(p.data, '$.archived'), 0) = ?
         AND (? = '' OR EXISTS (
           SELECT 1 FROM memberships f WHERE f.account = p.account AND f.tweet = p.tweet AND f.folder = ?
-        )) ORDER BY json_extract(p.data, '$.savedAt') DESC, p.rowid DESC
+        )) ORDER BY json_extract(p.data, '$.savedAt') DESC, p.rowid ASC
       `;
       for (const row of this.db.prepare(sql).iterate(account, Number(archived), folder, folder)) {
         const post = toPost(row);
@@ -273,19 +279,40 @@ export class SqliteLibrary {
         db.prepare('DELETE FROM memberships WHERE account = ? AND tweet = ?').run(account, tweetId);
         db.prepare('DELETE FROM posts WHERE account = ? AND tweet = ?').run(account, tweetId);
         recordChange(db, account, 'delete', tweetId);
+      } else if (command.kind === 'order') {
+        const { tweetId, below, belowGeneration, collectedAt } = command.input;
+        const upper = readPost(db, account, tweetId)!;
+        const lower = readPost(db, account, below);
+        // 先に直下の投稿が補正された場合も、同じ世代・計算どおりの日時なら続ける。
+        if (upper.archived || upper.folderIds.length !== 1 || upper.folderIds[0] !== INBOX_ID ||
+            !lower || lower.archived || this.version(account, below)?.generation !== belowGeneration ||
+            upper.savedAt > lower.savedAt || collectedAt !== lower.savedAt + 1) throw new Error('STALE_POST');
+        result = storePost(db, account, { ...upper, savedAt: collectedAt });
       } else if (command.kind === 'enrich') {
         const prev = readPost(db, account, command.input.tweetId)!;
         const next = command.input.snapshot;
-        if (prev.snapshot.handle !== next.handle || !!prev.snapshot.translated !== !!next.translated) {
+        const changedLanguage = !!prev.snapshot.translated !== !!next.translated;
+        const full = prev.snapshot.truncated && !next.truncated && next.text.length > 0;
+        if (prev.snapshot.handle !== next.handle || (changedLanguage && !full)) {
           throw new Error('STALE_POST');
         }
-        const snapshot = { ...prev.snapshot };
-        if ((!snapshot.text || snapshot.truncated) && !next.truncated && next.text.length >= snapshot.text.length) {
+        const snapshot = { ...prev.snapshot, ...serverFill(prev.snapshot, next) };
+        if (changedLanguage || ((!snapshot.text || snapshot.truncated) && !next.truncated &&
+            next.text.length >= snapshot.text.length)) {
+          // カードは本文より断片を優先する。全文と一致する断片がなければ本文から表示する。
+          const segments = next.segments ?? (changedLanguage ? undefined : snapshot.segments);
+          if (segments?.map(part => part.v).join('') === next.text) snapshot.segments = segments;
+          else delete snapshot.segments;
           snapshot.text = next.text;
+          if (next.translated) snapshot.translated = true;
+          else delete snapshot.translated;
           delete snapshot.truncated;
         }
-        if (!snapshot.quote && next.quote) snapshot.quote = next.quote;
-        if (!snapshot.media.length) snapshot.media = next.media;
+        // beta.3 で本文だけ補完された投稿も、同じ全文を受け取った時点で直す。
+        if (snapshot.text === next.text && snapshot.segments &&
+            snapshot.segments.map(part => part.v).join('') !== snapshot.text) delete snapshot.segments;
+        if (!snapshot.segments && snapshot.text === next.text && next.segments &&
+            next.segments.map(part => part.v).join('') === snapshot.text) snapshot.segments = next.segments;
         result = prev.archived || JSON.stringify(snapshot) === JSON.stringify(prev.snapshot)
           ? prev : storePost(db, account, { ...prev, snapshot });
       } else if (command.kind === 'save' || command.kind === 'restore') {
@@ -295,8 +322,11 @@ export class SqliteLibrary {
             throw new Error('STALE_POST');
           }
         }
-        result = save(db, account, command.input);
-      } else result = editPost(db, account, command);
+        result = save(db, account, command.input, command.kind === 'save' ? command.collectedAt : undefined);
+      } else if (command.kind === 'add' || command.kind === 'remove' ||
+          command.kind === 'archive' || command.kind === 'unarchive') {
+        result = editPost(db, account, command);
+      } else throw new Error('INVALID_REQUEST');
       const target = 'tweetId' in result ? result.tweetId : result.id;
       const row = db.prepare('INSERT INTO operations(account, operation, kind, target, committed_at, request) VALUES (?, ?, ?, ?, ?, ?)')
         .run(account, operation, command.kind === 'create' ? 'create' : 'save', target, Date.now(), request);

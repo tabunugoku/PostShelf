@@ -24,9 +24,9 @@ async function send(handle: string, fields: object) {
   return result;
 }
 
-async function store(items: SeqEntry[], handle: string, repair: boolean) {
+async function repairSaved(items: SeqEntry[], handle: string) {
   const posts = items.flatMap(it => it.snapshot ? [capturePost(handle, it.tweetId, it.snapshot)] : []);
-  if (posts.length) await send(handle, { posts, repair });
+  if (posts.length) await send(handle, { posts, repair: true });
   return posts.length;
 }
 
@@ -36,13 +36,20 @@ function install() {
     accountId: account,
     onDataChanged: undefined,
     savedIds: async handle => new Set<string>((await send(handle, { ids: true })).ids),
-    addCollected: (items, _, handle) => store(items, handle, false),
+    addCollected: async (items, startedAt, handle) => {
+      // 本文のない行も、既存の投稿や前の一括保存の末尾を示す基準になる。
+      const posts = items.map(({ tweetId, snapshot, listIndex }) => ({
+        ...(snapshot ? capturePost(handle, tweetId, snapshot) : { handle, tweetId }), listIndex,
+      }));
+      await send(handle, { posts, startedAt });
+      return items.filter(item => item.snapshot).length;
+    },
     repair: async (items, handle) => {
-      await store(items, handle, true);
+      await repairSaved(items, handle);
       return items.filter(it => it.snapshot.truncated).map(it => it.tweetId);
     },
-    fillMissing: (items, handle) => store(items.flatMap(({ tweetId, snapshot }) => snapshot
-      ? [{ tweetId, snapshot: { ...snapshot, text: '', url: '', truncated: true } }] : []), handle, true),
+    fillMissing: (items, handle) => repairSaved(items.flatMap(({ tweetId, snapshot }) => snapshot
+      ? [{ tweetId, snapshot: { ...snapshot, text: '', url: '', truncated: true } }] : []), handle),
   }, (handle, ids) => {
     if (ids.length) void send(handle, { full: ids.slice(0, 30) }).catch(() => {});
   });

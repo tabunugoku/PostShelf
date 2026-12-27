@@ -34,6 +34,10 @@ it('管理ページの要求に対してだけ、表示中のポストとログ�
     snapshot: {
       author: '山田 太郎',
       handle: '@sample_post',
+      avatar: 'https://pbs.twimg.com/profile_images/1/a.jpg',
+      createdAt: '2026-10-01T12:00:00.000Z',
+      hasLink: false,
+      hasVideo: false,
       text: 'こんにちは 世界',
       media: ['https://pbs.twimg.com/media/x.jpg'],
     },
