@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { imageKeys, raster, sha256 } from '../src/shared/backup';
 import { imageInputs } from './migration';
 import { transaction } from './src/transaction.mjs';
+import { imageSchema } from './src/imageSchema';
 
 type Incoming = { account: string; key: string; file: string; hash: string };
 type Ref = { account: string; tweet: string; key: string };
@@ -57,7 +58,8 @@ function previous(path: string, input: Inputs) {
   const known = new Map<string, string>();
   if (!info(path)) return known;
   check(info(path)?.isFile());
-  const db = new DatabaseSync(path, { readOnly: true });
+  // 前回の転送が中断された場合に SQLite がジャーナルを巻き戻せるようにする。
+  const db = new DatabaseSync(path);
   try {
     check(db.prepare('PRAGMA integrity_check').get()?.integrity_check === 'ok');
     const meta = db.prepare('SELECT * FROM generation').get();
@@ -74,17 +76,21 @@ function previous(path: string, input: Inputs) {
   }
 }
 
-function writeIndex(path: string, input: Inputs, rows: (Ref & { hash: string })[], sizes: Map<string, number>) {
+function writeIndex(
+  path: string, input: Inputs, rows: (Ref & { hash: string })[], sizes: Map<string, number>,
+  originalKeys: Map<string, string>,
+) {
   writeFileSync(path, '', { flag: 'wx', mode: 0o600 });
   const db = new DatabaseSync(path);
   try {
     transaction(db, () => {
-      db.exec(`
-        CREATE TABLE generation(server TEXT, epoch TEXT) STRICT;
-        CREATE TABLE images(hash TEXT PRIMARY KEY, bytes INTEGER NOT NULL) STRICT;
-        CREATE TABLE refs(account TEXT, tweet TEXT, key TEXT, hash TEXT NOT NULL REFERENCES images(hash),
-          PRIMARY KEY(account, tweet, key)) STRICT;
-      `);
+      db.exec(imageSchema);
+      if (input.original) {
+        // 現在の参照がなくても、同じ画像キーへの別内容の追加で原本と衝突させない。
+        db.exec('CREATE TABLE source_keys(identity TEXT PRIMARY KEY, hash TEXT NOT NULL) STRICT');
+        const save = db.prepare('INSERT INTO source_keys VALUES (?, ?)');
+        for (const [id, hash] of originalKeys) save.run(id, hash);
+      }
       db.prepare('INSERT INTO generation VALUES (?, ?)').run(input.serverId, input.epoch);
       const image = db.prepare('INSERT INTO images VALUES (?, ?)');
       for (const [hash, size] of sizes) image.run(hash, size);
@@ -111,6 +117,7 @@ export async function indexImages(dir: string, incoming?: Incoming) {
     const input = await imageInputs(dir);
     locked = input;
     const { refs, source } = references(input);
+    const originalKeys = new Map(source);
     const known = previous(index, input);
     const blobs = new Map(input.original?.backup.blobs);
     if (incoming) {
@@ -153,7 +160,7 @@ export async function indexImages(dir: string, incoming?: Incoming) {
     const { bavail, bsize } = statfsSync(dir, { bigint: true });
     const reserve = rows.reduce((sum, row) => sum + 512 + 3 * Buffer.byteLength(row.key), 1024 * 1024);
     check(bavail * bsize >= BigInt(bytes + reserve) + BigInt(missing.size) * bsize, 'INSUFFICIENT_SPACE');
-    writeIndex(staged, input, rows, sizes);
+    writeIndex(staged, input, rows, sizes, originalKeys);
     for (const [hash, blob] of missing) {
       const path = join(work, hash);
       writeFileSync(path, new Uint8Array(await blob.arrayBuffer()), { flag: 'wx', mode: 0o600, flush: true });

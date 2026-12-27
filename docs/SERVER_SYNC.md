@@ -134,6 +134,7 @@ Server の各権限は登録した固定アカウント内だけで有効。read
 | フォルダ作成・既存投稿の分類 | 作成・所属変更 | classify（create、classify） | classify（create_folder、add_to_folders、remove_from_folders） |
 | アーカイブ・解除 | 可能 | 未対応 | archive（archive_posts、unarchive_posts） |
 | 投稿の削除 | 可能 | delete（delete） | 不可 |
+| 画像の分割転送 | 端末内のみ | read で取得、read と save で追加。登録・世代・投稿の版と画像キーを区間ごとに照合 | 不可 |
 | フォルダ改名・移動・削除、一括操作、アカウント移動・消去 | 通常版の確認手順に従う | 専用操作は未対応 | 不可 |
 | 登録・解除、移行、DB 退避・復元 | 通常の保存操作から分離 | 登録画面・管理 CLI で個別に実行 | 不可 |
 

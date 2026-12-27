@@ -6,6 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { indexImages } from '../server/images';
+import { imageReady, imageRequest } from '../server/src/imageApi';
+import { Devices } from '../server/src/devices';
+import { imageTransfer } from '../server/chrome/imageTransfer';
 import { renameSync, statfsSync } from 'node:fs';
 import { activate, exportGeneration, preview, stage } from '../server/migration';
 import { SqliteLibrary } from '../server/src/sqlite';
@@ -38,7 +41,8 @@ async function fixture(mode = '') {
     id, accountId, name: id, order, icon: 'ti-star', parentId: ['a', 'b'][order - 1],
   }));
   const quote = { author: '見本', handle: '@sample_quote', text: '引用', media: [] as string[] };
-  const snapshot = { ...quote, quote, media: [media], url: 'https://x.com/sample_quote/status/10' };
+  const url = mode === 'small' ? media + '?name=small' : media;
+  const snapshot = { ...quote, quote, media: [url], url: 'https://x.com/sample_quote/status/10' };
   const bookmarks = [...ids, 'unknown'].map((owner, i) => ({
     tweetId: '10', accountId: owner, snapshot, savedAt: 100 + i, archived: i > 0,
     folderIds: i > 0 ? [] : mode === 'orphan' ? ['c'] : ['a', 'b', 'c'],
@@ -66,7 +70,7 @@ async function fixture(mode = '') {
   await zip.add('bookmarks.json', posts);
   await zip.add('settings.json', settings);
   if (mode !== 'missing') await zip.add('images/' + hash, image);
-  const images = mode === 'missing' ? [] : [[imageKey(media), hash]];
+  const images = mode === 'missing' ? [] : [[imageKey(url), hash]];
   if (mode === 'sharedHash') images.push([imageKey(quotedMedia), hash]);
   await zip.add('manifest.json', json({
     app: 'PostShelf', version: 1, bookmarks: await sha256(posts), settings: await sha256(settings),
@@ -227,6 +231,74 @@ it('投稿と別アカウントの引用で実体を共有し、削除された�
   }
   expect(await indexImages(dir)).toMatchObject({ references: 1, images: 1, addedBytes: 0 });
   expect(imageRows(dir)).toMatchObject([{ account: mapping[1].id, hash }]);
+});
+
+it.each(['server', 'cli'])('画像索引の書き込み中に停止しても未確定の削除を巻き戻す（%s）', async route => {
+  const { dir } = await indexedFixture();
+  await indexImages(dir);
+  const rows = imageRows(dir);
+  expect(rows.length).toBeGreaterThan(0);
+  const file = join(dir, 'images.sqlite');
+  const db = new DatabaseSync(file);
+  const meta = db.prepare('SELECT * FROM generation').get()!;
+  // キャッシュから書き出された時点の DB とジャーナルを対で保存し、停止直後の状態を再現する。
+  try {
+    db.exec('PRAGMA cache_size=2; BEGIN IMMEDIATE; DELETE FROM refs; CREATE TABLE scratch(data BLOB)');
+    db.exec('INSERT INTO scratch VALUES(zeroblob(131072))');
+    const data = readFileSync(file);
+    const journal = readFileSync(file + '-journal');
+    db.exec('ROLLBACK');
+    db.close();
+    writeFileSync(file, data);
+    writeFileSync(file + '-journal', journal);
+  } finally {
+    if (db.isOpen) db.close();
+  }
+  const read = new DatabaseSync(file, { readOnly: true });
+  try {
+    expect(() => read.prepare('SELECT * FROM refs').all()).toThrow();
+  } finally {
+    read.close();
+  }
+  if (route === 'server') expect(imageReady(join(dir, 'library.sqlite'), meta.server, meta.epoch)).toBe(true);
+  else await indexImages(dir);
+  expect(imageRows(dir)).toEqual(rows);
+});
+
+it('移行画像を正規化したキーで取得し、原本のキーだけ残った場合も別内容を拒否する', async () => {
+  const { dir, mapping } = await indexedFixture('small');
+  await indexImages(dir);
+  const path = join(dir, 'library.sqlite');
+  const library = new SqliteLibrary(path);
+  const db = new DatabaseSync(path);
+  const devices = new Devices(':memory:', db);
+  const index = new DatabaseSync(join(dir, 'images.sqlite'));
+  try {
+    const account = mapping[0].id;
+    const endpoint = 'http://127.0.0.1:17323';
+    const origin = 'chrome-extension://' + 'a'.repeat(32);
+    const grant = devices.issue('sample', 'browser', account, 'read,save', endpoint, origin, 1);
+    const pair = devices.request(true, grant.code, endpoint, origin, { name: 'sample', endpoint, account });
+    const { token } = pair.body as { token: string };
+    const meta = db.prepare('SELECT server_id AS serverId, epoch FROM metadata').get();
+    const send = async (body: object) => {
+      const result = imageRequest(library, devices, token, endpoint, origin, { ...meta, account, ...body });
+      if (result.status !== 200) throw new Error(String(result.status));
+      return result.body as Record<string, unknown>;
+    };
+    const target = { tweet: '10', key: media + '?name=large', ...library.version(account, '10')! };
+    expect(await sha256(await imageTransfer(send, target)())).toBe(await sha256(image));
+    await imageTransfer(send, target, image)();
+    const changed = new Blob([image, 'x']);
+    await expect(imageTransfer(send, target, changed)()).rejects.toThrow('409');
+    index.prepare('DELETE FROM refs WHERE account = ?').run(account);
+    await expect(imageTransfer(send, target, changed)()).rejects.toThrow('409');
+  } finally {
+    index.close();
+    devices.close();
+    db.close();
+    library.close();
+  }
 });
 
 it('プロフィールだけの画像にも固定 ID を割り当てる', async () => {

@@ -4,6 +4,35 @@
  */
 const NAME_PARAM = /([?&]name=)[^&#]*/;
 
+/** バックアップと画像転送の両方で同じ投稿・引用の参照を列挙する。 */
+export function visitPostImages(
+  post: Pick<import('./libraryModels').Bookmark, 'tweetId' | 'snapshot'>,
+  add: (url: string, avatar: boolean, tweetId?: string, name?: string) => void,
+  originals?: Map<string[], string[]>,
+) {
+  for (const s of [post.snapshot, post.snapshot.quote]) {
+    if (!s) continue;
+    if (s.avatar && isTwimgUrl(s.avatar)) add(s.avatar, true);
+    const id = s === post.snapshot ? post.tweetId : undefined;
+    const media = originals?.get(s.media) ?? s.media;
+    media.forEach((url, i) => {
+      if (isXImageUrl(url) && isTwimgUrl(url)) add(url, false, id, String(i + 1));
+    });
+    if (s.videoPoster && isTwimgUrl(s.videoPoster)) add(s.videoPoster, false, id, 'video-thumb');
+  }
+}
+
+/** バックアップと画像転送で共通の先頭バイトによる形式検査。 */
+export function rasterType(header: Uint8Array) {
+  const signature = String.fromCharCode(...header.subarray(0, 16));
+  if (header[0] === 255 && header[1] === 216 && header[2] === 255) return 'image/jpeg';
+  if (signature.startsWith('\x89PNG\r\n\x1a\n')) return 'image/png';
+  if (/^GIF8[79]a/.test(signature)) return 'image/gif';
+  if (signature.startsWith('RIFF') && signature.slice(8, 12) === 'WEBP') return 'image/webp';
+  if (signature.slice(4, 12) === 'ftypavif') return 'image/avif';
+  return '';
+}
+
 const TWIMG_URL = /^https:\/\/pbs\.twimg\.com\//;
 
 /** X の画像の置き場 (https://pbs.twimg.com/) の URL か。画像キャッシュが取りに行ってよい URL の条件 */

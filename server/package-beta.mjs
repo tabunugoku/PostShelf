@@ -35,7 +35,8 @@ const server = [
   'LICENSE', 'THIRD_PARTY_NOTICES.md', 'reports/migrate.mjs',
   'server/cli.mjs', 'server/db.mjs', 'server/cleanup.mjs',
   ...['accounts.ts', 'destination.mjs', 'devices.ts', 'libraryApi.ts', 'listener.ts', 'mcp.ts',
-    'recovery.ts', 'schema.mjs', 'service.mjs', 'sqlite.ts', 'transaction.mjs', 'version.mjs'].map(file => 'server/src/' + file),
+    'imageApi.ts', 'imageSchema.ts', 'recovery.ts', 'schema.mjs', 'service.mjs', 'sqlite.ts',
+    'transaction.mjs', 'version.mjs'].map(file => 'server/src/' + file),
   ...sharedLibraryFiles.map(file => 'src/shared/' + file),
   ...['CLI', 'DB', 'SERVICE', 'CHROME', 'MIGRATION', 'IMAGES', 'MCP', 'SYNC'].map(name => 'docs/SERVER_' + name + '.md'),
 ];

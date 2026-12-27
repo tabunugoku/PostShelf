@@ -38,6 +38,19 @@ async function register() {
   return api;
 }
 
+it('画像転送を宣言しない旧サーバーへ画像を送らない', async () => {
+  const api = await register();
+  local.get.mockResolvedValue({ serverMode: identity });
+  fetch.mockResolvedValueOnce(Response.json({
+    ...identity, api: 1, handle: 'sample', posts: 1, archived: 0, folders: 0,
+  }));
+  const run = api.connection((await api.current())!).image({
+    tweet: '100', generation: 'a', revision: 1, key: 'https://pbs.twimg.com/media/sample.jpg',
+  }, new Blob(['sample']));
+  await expect(run()).rejects.toThrow('409');
+  expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/images'))).toBe(false);
+});
+
 async function twoAccounts() {
   const api = await register();
   local.get.mockResolvedValue({ serverMode: identity });
