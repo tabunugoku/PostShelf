@@ -20,7 +20,10 @@ function account() {
 async function send(handle: string, fields: object) {
   if (account() !== handle || !isBookmarksPath(location.pathname)) throw new Error('409');
   const result = await chrome.runtime.sendMessage({ type: 'serverCollect', binding, handle, ...fields });
-  if (!result?.ok) throw new Error('409');
+  if (!result?.ok) {
+    void import('./buttons').then(view => view.refreshButtons());
+    throw new Error('409');
+  }
   return result;
 }
 

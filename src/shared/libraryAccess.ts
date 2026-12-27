@@ -53,7 +53,7 @@ const legacyOperations: readonly BrowserChange[] = ['save', 'enrich', 'restore',
 
 /** ブラウザ API の書込形式。端末ごとの許可は別に検査する。 */
 export const browserWrites = {
-  version: 1, snapshot: 2, collection: 1,
+  version: 1, snapshot: 2, collection: 1, saveFolders: 1,
   operations: [...legacyOperations, 'order', 'folder', 'bulkClassify', 'bulkArchive', 'bulkDelete'],
 } as const;
 
@@ -71,6 +71,10 @@ export function supportsSnapshot(writes: unknown): boolean {
 /** 宣言の欠落だけを旧版とみなし、壊れた宣言や未対応の版では読み取りに限る。 */
 export function supportsWrite(writes: unknown, kind: BrowserChange, input?: unknown) {
   if (input && typeof input === 'object' && 'collectedAt' in input && kind !== 'save' && kind !== 'order') return false;
+  if (input && typeof input === 'object' && ('parents' in input ||
+      ((kind === 'save' || kind === 'restore') && 'folderIds' in input))) {
+    if (!writes || typeof writes !== 'object' || !('saveFolders' in writes) || writes.saveFolders !== 1) return false;
+  }
   if (kind === 'order' || (input && typeof input === 'object' && 'collectedAt' in input)) {
     if (!writes || typeof writes !== 'object' || !('collection' in writes) ||
         writes.collection !== browserWrites.collection) return false;

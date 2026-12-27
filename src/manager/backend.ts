@@ -12,6 +12,8 @@ export type ManagerBackend = Operations & {
   account: string;
   folders: Folder[];
   posts: Bookmark[];
+  diagnose?: () => void;
+  activePost?: (tab: number, id: string) => ReturnType<typeof import('../../server/chrome/editor').editor>;
   badge: ComponentChildren;
   status: ComponentChildren;
   image: (src: string, tweetId?: string, className?: string, alt?: string) => ComponentChildren;

@@ -410,6 +410,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
       if (onOverlayClose) return;
       if (location.hash === '#settings' || location.hash === '#diagnostics') {
         setTriage(null);
+        if (server && location.hash === '#diagnostics') return server.diagnose?.();
         openSettings();
         return;
       }
@@ -1494,7 +1495,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
       key={viewId}
       folders={pickerFolders}
       bookmarks={bookmarks}
-      blockedReason={saveBlocked}
+      blockedReason={server ? undefined : saveBlocked}
       onSaved={() => void reload()}
     />
   );
@@ -1778,7 +1779,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
           {createNode}
         </div>
         <div class="grow" />
-        {surface === 'tab' && !server && !onOverlayClose && hasSidePanel() && (
+        {surface === 'tab' && !onOverlayClose && hasSidePanel() && (
           <div class="fr add" role="button" tabIndex={0} onClick={() => void openSidePanel()} onKeyDown={(e) => e.key === 'Enter' && void openSidePanel()}>
             <Icon name="ti-layout-sidebar-right" />
             {t('openSidePanel')}

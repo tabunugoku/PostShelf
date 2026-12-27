@@ -3,6 +3,7 @@ import { queryFirst } from '../shared/selectors';
 import { jaWrapRule, t, uiLang } from '../shared/strings';
 import { extractTweet, tweetIdOf } from './snapshot';
 import {
+  StorageError,
   getBookmarkState,
   listFolders,
   patchBookmarkFolders,
@@ -20,12 +21,20 @@ import { requestCache, requestFullText, requestPrune } from '../shared/cacheRequ
 
 const POP_CLASS = 'postshelf-popover';
 
+type Editor = Awaited<ReturnType<typeof import('../../server/chrome/editor').editor>>;
+let openEditor: ((id: string, snapshot: import('../shared/models').Snapshot) => Promise<Editor>) | undefined;
+
+/** 通常版では未設定。保存先は起動時に固定する。 */
+export function setPopoverSource(source: typeof openEditor) {
+  openEditor = source;
+}
+
 interface PopoverView {
   owner: symbol;
   isConnected: () => boolean;
   onPatchDone: (saved: { bookmark: import('../shared/models').Bookmark; gen: string } | null) => void;
   onRemoveDone: () => void;
-  onError: () => void;
+  onError: (error: unknown) => void;
 }
 
 type PostQueueOp =
@@ -80,10 +89,10 @@ async function drainPostQueue(key: string, queue: PostQueue): Promise<void> {
         try {
           const expected = op.expectedGen !== undefined ? op.expectedGen : queue.committedGen;
           result = await op.run(expected);
-        } catch {
+        } catch (error) {
           queue.ops.shift();
           queue.removing = queue.ops.some((item) => item.kind === 'remove');
-          if (queue.view?.isConnected()) queue.view.onError();
+          if (queue.view?.isConnected()) queue.view.onError(error);
           continue;
         }
         queue.ops.shift();
@@ -112,13 +121,13 @@ async function drainPostQueue(key: string, queue: PostQueue): Promise<void> {
       try {
         const expected = op.expectedGen !== undefined ? op.expectedGen : queue.committedGen;
         result = await op.run(expected);
-      } catch {
+      } catch (error) {
         queue.ops.shift();
         // 同じポップオーバー由来の未着手 patch だけを取り除き、remove や別ポップオーバーの操作は残す
         const remaining = queue.ops.filter((item) => item.kind === 'remove' || item.owner !== op.owner);
         queue.ops.length = 0;
         queue.ops.push(...remaining);
-        if (queue.view?.isConnected()) queue.view.onError();
+        if (queue.view?.isConnected()) queue.view.onError(error);
         continue;
       }
       queue.ops.shift();
@@ -219,8 +228,9 @@ export async function openPopover(article: Element, anchor: HTMLElement): Promis
   const tweetId = tweetIdOf(article);
   try {
     return await buildPopover(article, anchor);
-  } catch {
-    return openMessagePopover(article, anchor, tweetId, t('errorStorage'));
+  } catch (error) {
+    const message = openEditor && error instanceof StorageError ? error.message : t('errorStorage');
+    return openMessagePopover(article, anchor, tweetId, message);
   } finally {
     opening = false;
   }
@@ -265,16 +275,18 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   if (!ex) return null;
   const { tweetId, snapshot } = ex;
   const account = getCurrentAccount(); // 保存先は、判定できた現在のアカウントだけ
+  const editor = openEditor ? await openEditor(tweetId, snapshot) : undefined;
+  if (editor?.blocked) return openMessagePopover(article, anchor, tweetId, t('serverFolderBlocked'));
   const [allFolders, resolvedState, settings] = await Promise.all([
-    listFolders(),
-    getBookmarkState(tweetId),
+    editor ? editor.folders : listFolders(),
+    editor ? editor.state : getBookmarkState(tweetId),
     getSettings(),
   ]);
   const existing = resolvedState?.bookmark;
   if (existing?.archived) return openMessagePopover(article, anchor, tweetId, t('archivedHint'));
   const folders = allFolders.filter((f) => !isBuiltinFolder(f.id));
   const owner = Symbol('popover');
-  const queueKey = `${account?.id ?? ''}:${tweetId}`;
+  const queueKey = `${editor?.binding ?? account?.id ?? ''}:${tweetId}`;
   const existingQueue = postQueues.get(queueKey);
   // 未完了の操作がキューに残っているときだけキューの確定値を引き継ぎ、空 (副作用待ち等) なら実ストレージの最新読み出しを基準にする
   const useQueueBase = !!(existingQueue?.hasCommitted && existingQueue.ops.length > 0);
@@ -421,13 +433,13 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
       showUnsave(false);
       closePopovers();
     },
-    onError: () => {
+    onError: (error) => {
       if (getCurrentAccount()?.id !== account?.id) {
         closePopovers();
         return;
       }
       rebuildSelection();
-      errorEl.textContent = t('errorStorage');
+      errorEl.textContent = editor && error instanceof StorageError ? error.message : t('errorStorage');
       errorEl.style.display = 'block';
     },
   };
@@ -454,6 +466,7 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
     }
     const added = delta ? delta.added : [...selected].filter((id) => !chosen.has(id));
     const removed = delta ? delta.removed : [...chosen].filter((id) => !selected.has(id));
+    const target = [...selected];
     chosen = new Set(selected);
     const opExpectedGen = committedGen;
     queue.ops.push({
@@ -464,15 +477,16 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
       expectedGen: opExpectedGen,
       run: async (expectedGen) => {
         if (getCurrentAccount()?.id !== account?.id) throw new Error('account switched');
+        if (editor) return editor.set(target);
         return patchBookmarkFolders(tweetId, { add: added, remove: removed }, snapshot, expectedGen);
       },
       afterSuccess: async () => {
-        if (account) requestCache(tweetId, account.id); // キャッシュがオンなら、background が画像を取得して保存する
-        if (account && snapshot.truncated) requestFullText(tweetId, account.id); // たたまれた状態で保存したとき: 設定がオンなら、background が全文を取る (v24)
+        if (!editor && account) requestCache(tweetId, account.id); // キャッシュがオンなら、background が画像を取得して保存する
+        if (!editor && account && snapshot.truncated) requestFullText(tweetId, account.id); // たたまれた状態で保存したとき: 設定がオンなら、background が全文を取る (v24)
         // 連動モード (設定オンのときだけ): 設定を先に確認し、最後に保存状態とアカウントを再確認してから X 側へ反映する
         try {
           if ((await getSettings()).syncNative) {
-            const curState = await getBookmarkState(tweetId);
+            const curState = editor ? await editor.saved() : await getBookmarkState(tweetId);
             if (getCurrentAccount()?.id === account?.id && curState) {
               setNativeBookmark(article, true);
             }
@@ -504,14 +518,15 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
       expectedGen: committedGen,
       run: async (expectedGen) => {
         if (getCurrentAccount()?.id !== account?.id) throw new Error('account switched');
+        if (editor) return editor.remove();
         return removeBookmarkChecked(tweetId, expectedGen);
       },
       afterSuccess: async () => {
-        requestPrune();
+        if (!editor) requestPrune();
         try {
           // 設定を先に確認し、クリック直前に保存状態とアカウントを再確認する (削除後に別タブで再保存されたら X 側を解除しない)
           if ((await getSettings()).syncNative) {
-            const curState = await getBookmarkState(tweetId);
+            const curState = editor ? await editor.saved() : await getBookmarkState(tweetId);
             if (getCurrentAccount()?.id === account?.id && !curState) {
               setNativeBookmark(article, false);
             }
@@ -532,6 +547,7 @@ async function buildPopover(article: Element, anchor: HTMLElement): Promise<HTML
   });
 
   const picker = createFolderPicker({
+    writer: editor,
     folders,
     selected,
     theme: th,

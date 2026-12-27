@@ -1972,5 +1972,6 @@
   "mcpCopied": {"message":"Copied"},
   "mcpTokenRotate": {"message":"Regenerate token"},
   "mcpTokenRotateConfirm": {"message":"Regenerate the bearer token? Any AI agent already configured will not be able to connect until you update it with the new token."},
-  "mcpReconnect": {"message":"Reconnect"}
+  "mcpReconnect": {"message":"Reconnect"},
+  "serverFolderBlocked": {"message":"Saving and importing are paused because a folder change is pending. Check unsent actions in the manager."}
 }

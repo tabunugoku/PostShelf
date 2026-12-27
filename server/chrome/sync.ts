@@ -38,6 +38,7 @@ export type Pending = {
   kind: BrowserChange;
   input: {
     tweetId?: string; handle?: string; folderIds?: string[]; name?: string; snapshot?: { text: string };
+    parents?: string[][];
     collectedAt?: number; below?: string; belowGeneration?: string;
     edit?: FolderEdit;
     tweetIds?: string[]; add?: string[]; remove?: string[]; archived?: boolean; undo?: string;
@@ -89,6 +90,8 @@ const prefix = 'postshelf:sync:';
 export function holdReason(meta: Pick<Page, 'writes' | 'scopes'>, item: Pending) {
   const scope = browserScope(item.kind);
   if (!scope || scope === 'read' || !meta.scopes.includes(scope)) return 403;
+  if ((item.kind === 'save' || item.kind === 'restore') &&
+      item.input.folderIds?.length && !meta.scopes.includes('classify')) return 403;
   if (item.kind === 'bulkDelete' && item.input.undo && !meta.scopes.includes('save')) return 403;
   if (!supportsWrite(meta.writes, item.kind, item.input)) return 409;
 }
@@ -253,7 +256,7 @@ export async function synchronize(
   api: Transport,
   filters: {
     query: string; folder: string; offset: number; metadataOnly?: boolean; archived?: boolean; overview?: boolean | Page;
-    manager?: true | Page;
+    manager?: true | Page; visibleIds?: string[];
   },
   change?: Change,
 ): Promise<Replica> {
@@ -391,7 +394,7 @@ export async function synchronize(
                 (item.kind === 'bulkDelete' && item.input.undo && !meta.scopes.includes('save'))) throw new Error('403');
           }
           // 端末が見ていた木で祖先を除く。送信時には移動済みかもしれない。未知の ID は黙って消さない。
-          if (item.kind === 'classify' && meta && item.input.folderIds) {
+          if (item.kind === 'classify' && meta && item.input.folderIds && !item.input.parents) {
             const folders = meta.folders;
             const known = new Set(folders.map(folder => folder.id));
             const selected = (ids: string[]) => {
@@ -407,6 +410,7 @@ export async function synchronize(
           }
           if (id && item.kind === 'save') {
             const existing = await get(id);
+            if (existing && item.input.folderIds) throw new Error('409');
             if (existing) item = { ...item, kind: 'enrich', base: existing.version };
           }
           if (meta && !supportsWrite(meta.writes, item.kind, item.input)) throw new Error('409');
@@ -569,6 +573,12 @@ export async function synchronize(
             throw new Error(offline && filters.manager ? 'OFFLINE' : '409');
           }
           return { page: last, ...details };
+        }
+        if (filters.visibleIds) {
+          const found = await Promise.all(filters.visibleIds.map(get));
+          const posts = found.filter((p): p is Post => !!p);
+          await api.check();
+          return { page: { ...meta, posts, more: false }, ...details };
         }
         // 通常のページには overviewCursor がない。全件を取得済みの同じ複製だけを再利用する。
         if (last !== true && last.overviewCursor === meta.cursor && last.account === account &&

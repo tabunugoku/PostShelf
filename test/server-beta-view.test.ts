@@ -14,6 +14,16 @@ afterEach(() => {
   opened.mockClear();
 });
 
+it.each(['/popup.html', '/sidepanel.html'])('%s も Server の複製を開く', async pathname => {
+  const window = {};
+  vi.stubGlobal('window', window);
+  vi.stubGlobal('parent', window);
+  vi.stubGlobal('location', { pathname, replace: opened });
+  mode.mockResolvedValueOnce({ account: 'a' });
+  await import('../server/chrome/beta-view');
+  await vi.waitFor(() => expect(opened).toHaveBeenCalledWith('overview'));
+});
+
 it.each([
   [undefined, false, 'local'],
   ['pending', false, 'pair.html'],

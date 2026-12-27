@@ -258,6 +258,7 @@ export function Dropdown(props: {
  * 配色は manager の CSS 変数を渡す。
  */
 export function FolderPickerHost(props: {
+  writer?: Parameters<typeof createFolderPicker>[0]['writer'];
   folders: Folder[];
   selected: string[];
   partial?: Set<string>;
@@ -276,7 +277,7 @@ export function FolderPickerHost(props: {
   latest.current = props;
   useEffect(() => {
     const picker = createFolderPicker({
-      writer,
+      writer: props.writer ?? writer,
       folders: props.folders,
       selected: selected.current,
       partial: props.partial ? partial.current : undefined,

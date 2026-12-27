@@ -94,6 +94,36 @@ beforeEach(async ({ onTestFinished }) => {
   meta = { serverId, epoch };
 });
 
+it('X からの分類付き保存は両権限と対応版を必要とし、所属まで一度だけ確定する', async () => {
+  const { id } = await (await post('operations', operation('create', { name: '春', parentId: null }))).json();
+  const save = operation('save', { ...input, folderIds: [id], parents: [[]] });
+  const body = { ...save, writeApi: 1, durable: true };
+  const limited = await register('read,save');
+  expect((await post('operations', save)).status).toBe(400);
+  expect((await post('operations', body, limited.token)).status).toBe(403);
+  expect((await post('operations', body)).status).toBe(200);
+  expect((await post('operations', body)).status).toBe(200);
+  const result = await (await post('library', list)).json();
+  expect(result.posts.map((p: { folderIds: string[] }) => p.folderIds)).toEqual([[id]]);
+});
+
+it('選択後に親が変わった保存も分類も拒否し、無関係な更新は許す', async () => {
+  const create = async (name: string, parentId: string | null) =>
+    (await (await post('operations', operation('create', { name, parentId }))).json()).id;
+  const parent = await create('春', null);
+  const child = await create('桜', parent);
+  const send = (op: object) => post('operations', { ...op, writeApi: 1, durable: true });
+  const data = { ...input, folderIds: [child], parents: [[]] };
+  expect((await send(operation('save', data))).status).toBe(409);
+  expect(library.version('a', '100')).toBeFalsy();
+  await create('秋', null);
+  expect((await send(operation('save', { ...data, parents: [[parent]] }))).status).toBe(200);
+  const base = library.version('a', '100');
+  const edit = { tweetId: '100', folderIds: [child], parents: [[]] };
+  expect((await send(operation('classify', edit, base))).status).toBe(409);
+  expect((await (await post('library', list)).json()).posts[0].folderIds.sort()).toEqual([parent, child].sort());
+});
+
 const key = 'https://pbs.twimg.com/media/sample.png';
 const sample = new Blob([Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64'),
   new Uint8Array(140000)]);

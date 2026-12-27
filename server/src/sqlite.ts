@@ -237,13 +237,13 @@ type Operation =
   | { kind: 'archive' | 'unarchive'; input: { tweetId: string }; base: Version }
   | { kind: 'add' | 'remove'; input: { tweetId: string; folderIds: string[] }; base: Version }
   | { kind: 'delete'; input: { tweetId: string }; base: Version }
-  | { kind: 'restore'; input: SavePost; base: null; deletion: number }
+  | { kind: 'restore'; input: SavePost; parents?: string[][]; base: null; deletion: number }
   | { kind: 'enrich'; input: SavePost; base: Version }
   | { kind: 'create'; input: NewFolder }
-  | { kind: 'save'; input: SavePost; base?: Version | null; collectedAt?: number }
+  | { kind: 'save'; input: SavePost; parents?: string[][]; base?: Version | null; collectedAt?: number }
   | { kind: 'order'; base: Version;
       input: { tweetId: string; below: string; belowGeneration: string; collectedAt: number } }
-  | { kind: 'classify'; input: Pick<SavePost, 'tweetId' | 'folderIds'>; base: Version };
+  | { kind: 'classify'; parents?: string[][]; input: Pick<SavePost, 'tweetId' | 'folderIds'>; base: Version };
 
 function deletePost(db: DatabaseSync, account: string, tweetId: string) {
   db.prepare('DELETE FROM memberships WHERE account = ? AND tweet = ?').run(account, tweetId);
@@ -480,6 +480,12 @@ export class SqliteLibrary {
         if (prior.request !== request) throw new Error('OPERATION_CONFLICT');
         if (prior.result === null) throw new Error('OPERATION_RESULT_EXPIRED');
         return JSON.parse(String(prior.result));
+      }
+      // 再送済みの操作を先に返し、初回確定だけ選択時の祖先と照合する。
+      if ('parents' in command && command.parents) {
+        const folders = readFolders(db, account);
+        const paths = command.input.folderIds.map(id => ancestors(folders, id).map(f => f.id));
+        if (JSON.stringify(paths) !== JSON.stringify(command.parents)) throw new Error('STALE_FOLDER');
       }
       // null は新規限定。省略できるのは同一プロセス内で最新状態に適用するときだけ。
       if (command.kind !== 'bulk' && command.kind !== 'create' &&

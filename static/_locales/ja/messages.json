@@ -1972,5 +1972,6 @@
   "mcpCopied": {"message":"コピーしました"},
   "mcpTokenRotate": {"message":"トークンを作り直す"},
   "mcpTokenRotateConfirm": {"message":"認証トークンを作り直しますか？ 今まで設定していた AI エージェントは、新しいトークンを入れ直すまで接続できなくなります。"},
-  "mcpReconnect": {"message":"つなぎ直す"}
+  "mcpReconnect": {"message":"つなぎ直す"},
+  "serverFolderBlocked": {"message":"フォルダ操作が保留中のため、保存と取り込みを停止しています。管理画面で未送信の操作を確認してください。"}
 }

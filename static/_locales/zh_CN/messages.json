@@ -1972,5 +1972,6 @@
   "mcpCopied": {"message":"已复制"},
   "mcpTokenRotate": {"message":"重新生成令牌"},
   "mcpTokenRotateConfirm": {"message":"要重新生成认证令牌吗？已配置的 AI 代理在更新为新令牌之前将无法连接。"},
-  "mcpReconnect": {"message":"重新连接"}
+  "mcpReconnect": {"message":"重新连接"},
+  "serverFolderBlocked": {"message":"文件夹操作待处理，保存和导入已暂停。请在管理页面查看未发送的操作。"}
 }

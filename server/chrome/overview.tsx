@@ -1,5 +1,11 @@
 import { render } from 'preact';
 import { useEffect, useMemo, useState } from 'preact/hooks';
+import { DiagnosticsDialog } from '../../src/manager/Diagnostics';
+import { HealthNotice } from '../../src/manager/HealthNotice';
+import { editor } from './editor';
+import { buttonRequest } from './buttonWorker';
+import { Popup } from '../../src/popup/Popup';
+import { trackManagerWindow } from '../../src/shared/panel';
 import { App } from '../../src/manager/App';
 import { ManagerContext } from '../../src/manager/backend';
 import { withImageSize } from '../../src/shared/media';
@@ -12,13 +18,21 @@ import { managerBackend } from './managerBackend';
 import { Queue } from './Queue';
 import { holdReason, type Change, type Pending, type Replica } from './sync';
 
+type Surface = Parameters<typeof App>[0];
 type Snapshot = {
   replica: Replica;
   binding: string;
   update: (change?: Change) => Promise<Replica>;
 };
 
-function Library({ replica, binding, update }: Snapshot) {
+function Library({ replica, binding, update, surface }: Snapshot & { surface: Surface }) {
+  useEffect(() => {
+    if (location.hash === '#settings' && !surface.onOverlayClose) {
+      history.replaceState(null, '', location.pathname);
+      void chrome.runtime.openOptionsPage();
+    }
+  }, []);
+  const [diagnose, setDiagnose] = useState(location.hash === '#diagnostics');
   const { page, offline, notice } = replica;
   const bound = { ...page, binding };
   const backend = useMemo(() => {
@@ -45,11 +59,18 @@ function Library({ replica, binding, update }: Snapshot) {
       class="fr-name"
       style={{ color: 'inherit', textDecoration: 'none' }}
       href="server.html"
+      target={surface.onOverlayClose ? '_blank' : undefined}
+      rel="noopener"
       title={serverName}
     >@{page.handle}</a>
     <button class="icon-btn" title={serverName} onClick={() => resolve()}>↻</button>
   </div>;
   const status = <>
+    <HealthNotice onDiagnose={() => setDiagnose(true)} />
+    {diagnose && <DiagnosticsDialog onClose={() => {
+      setDiagnose(false);
+      if (location.hash === '#diagnostics') history.replaceState(null, '', location.pathname);
+    }} />}
     {offline && <div class="banner" role="status">{t('serverOffline')}</div>}
     {notice && <div class="banner">
       {t('acStatSkipped')} ({t('save')} {notice.count} · {t('edit')} {notice.edits})
@@ -77,6 +98,19 @@ function Library({ replica, binding, update }: Snapshot) {
   </>;
   return <ManagerContext.Provider value={{
     ...backend, badge, status,
+    diagnose: () => setDiagnose(true),
+    async activePost(tab, id) {
+      const capture = async () => {
+        const post = await chrome.tabs.sendMessage(tab, { type: 'serverPanelPost' });
+        if (!post || post.tweetId !== id) throw new StorageError(t('saveCurrentFail'));
+        if (post.handle !== page.handle) throw new StorageError(t('saveCurrentWrongAccount', post.handle));
+        return post.snapshot;
+      };
+      return editor(page.handle, id, await capture(), async request => {
+        await capture();
+        return buttonRequest(request);
+      }, binding);
+    },
     get folders() { return backend.folders; },
     image(src, tweetId, className, alt) {
       const post = tweetId ? backend.postById.get(tweetId) : avatars.get(withImageSize(src, 'large'));
@@ -91,13 +125,16 @@ function Library({ replica, binding, update }: Snapshot) {
       />;
     },
   }}>
-    <App />
+    <App {...surface} />
   </ManagerContext.Provider>;
 }
 
-function Overview() {
+function Overview(surface: Surface) {
   const [data, setData] = useState<Snapshot>();
   const [error, setError] = useState('');
+  useEffect(() => {
+    if (error && !data) surface.onOverlayReady?.();
+  }, [error, data]);
   useEffect(() => {
     let stopped = false;
     let previous: Page | undefined;
@@ -172,18 +209,26 @@ function Overview() {
   }, []);
   if (data) return <>
     {error && <div class="banner banner-error" role="alert">
-      {error} <a href="pair.html">{t('settings')}</a>
+      {error} <a href="pair.html" target="_blank" rel="noopener">{t('settings')}</a>
       <button onClick={() => setError('')}>{t('dismiss')}</button>
     </div>}
-    <Library {...data} />
+    {location.pathname === '/popup.html' ? <>
+      <Popup page={data.replica.page} />
+      {data.replica.offline && <p>{t('serverOffline')}</p>}
+      {!!data.replica.pending.length && <a href="manager.html" target="_blank">
+        {t('serverPending')} ({data.replica.pending.length})
+      </a>}
+    </> : <Library {...data} surface={surface} />}
   </>;
   return <main class="main">
     <p role="status">{error || '…'}</p>
-    {error && <a href="pair.html">{t('settings')}</a>}
+    {error && <a href="pair.html" target="_blank" rel="noopener">{t('settings')}</a>}
   </main>;
 }
 
-/** Server 選択時の管理タブだけを起動する。通常版の初期化・書き込みは行わない。 */
-export function mount() {
-  render(<Overview />, document.getElementById('app')!);
+/** Server 選択時の各画面を起動する。通常版の初期化・書き込みは行わない。 */
+export function mount(props: Surface = {}) {
+  if (location.pathname === '/manager.html' && chrome.windows) void trackManagerWindow();
+  const surface = location.pathname === '/sidepanel.html' ? 'sidepanel' : 'tab';
+  render(<Overview {...props} surface={surface} />, document.getElementById('app')!);
 }

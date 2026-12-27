@@ -163,6 +163,14 @@ function bulk(kind: BulkCommand['edit']['kind'], input: unknown, base: unknown):
   return { kind: 'bulk', tweetIds, base, edit: { kind, archived: input.archived } };
 }
 
+function parentPaths(value: unknown, count: number) {
+  valid(Array.isArray(value) && value.length === count);
+  return value.map(path => {
+    valid(Array.isArray(path) && path.length <= 2);
+    return path.map(id => text(id, 128));
+  });
+}
+
 function operation(fields: Fields, extended: boolean) {
   shape(fields, 'account serverId epoch operation kind input base');
   const { kind, input, base } = fields;
@@ -194,7 +202,12 @@ function operation(fields: Fields, extended: boolean) {
   }
   valid(kind === 'save' || kind === 'restore' || kind === 'classify' || kind === 'enrich' || kind === 'delete');
   const timed = extended && kind === 'save' && !!input && Object.hasOwn(input, 'collectedAt');
-  if (kind === 'delete') shape(input, 'tweetId');
+  const classified = extended && !timed && (kind === 'save' || kind === 'restore') &&
+    !!input && Object.hasOwn(input, 'folderIds');
+  const pinned = extended && kind === 'classify' && !!input && Object.hasOwn(input, 'parents');
+  if (classified) shape(input, 'tweetId snapshot handle folderIds parents');
+  else if (pinned) shape(input, 'tweetId folderIds parents');
+  else if (kind === 'delete') shape(input, 'tweetId');
   else if (kind === 'classify') shape(input, 'tweetId folderIds');
   else shape(input, timed ? 'tweetId snapshot handle collectedAt' : 'tweetId snapshot handle');
   const tweetId = text(input.tweetId, 20);
@@ -203,19 +216,26 @@ function operation(fields: Fields, extended: boolean) {
     const data = snapshot(input.snapshot, extended);
     const url = 'https://x.com/' + data.handle.slice(1) + '/status/' + tweetId;
     const post = { tweetId, snapshot: { ...data, url }, folderIds: [] as string[] };
+    if (classified) {
+      valid(Array.isArray(input.folderIds) && input.folderIds.length > 0 && input.folderIds.length <= 256);
+      post.folderIds = input.folderIds.map(id => text(id, 128));
+      valid(new Set(post.folderIds).size === post.folderIds.length && !post.folderIds.includes('inbox'));
+    }
+    const paths = classified ? { parents: parentPaths(input.parents, post.folderIds.length) } : {};
     if (kind === 'enrich') return { kind, input: post, base: version(base) } as const;
     if (kind === 'restore') {
       valid(typeof base === 'number' && Number.isSafeInteger(base) && base > 0);
-      return { kind, input: post, base: null, deletion: base } as const;
+      return { kind, input: post, ...paths, base: null, deletion: base } as const;
     }
     valid(base === null);
-    return { kind, input: post, base, ...(timed && { collectedAt: collectionTime(input.collectedAt) }) } as const;
+    return { kind, input: post, ...paths, base, ...(timed && { collectedAt: collectionTime(input.collectedAt) }) } as const;
   }
   if (kind === 'delete') return { kind, input: { tweetId }, base: version(base) } as const;
   valid(Array.isArray(input.folderIds) && input.folderIds.length <= 256);
   const folderIds = input.folderIds.map(id => text(id, 128));
   valid(new Set(folderIds).size === folderIds.length && !folderIds.includes('inbox'));
-  return { kind, input: { tweetId, folderIds }, base: version(base) } as const;
+  const paths = pinned ? { parents: parentPaths(input.parents, folderIds.length) } : {};
+  return { kind, input: { tweetId, folderIds }, ...paths, base: version(base) } as const;
 }
 
 function collectionTime(value: unknown) {
@@ -276,6 +296,8 @@ export function libraryRequest(
         delete fields.durable;
       }
       const command = operation(fields, extended);
+      if ((command.kind === 'save' || command.kind === 'restore') &&
+          command.input.folderIds.length && !scopes.split(',').includes('classify')) return { status: 403 };
       if (command.kind === 'bulk') {
         valid(durable);
         if (action === 'bulkDelete' && 'undo' in command.edit && !scopes.split(',').includes('save')) {

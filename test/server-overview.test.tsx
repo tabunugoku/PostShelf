@@ -32,7 +32,23 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('同じ登録の変更通知で一覧と件数を更新し、失効したら表示を消す', async () => {
+it('popup で登録先の未分類と最近3件を表示し、アーカイブは数えない', async () => {
+  history.replaceState(null, '', '/popup.html');
+  const posts = Array.from({ length: 5 }, (_, i) => ({
+    tweetId: String(100 + i), savedAt: i, folderIds: ['inbox'], archived: i === 4,
+    snapshot: { text: '架空の投稿' + i, handle: '@sample_post', author: '見本', media: [] },
+  }));
+  sync.mockResolvedValue({ page: { handle: 'sample_a', account: 'a', folders: [], posts }, pending: [] });
+  act(() => mount());
+  await vi.waitFor(() => expect(document.querySelector('.hd-count')?.textContent).toContain('4'));
+  expect(document.querySelector('.popup-account')?.textContent).toContain('sample_a');
+  expect(document.body.textContent).toContain('架空の投稿3');
+  expect(document.body.textContent).not.toContain('架空の投稿0');
+  expect(document.body.textContent).not.toContain('架空の投稿4');
+});
+
+it.each(['manager', 'sidepanel'])('%s の変更通知で一覧と件数を更新し、失効したら表示を消す', async surface => {
+  history.replaceState(null, '', '/' + surface + '.html');
   const page = { handle: 'sample_a', folders: [], posts: [] };
   const post = {
     tweetId: '100', folderIds: ['inbox'], savedAt: Date.now(),

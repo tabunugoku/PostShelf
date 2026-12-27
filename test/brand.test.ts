@@ -21,6 +21,6 @@ describe('extension icons', () => {
     }
   });
   it('the popup heading uses the brand icon (an extension page, so no web_accessible_resources needed)', () => {
-    expect(readFileSync(resolve(process.cwd(), 'src/popup/index.tsx'), 'utf8')).toContain('brand/icon-32.png');
+    expect(readFileSync(resolve(process.cwd(), 'src/popup/Popup.tsx'), 'utf8')).toContain('brand/icon-32.png');
   });
 });

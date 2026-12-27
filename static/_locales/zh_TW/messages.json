@@ -1972,5 +1972,6 @@
   "mcpCopied": {"message":"已複製"},
   "mcpTokenRotate": {"message":"重新產生權杖"},
   "mcpTokenRotateConfirm": {"message":"要重新產生驗證權杖嗎？已設定的 AI 代理在更新為新權杖之前將無法連線。"},
-  "mcpReconnect": {"message":"重新連線"}
+  "mcpReconnect": {"message":"重新連線"},
+  "serverFolderBlocked": {"message":"資料夾操作待處理，儲存與匯入已暫停。請在管理頁面查看未傳送的操作。"}
 }

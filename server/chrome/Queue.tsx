@@ -32,9 +32,10 @@ export function Queue({ replica, resolve }: { replica: Replica; resolve: (change
       const ids = item.input.tweetIds;
       const summary = ids && '(' + ids.length + ') ' + ids.slice(0, 3).join(' · ') + (ids.length > 3 ? ' …' : '');
       const target = tweetId || name || label || summary;
-      const retry = post && !post.archived && typeof item.base === 'object' &&
+      const known = !folderIds || folderIds.every(id => page.folders.some(f => f.id === id));
+      const retry = known && post && !post.archived && typeof item.base === 'object' &&
         item.base?.generation === post.version.generation && (item.kind === 'classify' || item.kind === 'delete');
-      const restore = (item.kind === 'save' || item.kind === 'restore') && !post && !!item.deletion;
+      const restore = known && (item.kind === 'save' || item.kind === 'restore') && !post && !!item.deletion;
       const undoDelete = t('undo') + ' (' + t('deletePost') + ')';
       return <article key={item.operation}>
         <strong>{item.conflict && t('serverConflict')} {target}</strong>
@@ -68,8 +69,17 @@ export function Queue({ replica, resolve }: { replica: Replica; resolve: (change
             if (restore && !confirm([
               t('serverConflict'), tweetId, snapshot?.text, undoDelete, t('serverApply'),
             ].join('\n'))) return;
+            let input = item.input;
+            if (folderIds && input.parents) {
+              const parents = folderIds.map(id => ancestors(page.folders, id).map(f => f.id));
+              if (JSON.stringify(parents) !== JSON.stringify(input.parents)) {
+                const paths = folderIds.map(id => path(page.folders, page.folders.find(f => f.id === id)!));
+                if (!confirm([t('serverConflict'), tweetId, ...paths, t('serverApply')].join('\n'))) return;
+                input = { ...input, parents };
+              }
+            }
             const add: Pending = {
-              operation: crypto.randomUUID(), input: item.input,
+              operation: crypto.randomUUID(), input,
               kind: restore ? 'restore' : item.kind,
               base: restore ? item.deletion! : post!.version,
             };

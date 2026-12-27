@@ -1972,5 +1972,6 @@
   "mcpCopied": {"message":"Copiado"},
   "mcpTokenRotate": {"message":"Regenerar token"},
   "mcpTokenRotateConfirm": {"message":"¿Regenerar el token de acceso? Los agentes de IA ya configurados no podrán conectarse hasta que actualices el token."},
-  "mcpReconnect": {"message":"Reconectar"}
+  "mcpReconnect": {"message":"Reconectar"},
+  "serverFolderBlocked": {"message":"Se han pausado el guardado y la importación porque hay un cambio de carpeta pendiente. Revisa las acciones sin enviar en el panel de gestión."}
 }

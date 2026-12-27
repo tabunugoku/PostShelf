@@ -1972,5 +1972,6 @@
   "mcpCopied": {"message":"Copié"},
   "mcpTokenRotate": {"message":"Régénérer le jeton"},
   "mcpTokenRotateConfirm": {"message":"Régénérer le jeton d’accès ? Les agents IA déjà configurés ne pourront plus se connecter tant que vous n’aurez pas mis à jour le jeton."},
-  "mcpReconnect": {"message":"Reconnecter"}
+  "mcpReconnect": {"message":"Reconnecter"},
+  "serverFolderBlocked": {"message":"L’enregistrement et l’importation sont suspendus en raison d’une modification de dossier en attente. Vérifiez les actions non envoyées dans le gestionnaire."}
 }

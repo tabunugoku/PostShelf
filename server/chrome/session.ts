@@ -453,7 +453,7 @@ export function connection(session: Session) {
     sync(
       filters: {
         query: string; folder: string; offset: number; archived?: boolean;
-        overview?: boolean | Page; manager?: true | Page;
+        overview?: boolean | Page; manager?: true | Page; visibleIds?: string[];
       },
       change?: Change,
     ) {
