@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { inspectBackup, raster, sha256 } from '../src/shared/backup';
+import { inspectBackup, raster, referencedImages, sha256 } from '../src/shared/backup';
 import { PortableZip } from '../src/shared/portableZip';
 import { validatePortableData, type ExportData } from '../src/shared/storage';
 import { accountIdOf, UNKNOWN_ACCOUNT_ID } from '../src/shared/libraryModels';
@@ -296,11 +296,15 @@ export async function exportGeneration(dir: string, output: string) {
   data.exportedAt = Date.now();
   const posts = json(data);
   const settings = backup.prefs && json(backup.prefs);
+  const refs = referencedImages(data, backup.refs);
+  // 異なる画像キーで同じ実体を共有することがある。容量と出力はハッシュ単位で数える。
+  const hashes = new Set(refs.values());
+  const blobs = [...backup.blobs].filter(([hash]) => hashes.has(hash));
   const manifest = json({
-    app: 'PostShelf', version: 1, images: [...backup.refs], failed: 0,
+    app: 'PostShelf', version: 1, images: [...refs], failed: 0,
     bookmarks: await sha256(posts), settings: settings ? await sha256(settings) : null,
   });
-  const images = [...backup.blobs.values()].reduce((n, blob) => n + blob.size + 512, 0);
+  const images = blobs.reduce((n, [, blob]) => n + blob.size + 512, 0);
   capacity(dirname(output), posts.size + (settings?.size ?? 0) + manifest.size + images + 4096);
   const temp = output + '.' + randomUUID() + '.partial';
   const file = await open(temp, 'wx', 0o600);
@@ -312,14 +316,14 @@ export async function exportGeneration(dir: string, output: string) {
     });
     await zip.add('bookmarks.json', posts);
     if (settings) await zip.add('settings.json', settings);
-    for (const [hash, image] of backup.blobs) await zip.add('images/' + hash, image);
+    for (const [hash, image] of blobs) await zip.add('images/' + hash, image);
     await zip.add('manifest.json', manifest);
     await zip.finish();
     await file.sync();
     await file.close();
     const verified = await inspect(temp);
     check(isDeepStrictEqual(verified.data, data) &&
-      isDeepStrictEqual(verified.refs, backup.refs), 'READBACK_MISMATCH');
+      isDeepStrictEqual(verified.refs, refs), 'READBACK_MISMATCH');
     linkSync(temp, output);
     return { verified: counts(data), images: verified.refs.size, missing: verified.missing };
   } finally {

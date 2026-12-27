@@ -13,6 +13,7 @@ import { imageKey } from '../src/shared/restoredImages';
 let parent: string;
 let file: string;
 const media = 'https://pbs.twimg.com/media/example.jpg';
+const quotedMedia = 'https://pbs.twimg.com/media/sample_quote.jpg';
 const image = new Blob([Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64')]);
 const json = (value: unknown) => new Blob([JSON.stringify(value)]);
 
@@ -28,15 +29,27 @@ async function fixture(mode = '') {
   const folders = ['a', 'b', 'c'].map((id, order) => ({
     id, accountId, name: id, order, icon: 'ti-star', parentId: ['a', 'b'][order - 1],
   }));
-  const quote = { author: '見本', handle: '@sample_quote', text: '引用', media: [] };
+  const quote = { author: '見本', handle: '@sample_quote', text: '引用', media: [] as string[] };
   const snapshot = { ...quote, quote, media: [media], url: 'https://x.com/sample_quote/status/10' };
   const bookmarks = [...ids, 'unknown'].map((owner, i) => ({
     tweetId: '10', accountId: owner, snapshot, savedAt: 100 + i, archived: i > 0,
     folderIds: i > 0 ? [] : mode === 'orphan' ? ['c'] : ['a', 'b', 'c'],
   }));
+  if (mode === 'sharedHash') {
+    // 別アカウントのアーカイブ済み投稿だけが引用画像を参照する。
+    bookmarks[1].snapshot = { ...snapshot, media: [], quote: { ...quote, media: [quotedMedia] } };
+    bookmarks[2].snapshot = { ...snapshot, media: [] };
+  }
+  if (mode === 'avatarOnly') {
+    for (const row of bookmarks) row.snapshot = { ...snapshot, media: [] };
+  }
+  const accounts = (mode === 'noAccount' ? [] : ids).map(id => ({
+    id, handle: id, lastSeenAt: 1,
+    ...(mode === 'avatarOnly' && id === 'sample_b' ? { avatar: media } : {}),
+  }));
   const posts = json({
     app: 'PostShelf', version: 2, exportedAt: 1, folders, bookmarks,
-    accounts: (mode === 'noAccount' ? [] : ids).map(id => ({ id, handle: id, lastSeenAt: 1 })),
+    accounts,
   });
   const settings = json({ language: 'ja' });
   const hash = mode === 'hash' ? '0'.repeat(64) : await sha256(image);
@@ -45,9 +58,11 @@ async function fixture(mode = '') {
   await zip.add('bookmarks.json', posts);
   await zip.add('settings.json', settings);
   if (mode !== 'missing') await zip.add('images/' + hash, image);
+  const images = mode === 'missing' ? [] : [[imageKey(media), hash]];
+  if (mode === 'sharedHash') images.push([imageKey(quotedMedia), hash]);
   await zip.add('manifest.json', json({
     app: 'PostShelf', version: 1, bookmarks: await sha256(posts), settings: await sha256(settings),
-    images: mode === 'missing' ? [] : [[imageKey(media), hash]], failed: 0,
+    images, failed: 0,
   }));
   await zip.finish();
   writeFileSync(file, new Uint8Array(await new Blob(blobs).arrayBuffer()));
@@ -77,6 +92,30 @@ it('確認後に有効化し、追加したフォルダと全アカウントの�
   expect(after.prefs).toEqual(before.prefs);
   expect(await sha256([...after.blobs.values()][0])).toBe(await sha256(image));
   await expect(exportGeneration(dir, output)).rejects.toThrow();
+});
+
+it.each([
+  { mode: 'sharedHash', retained: quotedMedia, name: '別キーで同じ実体を参照するアーカイブ済みの引用' },
+  { mode: 'sharedKey', retained: media, name: '別アカウントと未割当の同じ画像キー' },
+  { mode: 'avatarOnly', retained: media, name: 'アカウントのアイコンだけが参照する画像' },
+])('削除後も再出力で画像を保つ（$name）', async ({ mode, retained }) => {
+  await fixture(mode);
+  const { dir, mapping, confirmation } = await stage(file, parent);
+  await activate(dir, confirmation);
+  const db = new SqliteLibrary(join(dir, 'library.sqlite'));
+  try {
+    const { id, handle } = mapping[0];
+    const base = db.detail(id, handle, '10').version!;
+    db.apply(id, 'delete-10', { kind: 'delete', input: { tweetId: '10' }, base });
+  } finally {
+    db.close();
+  }
+  const output = join(parent, 'shared.postshelf');
+  await exportGeneration(dir, output);
+  const { refs, blobs } = await inspectBackup(await openAsBlob(output));
+  const hash = await sha256(image);
+  expect([...refs]).toEqual([[imageKey(retained), hash]]);
+  expect(await sha256(blobs.get(hash)!)).toBe(hash);
 });
 
 it('未収録画像を破損と区別する', async () => {

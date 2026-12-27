@@ -33,6 +33,7 @@ node reports/migrate.mjs preview reports/parity/library.postshelf reports/parity
    `reports/parity/` の `library.postshelf` と `reference.json` を再生成し、追跡中の期待値とは読み取りだけで照合する。
 2. [通常の自動試験](../test/parity-library.test.ts)はタグのない CI でも動く。開発版で同じ入力から作ったバックアップを
    空の環境へ復元し、期待値と比較する。開発版の移行前検査でもアカウント別件数を照合する。
+   R01 では SQLite への移行を確定後、101、102、103 の順に削除し、再出力ごとに画像参照と原本の保全を確認する。
 3. 最後の2コマンドでは、タグ版が出力したファイルを直接検査する。画像は PNG と GIF が各1件。
    アイコン1件は URL だけを残しており、未収録数 `missing` は 1 が正しい。
 
@@ -151,7 +152,7 @@ node reports/migrate.mjs preview reports/parity/library.postshelf reports/parity
 | OUT-01 | JSON の検査、統合、再出力。画像 URL と実体の区別、壊れた入力を拒否 | 未接続 | 6E |
 | OUT-02 | 一括バックアップの内容確認、容量、画像・プロフィール・設定選択、任意取得、中断と再開 | 一部 | 6E |
 | OUT-03 | 全アカウントの統合・置換、階層・所属順・保存順・引用・アーカイブ復元 | 一部 | 6E |
-| OUT-04 | 最終参照削除後に再出力。共有中の画像だけを残し通常版へ復元 | 既知差 | R01 |
+| OUT-04 | 最終参照削除後に再出力。共有中の画像だけを残し通常版へ復元 | beta.3 は既知差。R01 で自動試験合格、実機未確認 | R01 |
 | OUT-05 | 移行原本なしで初期化した DB と別環境に復元した DB から出力 | 既知差 | R03 |
 | OUT-06 | 可搬設定の選択と読戻し。元設定なし・設定変更後・削除したフォルダへの参照を比較 | 一部 | 6E-1 |
 
