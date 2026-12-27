@@ -1,4 +1,5 @@
 import type { Devices } from './devices';
+import { imageReady } from './imageApi.ts';
 import { sanitizeSegments } from '../../src/shared/segments.ts';
 import { isXImageUrl } from '../../src/shared/media.ts';
 import { acceptsWrite, browserScope, browserWrites } from '../../src/shared/libraryAccess.ts';
@@ -184,7 +185,9 @@ export function libraryRequest(
       if (read) {
         if (fields.totals === true) {
           shape(fields, 'account totals');
-          return { status: 200, body: { ...library.totals(account, handle), handle, writes: browserWrites } };
+          const counts = library.totals(account, handle);
+          const imageApi = imageReady(library.path, counts.serverId, counts.epoch) ? 1 : undefined;
+          return { status: 200, body: { ...counts, handle, writes: browserWrites, imageApi } };
         }
         shape(fields, 'account query folder offset');
         const { offset } = fields;

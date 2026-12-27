@@ -63,6 +63,8 @@ node server/cli.mjs audit
 
 ## 通信と退避の境界
 
+手動退避と任意の [日次退避の設定・通知・復元](SERVER_DB.md)は所有者用 CLI で行う。
+
 - `POST /v1/pair` は Bearer 登録コードと JSON の `name`、`endpoint` を照合し、成功時にトークンを返す。
   `POST /v1/check` は Bearer トークンと JSON の `account`、`scope`（操作一つ）を毎回検査する。
   登録と確認は Content-Length 付きの application/json、最大 2,048 バイト。一覧と操作は最大 256 KiB。URL に秘密を付けない。

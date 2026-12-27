@@ -2,7 +2,10 @@ import { request } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, openAsBlob, rmdirSync, unlinkSync } from 'node:fs';
+import { statfsSync } from 'node:fs';
+import { existsSync, mkdtempSync, openAsBlob, readdirSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { imageTransfer } from '../server/chrome/imageTransfer';
+import { sha256 } from '../src/shared/backup';
 import { capturePost } from '../server/chrome/snapshot';
 import { exportGeneration } from '../server/migration';
 import { inspectBackup } from '../src/shared/backup';
@@ -74,7 +77,8 @@ beforeEach(async ({ onTestFinished }) => {
     server.close();
     await once(server, 'close');
     await withCleanup(() => devices.close(), () => db.close(), () => library.close(),
-      ...temporaryDatabaseCleanup(file), () => rmdirSync(dir));
+      ...temporaryDatabaseCleanup(file), ...temporaryDatabaseCleanup(join(dir, 'images.sqlite')),
+      () => rmSync(join(dir, 'images'), { recursive: true, force: true }), () => rmdirSync(dir));
   });
   const addr = server.address();
   if (!addr || typeof addr === 'string') throw new Error('NO_PORT');
@@ -83,6 +87,278 @@ beforeEach(async ({ onTestFinished }) => {
   const { serverId, epoch, api } = await (await post('library', list)).json();
   expect(api).toBe(1);
   meta = { serverId, epoch };
+});
+
+const key = 'https://pbs.twimg.com/media/sample.png';
+const sample = new Blob([Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64'),
+  new Uint8Array(140000)]);
+
+async function imageTarget() {
+  await library.account('a').save({
+    tweetId: '100', folderIds: [], snapshot: { ...snapshot, url: '', media: [key] },
+  });
+  return { tweet: '100', key, ...library.version('a', '100')! };
+}
+
+vi.mock('node:fs', async importOriginal => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs, statfsSync: vi.fn(fs.statfsSync) };
+});
+
+async function uploadStart() {
+  const target = await imageTarget();
+  return { ...meta, account: 'a', ...target, imageApi: 1, action: 'start', upload: true,
+    bytes: sample.size, hash: await sha256(sample) };
+}
+
+async function imageSend(body: object, credential = token) {
+  const response = await post('images', { ...meta, account: 'a', ...body }, credential);
+  if (!response.ok) throw new Error(String(response.status));
+  return response.json();
+}
+
+it.each([true, false])('転送中の切断後は検査済みの区間を再送しない（追加 %s）', async upload => {
+  const target = await imageTarget();
+  if (!upload) await imageTransfer(imageSend, target, sample)();
+  const sent: number[] = [];
+  const resume = imageTransfer(async body => {
+    if ('part' in body) {
+      sent.push(Number(body.part));
+      if (sent.length === 2) throw new Error('OFFLINE');
+    }
+    return imageSend(body);
+  }, target, upload ? sample : undefined);
+  await expect(resume()).rejects.toThrow('OFFLINE');
+  if (upload) await expect(imageTransfer(imageSend, target)()).rejects.toThrow('404');
+  const result = await resume();
+  expect(sent).toEqual([0, 1, 1]);
+  expect(await sha256(result)).toBe(await sha256(sample));
+  expect(readdirSync(join(dir, 'images'))).toEqual([await sha256(sample)]);
+});
+
+it('表示中断時に取得の予約を解放する', async () => {
+  const target = await imageTarget();
+  await imageTransfer(imageSend, target, sample)();
+  const controller = new AbortController();
+  const actions: string[] = [];
+  const run = imageTransfer(async body => {
+    if ('action' in body) {
+      actions.push(String(body.action));
+      if (body.action === 'part') controller.abort();
+    }
+    return imageSend(body);
+  }, target, undefined, controller.signal);
+  await expect(run()).rejects.toThrow();
+  expect(actions).toEqual(['start', 'status', 'part', 'cancel']);
+});
+
+it('投稿削除後でも同じ登録だけが予約を取り消せる', async () => {
+  const start = await uploadStart();
+  const { id } = await imageSend(start);
+  const other = await register('read,save');
+  const cancel = { ...start, id, action: 'cancel' };
+  library.apply('a', randomUUID(), { kind: 'delete', input: { tweetId: '100' }, base: library.version('a', '100')! });
+  await expect(imageSend(cancel, other.token)).rejects.toThrow('409');
+  expect(await imageSend(cancel)).toEqual({ cancelled: true });
+});
+
+it('本人のアイコン変更で旧版を無効化し、読み取り登録には変更させない', async () => {
+  const profile = { action: 'profile', imageApi: 1 };
+  const key = 'https://pbs.twimg.com/profile_images/sample.jpg';
+  const read = await register('read');
+  await expect(imageSend({ ...profile, key }, read.token)).rejects.toThrow('403');
+  expect((await imageSend(profile)).profile).toBeNull();
+  const result = await imageSend({ ...profile, key });
+  const ref = { ...result.profile, tweet: '', revision: 1 };
+  await imageTransfer(imageSend, ref, sample)();
+  expect(await sha256(await imageTransfer(body => imageSend(body, read.token), ref)())).toBe(await sha256(sample));
+  await imageSend({ ...profile, key: key + '2' });
+  await expect(imageTransfer(imageSend, ref)()).rejects.toThrow('409');
+});
+
+it('逆順・重複を許し、区間の改変・欠落・範囲外を拒否し、確定結果を再取得する', async () => {
+  const start = await uploadStart();
+  const { id, chunk } = await imageSend(start);
+  const request = { ...start, id };
+  const part = async (n: number, blob: Blob) => imageSend({
+    ...request, action: 'part', part: n, digest: await sha256(blob), data: Buffer.from(await blob.arrayBuffer()).toString('base64'),
+  });
+  const finish = () => imageSend({ ...request, action: 'finish' });
+  await part(1, sample.slice(chunk));
+  await part(1, sample.slice(chunk));
+  await expect(part(1, new Blob(['x', sample.slice(chunk + 1)]))).rejects.toThrow('409');
+  await expect(part(2, sample)).rejects.toThrow('400');
+  await expect(finish()).rejects.toThrow('409');
+  await part(0, sample.slice(0, chunk));
+  expect(await finish()).toEqual({ done: true });
+  expect(await finish()).toEqual({ done: true });
+  expect(await imageSend({ ...request, action: 'status' })).toEqual({ done: true, parts: [] });
+});
+
+it('画像の登録・世代・投稿の版・対象キーと読み書き権限を照合する', async () => {
+  const start = await uploadStart();
+  const read = await register('read');
+  const agent = await register('read', true);
+  await expect(imageSend(start, read.token)).rejects.toThrow('403');
+  const { hash, bytes, ...readTarget } = start;
+  await expect(imageSend({ ...readTarget, upload: false }, agent.token)).rejects.toThrow('401');
+  await expect(imageSend({ ...start, account: 'b' })).rejects.toThrow('403');
+  await expect(imageSend({ ...start, key: key + 'x' })).rejects.toThrow('403');
+  await expect(imageSend({ ...start, imageApi: 2 })).rejects.toThrow('400');
+  const writer = await register('read,save');
+  const { id } = await imageSend(start, writer.token);
+  const check = { ...start, id, action: 'status' };
+  await expect(imageSend(check)).rejects.toThrow('409');
+  await expect(imageSend({ ...check, epoch: 'old' }, writer.token)).rejects.toThrow('409');
+  await expect(imageSend({ ...check, revision: 2 }, writer.token)).rejects.toThrow('409');
+  devices.revoke(writer.id);
+  await expect(imageSend(check, writer.token)).rejects.toThrow('401');
+});
+
+it('画像の予約で空き容量とサーバー全体の件数・総量を検査する', async () => {
+  const start = await uploadStart();
+  vi.mocked(statfsSync).mockReturnValueOnce({ ...statfsSync(dir, { bigint: true }), bavail: 0n });
+  await expect(imageSend(start)).rejects.toThrow('507');
+  const db = new DatabaseSync(join(dir, 'images.sqlite'));
+  try {
+    const insert = db.prepare('INSERT INTO transfers(id,owner,hash,bytes,expires) VALUES(?,?,?,?,?)');
+    for (const [count, bytes] of [[128, 1], [8, 32 * 1024 * 1024]]) {
+      db.exec('BEGIN');
+      for (let i = 0; i < count; i++) {
+        insert.run(randomUUID(), JSON.stringify(['other' + i]), start.hash, bytes, Date.now() + 60000);
+      }
+      db.exec('COMMIT');
+      await expect(imageSend(start)).rejects.toThrow('429');
+      db.exec('DELETE FROM transfers');
+    }
+    expect(await imageSend(start)).toHaveProperty('id');
+  } finally {
+    db.close();
+  }
+});
+
+it('別端末との同時確定と応答消失後の再開で実体と参照を増やさない', async () => {
+  const target = await imageTarget();
+  const other = await register('read,save');
+  const first = imageTransfer(async body => {
+    const result = await imageSend(body);
+    if ('action' in body && body.action === 'finish') throw new Error('OFFLINE');
+    return result;
+  }, target, sample);
+  const second = imageTransfer(body => imageSend(body, other.token), target, sample);
+  await Promise.all([expect(first()).rejects.toThrow('OFFLINE'), second()]);
+  await first();
+  const index = new DatabaseSync(join(dir, 'images.sqlite'), { readOnly: true });
+  try {
+    expect(index.prepare('SELECT count(*) AS n FROM refs').get()?.n).toBe(1);
+    expect(readdirSync(join(dir, 'images'))).toEqual([await sha256(sample)]);
+  } finally {
+    index.close();
+  }
+  const changed = new Blob([sample, 'x']);
+  await expect(imageTransfer(imageSend, target, changed)()).rejects.toThrow('409');
+});
+
+it.each(['delete', 'epoch', 'revoke', 'hash'])('画像転送の確定直前の変更を拒否する（%s）', async change => {
+  const target = await imageTarget();
+  const writer = await register('read,save');
+  const send = async (body: object) => {
+    if (change === 'hash') Object.assign(body, { hash: '0'.repeat(64) });
+    if ('action' in body && body.action === 'finish') {
+      if (change === 'delete') {
+        const base = library.version('a', '100')!;
+        library.apply('a', randomUUID(), { kind: 'delete', input: { tweetId: '100' }, base });
+      }
+      if (change === 'epoch') db.prepare('UPDATE metadata SET epoch = ?').run(randomUUID());
+      if (change === 'revoke') devices.revoke(writer.id);
+    }
+    const result = await imageSend(body, writer.token);
+    if (change === 'hash' && result.hash) result.hash = await sha256(sample);
+    return result;
+  };
+  // 復元世代が変わると登録自体が失効し、画像の版照合より先に拒否される。
+  const status = { delete: '409', epoch: '401', revoke: '401', hash: '400' }[change];
+  await expect(imageTransfer(send, target, sample)()).rejects.toThrow(status);
+  const index = new DatabaseSync(join(dir, 'images.sqlite'), { readOnly: true });
+  try {
+    expect(index.prepare('SELECT count(*) AS n FROM refs').get()?.n).toBe(0);
+  } finally {
+    index.close();
+  }
+});
+
+it('画像転送で他アカウントの同じ投稿と同じキーから実体を読めない', async () => {
+  const target = await imageTarget();
+  await imageTransfer(imageSend, target, sample)();
+  await library.account('b').save({
+    tweetId: '100', folderIds: [], snapshot: { ...snapshot, url: '', media: [key] },
+  });
+  const grant = devices.issue('second', 'browser', 'b', 'read', endpoint, origin, 1);
+  const response = await post('pair', { name: 'second', account: 'b', endpoint }, grant.code);
+  const other = (await response.json()).token;
+  const read = imageTransfer(body => imageSend({ ...body, account: 'b' }, other), {
+    ...target, ...library.version('b', '100')!,
+  });
+  await expect(read()).rejects.toThrow('404');
+});
+
+it('移行原本に対する索引がなければ転送を宣言せず、空の索引でも受け付けない', async () => {
+  const start = await uploadStart();
+  const path = join(dir, 'source.postshelf');
+  const index = join(dir, 'images.sqlite');
+  writeFileSync(path, '');
+  try {
+    const totals = async () => (await post('library', { account: 'a', totals: true })).json();
+    expect((await totals()).imageApi).toBeUndefined();
+    await expect(imageSend(start)).rejects.toThrow('409');
+    expect(existsSync(index)).toBe(false);
+    writeFileSync(index, '');
+    await expect(imageSend(start)).rejects.toThrow('409');
+    const old = new DatabaseSync(index);
+    old.exec('CREATE TABLE generation(server TEXT, epoch TEXT)');
+    old.prepare('INSERT INTO generation VALUES (?, ?)').run(meta.serverId, meta.epoch);
+    old.close();
+    await expect(imageSend(start)).rejects.toThrow('409');
+  } finally {
+    unlinkSync(path);
+  }
+});
+
+it('引用の写真・動画サムネイル・アイコンを同じ規則で転送する', async () => {
+  const avatar = key + 'avatar';
+  const videoPoster = key + 'video';
+  const quote = { ...snapshot, media: [key], avatar, videoPoster, hasVideo: true as const };
+  await library.account('a').save({
+    tweetId: '100', folderIds: [], snapshot: { ...snapshot, url: '', quote },
+  });
+  for (const url of [key, avatar, videoPoster]) {
+    const target = { tweet: '100', key: url, ...library.version('a', '100')! };
+    await imageTransfer(imageSend, target, sample)();
+    expect(await sha256(await imageTransfer(imageSend, target)())).toBe(await sha256(sample));
+  }
+  expect(readdirSync(join(dir, 'images'))).toHaveLength(1);
+});
+
+it('画像転送の予約を取り消して再利用し、未知の項目を拒否する', async () => {
+  const start = await uploadStart();
+  await expect(imageSend({ ...start, extra: true })).rejects.toThrow('400');
+  const { id } = await imageSend(start);
+  expect(await imageSend({ ...start, id, action: 'cancel' })).toEqual({ cancelled: true });
+  expect((await imageSend(start)).id).not.toBe(id);
+});
+
+it('2件の予約後は上限で拒否し、期限経過後に旧転送を破棄して再開する', async () => {
+  const start = await uploadStart();
+  const { id } = await imageSend(start);
+  await imageSend({ ...start, hash: '1'.repeat(64) });
+  await expect(imageSend({ ...start, hash: '2'.repeat(64) })).rejects.toThrow('429');
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 16 * 60000);
+  try {
+    await expect(imageSend({ ...start, action: 'status', id })).rejects.toThrow('409');
+    expect((await imageSend(start)).id).not.toBe(id);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it('新規保存は再送しても一度だけ確定し、別アカウントの同じ ID を検索結果に混ぜない', async () => {
@@ -229,7 +505,7 @@ it('移行の件数は登録したアカウントに限定し、本文を返さ�
   const counts = await response.json();
   expect(counts).toMatchObject({ handle: 'sample_a', posts: 0, archived: 0, folders: 0 });
   expect(Object.keys(counts).sort()).toEqual([
-    'api', 'archived', 'epoch', 'folders', 'handle', 'posts', 'serverId', 'writes',
+    'api', 'archived', 'epoch', 'folders', 'handle', 'imageApi', 'posts', 'serverId', 'writes',
   ]);
   expect((await post('library', { account: 'b', totals: true })).status).toBe(403);
 });
@@ -1048,6 +1324,28 @@ it('差分の期限切れ時は操作を退避し、復元前の未送信件数�
   expect(await pendingCount(endpoint, identity)).toBe(1);
   expect(await pendingCount(endpoint, { ...identity, epoch: 'new' })).toBe(0);
 });
+
+it('退避と同じ書き込みロックで待ち時間を超えた保存は解放後に同じ ID で再送できる', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  const add: Pending = { operation: randomUUID(), kind: 'save', input, base: null };
+  const lock = new DatabaseSync(join(dir, 'library.sqlite'));
+  const apply = library.apply.bind(library);
+  const write = vi.spyOn(library, 'apply').mockImplementationOnce((...args) => {
+    lock.exec('BEGIN IMMEDIATE');
+    return apply(...args);
+  });
+  try {
+    expect((await client.run({ add })).pending).toEqual([{ ...add, failures: 1 }]);
+  } finally {
+    write.mockRestore();
+    lock.close();
+  }
+  const result = await client.run();
+  expect(result.pending).toHaveLength(0);
+  expect(result.page.posts).toHaveLength(1);
+  expect(client.sent).toEqual([expect.objectContaining({ operation: add.operation }), client.sent[0]]);
+}, 20000);
 
 it('一時的なサーバーエラーは同じ操作で再送し、繰り返し失敗した場合だけ競合にする', async () => {
   const client = syncClient(new IDBFactory());

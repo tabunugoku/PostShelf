@@ -138,7 +138,9 @@ const done = (tx: IDBTransaction): Promise<void> =>
     tx.onabort = () => ng(tx.error);
   });
 
-export function openDb(factory: IDBFactory = indexedDB): Promise<IDBDatabase> {
+type Factory = Pick<IDBFactory, 'open'>;
+
+export function openDb(factory: Factory = indexedDB): Promise<IDBDatabase> {
   const r = factory.open(DB_NAME, 1);
   r.onupgradeneeded = () => {
     for (const s of [S_BLOBS, S_META, S_DIRMETA, S_HANDLES]) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s);
@@ -151,9 +153,9 @@ export function openDb(factory: IDBFactory = indexedDB): Promise<IDBDatabase> {
  * テストで indexedDB が別の IDBFactory に差し替わったら、別の接続になる (古い IDBFactory の接続は WeakMap ごと捨てられる)。
  * 開くのに失敗したとき、ブラウザに閉じられたとき (onclose)、別の版の DB が開かれるとき (onversionchange) は記録を消し、次の呼び出しで開き直す
  */
-const sharedDbs = new WeakMap<IDBFactory, Promise<IDBDatabase>>();
+const sharedDbs = new WeakMap<Factory, Promise<IDBDatabase>>();
 
-function sharedDb(factory: IDBFactory = indexedDB): Promise<IDBDatabase> {
+function sharedDb(factory: Factory = indexedDB): Promise<IDBDatabase> {
   const cached = sharedDbs.get(factory);
   if (cached) return cached;
   const forget = () => {
@@ -186,7 +188,7 @@ function blobToBuffer(blob: Blob): Promise<ArrayBuffer> {
 
 export class IdbStore implements ImageStore {
   readonly kind = 'idb' as const;
-  constructor(private factory?: IDBFactory) {}
+  constructor(private factory?: Factory) {}
   private open() {
     return sharedDb(this.factory);
   }
@@ -297,7 +299,7 @@ export class MemoryIndex implements MetaIndex {
 }
 
 export class IdbIndex implements MetaIndex {
-  constructor(private factory?: IDBFactory) {}
+  constructor(private factory?: Factory) {}
   private open() {
     return sharedDb(this.factory);
   }

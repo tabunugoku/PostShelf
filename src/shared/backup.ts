@@ -1,6 +1,6 @@
 import { openStore } from './cacheops';
 import type { ImageStore } from './imagecache';
-import { isTwimgUrl, isXImageUrl, withImageSize } from './media';
+import { isTwimgUrl, isXImageUrl, rasterType, visitPostImages, withImageSize } from './media';
 import { hasImagePermission } from './permissions';
 import { PortableZip, readPortableZip } from './portableZip';
 import {
@@ -44,14 +44,7 @@ export async function sha256(blob: Blob): Promise<string> {
 /** 復元とサーバー移行で同じ画像形式だけを許可する。 */
 export async function raster(blob: Blob) {
   check(blob.size > 0 && blob.size <= MAX_IMAGE);
-  const header = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
-  const signature = String.fromCharCode(...header);
-  let type = '';
-  if (header[0] === 255 && header[1] === 216 && header[2] === 255) type = 'image/jpeg';
-  if (signature.startsWith('\x89PNG\r\n\x1a\n')) type = 'image/png';
-  if (/^GIF8[79]a/.test(signature)) type = 'image/gif';
-  if (signature.startsWith('RIFF') && signature.slice(8, 12) === 'WEBP') type = 'image/webp';
-  if (signature.slice(4, 12) === 'ftypavif') type = 'image/avif';
+  const type = rasterType(new Uint8Array(await blob.slice(0, 16).arrayBuffer()));
   check(type);
   return blob.slice(0, blob.size, type);
 }
@@ -81,7 +74,7 @@ export function prepareImages(data: ExportData) {
 }
 
 function sources(
-  data: ExportData,
+  data: Pick<ExportData, 'accounts' | 'bookmarks'>,
   options: Pick<BackupOptions, 'avatars' | 'media'>,
   stores?: Map<string, { store: ImageStore; size: number }>,
   originals?: Map<string[], string[]>,
@@ -99,19 +92,16 @@ function sources(
   };
   if (options.avatars) for (const account of data.accounts) add(account.avatar, true);
   for (const b of data.bookmarks) {
-    for (const s of [b.snapshot, b.snapshot.quote]) {
-      if (!s) continue;
-      if (options.avatars) add(s.avatar, true);
-      if (!options.media) continue;
-      const id = s === b.snapshot ? b.tweetId : undefined;
-      const media = originals?.get(s.media) ?? s.media;
-      media.forEach((url, i) => {
-        if (isXImageUrl(url)) add(url, false, id, String(i + 1));
-      });
-      add(s.videoPoster, false, id, 'video-thumb');
-    }
+    visitPostImages(b, (url, avatar, id, name) => {
+      if (avatar ? options.avatars : options.media) add(url, avatar, id, name);
+    }, originals);
   }
   return all;
+}
+
+/** バックアップと同じ規則でプロフィールと投稿の画像キーを列挙する。 */
+export function imageKeys(data: Pick<ExportData, 'accounts' | 'bookmarks'>) {
+  return sources(data, { media: true, avatars: true }).keys();
 }
 
 /** 復元検査と同じ画像キーで、現在も参照されている収録済み画像を選ぶ。 */
