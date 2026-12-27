@@ -28,6 +28,26 @@ function fake(tabs: 1|2|3 = 3) {
   return {d,opened,live,closed,closedAt,plan,refresh,saved,get max(){return max;}};
 }
 async function finish(p:Promise<void>) { await vi.runAllTimersAsync(); await p; }
+it('旧登録の3タブが取得中に切り替えても次の登録の全文取得が続く', async () => {
+  const f = fake(3);
+  let active = 'a';
+  const q = new FullTextQueue({
+    ...f.d,
+    isCurrent: async item => item.accountId === active,
+    refreshWithFill: async item => {
+      if (item.accountId !== active) throw new Error('409');
+      return true;
+    },
+  });
+  const first = q.enqueue(items(3).map(item => ({ ...item, accountId: 'a' })), 'auto');
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(f.live.size).toBe(3);
+  active = 'b';
+  const second = q.enqueue([{ accountId: 'b', tweetId: '1' }], 'auto');
+  await finish(Promise.all([first, second]).then(() => {}));
+  expect(q.state).toMatchObject({ done: 1, skipped: 3, failed: 0 });
+});
+
 it('three workers share spaced starts and unique claims; counters and translated survive concurrent updates', async()=>{
  const f=fake(); const q=new FullTextQueue(f.d);
  const p=q.enqueue([...items(9),...items(3)],'manual');

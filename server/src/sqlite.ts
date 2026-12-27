@@ -279,18 +279,26 @@ export class SqliteLibrary {
       } else if (command.kind === 'enrich') {
         const prev = readPost(db, account, command.input.tweetId)!;
         const next = command.input.snapshot;
-        if (prev.snapshot.handle !== next.handle || !!prev.snapshot.translated !== !!next.translated) {
+        const changedLanguage = !!prev.snapshot.translated !== !!next.translated;
+        const full = prev.snapshot.truncated && !next.truncated && next.text.length > 0;
+        if (prev.snapshot.handle !== next.handle || (changedLanguage && !full)) {
           throw new Error('STALE_POST');
         }
         const snapshot = { ...prev.snapshot, ...serverFill(prev.snapshot, next) };
-        if ((!snapshot.text || snapshot.truncated) && !next.truncated && next.text.length >= snapshot.text.length) {
+        if (changedLanguage || ((!snapshot.text || snapshot.truncated) && !next.truncated &&
+            next.text.length >= snapshot.text.length)) {
           // カードは本文より断片を優先する。全文と一致する断片がなければ本文から表示する。
-          const segments = next.segments ?? snapshot.segments;
+          const segments = next.segments ?? (changedLanguage ? undefined : snapshot.segments);
           if (segments?.map(part => part.v).join('') === next.text) snapshot.segments = segments;
           else delete snapshot.segments;
           snapshot.text = next.text;
+          if (next.translated) snapshot.translated = true;
+          else delete snapshot.translated;
           delete snapshot.truncated;
         }
+        // beta.3 で本文だけ補完された投稿も、同じ全文を受け取った時点で直す。
+        if (snapshot.text === next.text && snapshot.segments &&
+            snapshot.segments.map(part => part.v).join('') !== snapshot.text) delete snapshot.segments;
         if (!snapshot.segments && snapshot.text === next.text && next.segments &&
             next.segments.map(part => part.v).join('') === snapshot.text) snapshot.segments = next.segments;
         result = prev.archived || JSON.stringify(snapshot) === JSON.stringify(prev.snapshot)

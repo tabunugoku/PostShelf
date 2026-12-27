@@ -74,7 +74,12 @@ export function serverFill(saved: Snapshot, incoming: FillView): Partial<Snapsho
     !!prev.translated === !!next.translated && (!prev.url || !next.url || prev.url === next.url) ? next : undefined;
   const patch = fillPatch(saved, incoming, quote) ?? {};
   if (saved.hasLink === undefined && incoming.hasLink === false) patch.hasLink = false;
-  if (saved.hasVideo === undefined && incoming.hasVideo === false) patch.hasVideo = false;
+  if (saved.hasVideo === undefined && incoming.hasVideo !== undefined) {
+    patch.hasVideo = incoming.hasVideo;
+    if (incoming.hasVideo && !saved.videoPoster && httpsUrl(incoming.videoPoster)) {
+      patch.videoPoster = incoming.videoPoster;
+    }
+  }
   if (prev && quote) {
     const filled = patch.quote ?? { ...prev };
     if (!filled.url && quote.url) filled.url = quote.url;

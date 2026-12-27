@@ -712,6 +712,54 @@ it('補完で本文が変わらない場合は保存済みのリンクを保つ'
   expect(result.snapshot.truncated).toBeUndefined();
 });
 
+it.each([true, false])('同じ全文を受け取って古い短文の断片を修復する（新しい断片 %s）', async withParts => {
+  await library.account('a').save({
+    tweetId: '100', folderIds: [],
+    snapshot: { ...rich, segments: [{ t: 'text', v: '春' }] },
+  });
+  const next = capturePost(input.handle, '100', { ...rich, segments: withParts ? rich.segments : undefined });
+  const command = operation('enrich', next, library.version('a', '100'));
+  expect((await post('operations', { ...command, writeApi: 1 })).status).toBe(200);
+  expect(library.detail('a', 'sample_a', '100').snapshot.segments).toEqual(next.snapshot.segments);
+});
+
+it.each([true, false])('省略から全文への更新時だけ翻訳の印も入れ替える（翻訳済み %s）', async translated => {
+  await library.account('a').save({
+    tweetId: '100', folderIds: [],
+    snapshot: { ...rich, truncated: true, translated: translated ? undefined : true },
+  });
+  const next = { ...snapshot, text: '全文', ...(translated && { translated: true }) };
+  const command = operation('enrich', { ...input, snapshot: next }, library.version('a', '100'));
+  expect((await post('operations', command)).status).toBe(200);
+  const result = library.detail('a', 'sample_a', '100');
+  expect(result.snapshot.text).toBe('全文');
+  expect(!!result.snapshot.translated).toBe(translated);
+  expect(result.snapshot.truncated).toBeUndefined();
+  expect(result.snapshot.segments).toBeUndefined();
+  const other = { ...snapshot, ...(!translated && { translated: true }) };
+  const stale = operation('enrich', { ...input, snapshot: other }, result.version);
+  expect((await post('operations', stale)).status).toBe(409);
+});
+
+it('写真付きの旧投稿に動画とリンクを全文と同じ操作で再送する', async () => {
+  const media = ['https://pbs.twimg.com/media/a.jpg'];
+  await library.account('a').save({
+    tweetId: '100', folderIds: [],
+    snapshot: { ...snapshot, url: rich.url, media, truncated: true, createdAt: 'legacy' },
+  });
+  const client = syncClient(new IDBFactory());
+  const base = (await client.run()).page.posts[0].version;
+  client.offline(true);
+  const full = capturePost(input.handle, '100', { ...rich, text: '春のＡＢＣと桜の全文', hasLink: true });
+  const add: Pending = { operation: randomUUID(), kind: 'enrich', input: full, base, automatic: true };
+  expect((await client.run({ add })).pending).toEqual([add]);
+  client.offline(false);
+  expect((await client.run()).page.posts[0].snapshot).toMatchObject({
+    text: full.snapshot.text, media, hasLink: true, hasVideo: true, videoPoster: rich.videoPoster,
+  });
+  expect(client.sent).toHaveLength(1);
+});
+
 it('全文に対応する新しいリンク断片を本文と一緒に確定する', async () => {
   await post('operations', operation('save', input));
   const segments = [

@@ -3,7 +3,6 @@ import { getSettings } from '../../src/shared/settings';
 import { isBookmarksPath } from '../../src/shared/selectors';
 import { connection, current, registrationBinding } from './session';
 import { capturePost } from './snapshot';
-import { serverFill } from '../../src/shared/libraryFill';
 import { supportsSnapshot, supportsWrite } from '../../src/shared/libraryAccess';
 
 const filters = { query: '', folder: '', offset: 0, metadataOnly: true };
@@ -14,51 +13,52 @@ async function clientFor(binding: string) {
   return connection(session);
 }
 
+// 切り替え前の要求はその一件だけを飛ばし、新しい登録の待ち行列を止めない。
+async function savedFor({ accountId, tweetId }: FullTextItem) {
+  try {
+    return await (await clientFor(accountId)).saved(tweetId);
+  } catch (error) {
+    if (error instanceof Error && ['401', '409'].includes(error.message)) return;
+    throw error;
+  }
+}
+
 const expected = new WeakMap<FullTextItem, { handle: string; generation?: string }>();
 const full = new FullTextQueue({
   ...defaultDeps(),
+  isCurrent: async item => {
+    const session = await current();
+    return !!session && registrationBinding(session) === item.accountId;
+  },
   ask: async (id, tweetId, item) => chrome.tabs.sendMessage(id, {
     type: 'readFullText', tweetId, waitMs: 3000, handle: expected.get(item!)?.handle,
   }),
   lookup: async item => {
-    const { accountId, tweetId } = item;
+    const { tweetId } = item;
     const source = expected.get(item);
     if (!source || !/^[1-9]\d{0,19}$/.test(tweetId)) return;
-    const post = await (await clientFor(accountId)).saved(tweetId);
+    const post = await savedFor(item);
     if (!post?.snapshot.truncated || post.archived) return;
     source.generation ??= post.version.generation;
     if (source.generation !== post.version.generation) return;
     return { ...post, snapshot: { ...post.snapshot, url: 'https://x.com/i/web/status/' + tweetId } };
   },
-  isFull: async ({ accountId, tweetId }) => {
-    const post = await (await clientFor(accountId)).saved(tweetId);
+  isFull: async item => {
+    const post = await savedFor(item);
     return !!post && !post.snapshot.truncated;
   },
-  fill: async (item, view) => {
-    const client = await clientFor(item.accountId);
-    const source = expected.get(item);
-    const post = await client.saved(item.tweetId);
-    if (!post || post.archived || source?.generation !== post.version.generation ||
-        post.snapshot.handle !== view.handle || !Object.keys(serverFill(post.snapshot, view)).length) return 0;
-    // 本文の更新と独立して、同じ世代の欠けた情報だけを補う。
-    const input = capturePost(source.handle, item.tweetId, {
-      ...view, url: '', text: '', truncated: true, translated: post.snapshot.translated,
-    });
-    const result = await client.sync(filters, { add: {
-      operation: crypto.randomUUID(), kind: 'enrich', input, base: post.version, automatic: true,
-    } });
-    return result.offline ? 0 : 1;
-  },
-  refresh: async (item, text) => {
+  refreshWithFill: async (item, text) => {
     const { accountId, tweetId } = item;
     const client = await clientFor(accountId);
     const post = await client.saved(tweetId);
-    if (!post?.snapshot.truncated || post.archived || !!post.snapshot.translated !== !!text.translated) return false;
+    if (!post?.snapshot.truncated || post.archived) return false;
+    if (text.fill && text.fill.handle !== post.snapshot.handle) return false;
     const { page } = await client.sync(filters);
     const source = expected.get(item);
     if (source?.generation !== post.version.generation || source.handle !== page.handle) return false;
     const input = capturePost(page.handle, tweetId, {
-      ...post.snapshot, text: text.text, segments: text.segments, truncated: undefined,
+      author: post.snapshot.author, handle: post.snapshot.handle, media: [],
+      ...text.fill, url: '', text: text.text, segments: text.segments, translated: text.translated,
     });
     const result = await client.sync(filters, { add: {
       operation: crypto.randomUUID(), kind: 'enrich', input, base: post.version, automatic: true,
