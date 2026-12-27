@@ -1,5 +1,19 @@
 import { ALL_FOLDER_ID, INBOX_ID, type Folder } from './libraryModels.ts';
 
+/** 指定外の兄弟は元の順を保ち、親ごとに 0 から振り直す。 */
+export function rankFolders(folders: readonly Folder[], orderedIds: readonly string[]): Folder[] {
+  const rank = new Map(orderedIds.filter(id => id !== ALL_FOLDER_ID).map((id, i) => [id, i]));
+  const sorted = [...folders].sort((a, b) =>
+    (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity) || a.order - b.order);
+  const counts = new Map<string, number>();
+  return sorted.map(folder => {
+    const parent = folder.parentId ?? '';
+    const order = counts.get(parent) ?? 0;
+    counts.set(parent, order + 1);
+    return { ...folder, order };
+  });
+}
+
 /** フォルダの段数の上限 (1 段目 → 子 → 孫) */
 export const MAX_FOLDER_DEPTH = 3;
 

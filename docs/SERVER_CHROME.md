@@ -42,7 +42,8 @@ node server/cli.mjs issue - sample_pc browser ID read,save,classify ORIGIN 1 --c
 ## 通信と権限
 
 - `read` で一覧、`save` で未分類への新規保存、`classify` でフォルダ作成と所属変更を許可する。
-  必要なものだけを指定する。順序は `read,save,classify,archive,delete`。旧端末に新規保存権限は加わらない。
+  必要なものだけを指定する。順序は `read,save,classify,archive,delete,folders`。
+  `folders` は[フォルダ管理 API](SERVER_SYNC.md)専用。旧端末に新規保存やフォルダ管理の権限は加わらない。
   エージェントからはこの API を使えない。
 - `POST /v1/library` は固定 ID、検索語、フォルダ、開始位置を受け取る。
   `POST /v1/operations` は操作 ID、接続先、復元世代を確認し、分類ではポストの世代と版を照合する。

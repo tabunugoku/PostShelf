@@ -14,6 +14,8 @@
  */
 
 export interface CacheMeta {
+  /** Server 専用ストアで保存先と登録を識別するハッシュ */
+  serverScope?: string;
   tweetId: string;
   /** 'N' (画像の番号) / 'video-thumb'。拡張子は含まない */
   name: string;
@@ -36,6 +38,7 @@ export interface PostInfo {
 }
 
 export interface PutMeta {
+  serverScope?: string;
   postSavedAt?: number;
   post?: PostInfo;
 }
@@ -199,6 +202,7 @@ export class IdbStore implements ImageStore {
     const buf = await blobToBuffer(blob);
     const tx = db.transaction([S_BLOBS, S_META], 'readwrite');
     tx.objectStore(S_BLOBS).put({ buf, type: blob.type }, `${tweetId}/${name}`);
+    if (meta.serverScope) m.serverScope = meta.serverScope;
     tx.objectStore(S_META).put(m, `${tweetId}/${name}`);
     await done(tx);
   }
@@ -428,6 +432,7 @@ export class DirStore implements ImageStore {
     await writeFile(post, file, blob);
     // 書いた画像と記録は正しいので、古いファイルを消せなくても put は失敗にしない。記録を先に確定させる
     await this.index.set({
+      ...(meta.serverScope ? { serverScope: meta.serverScope } : {}),
       tweetId,
       name,
       size: blob.size,

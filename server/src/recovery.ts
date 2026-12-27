@@ -8,7 +8,9 @@ import { captureCatalog, restoreCatalog, saveCatalog, selectLive } from './image
 import { backup, DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import { temporaryDatabaseCleanup, withCleanup } from '../cleanup.mjs';
-import { ADD_RELATIONS, APPLICATION_ID, SCHEMA, SCHEMA_V2, VERSION } from './schema.mjs';
+import {
+  ADD_FOLDER_HISTORY, ADD_RELATIONS, ADD_RETENTION, APPLICATION_ID, SCHEMA, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, VERSION,
+} from './schema.mjs';
 
 const SNAPSHOT = 'snapshot.sqlite';
 const CHECKSUM = 'snapshot.sha256';
@@ -27,7 +29,7 @@ function checkVersion(db: DatabaseSync) {
   db.exec('PRAGMA trusted_schema = OFF');
   const version = db.prepare('PRAGMA user_version').get()?.user_version;
   if (db.prepare('PRAGMA application_id').get()?.application_id !== APPLICATION_ID ||
-      (version !== 2 && version !== VERSION)) {
+      (version !== 2 && version !== 3 && version !== 4 && version !== VERSION)) {
     throw new Error('UNSUPPORTED_DATABASE');
   }
   return version;
@@ -39,7 +41,8 @@ export function verifyDatabase(db: DatabaseSync) {
   // 同じ版を名乗る別の DB や、復元時の更新に反応する追加トリガーを拒否する。
   const reference = new DatabaseSync(':memory:');
   try {
-    reference.exec(version === 2 ? SCHEMA_V2 : SCHEMA);
+    const schemas = { 2: SCHEMA_V2, 3: SCHEMA_V3, 4: SCHEMA_V4, 5: SCHEMA };
+    reference.exec(schemas[version]);
     if (JSON.stringify(schema(db)) !== JSON.stringify(schema(reference))) throw new Error('SCHEMA_MISMATCH');
   } finally {
     reference.close();
@@ -49,19 +52,34 @@ export function verifyDatabase(db: DatabaseSync) {
 
   const rows = db.prepare('SELECT server_id, epoch FROM metadata LIMIT 2').all();
   if (rows.length !== 1 || !rows[0].server_id || !rows[0].epoch) throw new Error('INVALID_METADATA');
+  if (version >= 5 && db.prepare(`
+    SELECT 1 FROM sync_limits s JOIN changes c ON c.seq = s.floor WHERE s.account <> c.account
+    UNION ALL
+    SELECT 1 FROM changes c JOIN sync_limits s USING(account)
+      WHERE c.seq < s.floor AND c.kind NOT IN ('delete','folder-delete') LIMIT 1
+  `).get()) throw new Error('INVALID_HISTORY');
   // 結果を期限切れで消去した操作も、再実行を防ぐため操作自体は残す。
   if (db.prepare(`
     SELECT 1 FROM operations
       WHERE kind NOT IN ('save', 'create') OR operation = '' OR target = ''
          OR length(request) <> 64 OR request GLOB '*[^0-9a-f]*'
     UNION ALL
-    SELECT 1 FROM changes c WHERE kind NOT IN ('save', 'create', 'delete') OR target = ''
+    SELECT 1 FROM changes c WHERE target = ''
+      OR (kind NOT IN ('save', 'create', 'delete') AND
+          (? < 4 OR kind NOT IN ('folder-update','folder-move','folder-delete')))
       OR (kind = 'save' AND NOT EXISTS (SELECT 1 FROM posts p WHERE p.account = c.account AND p.tweet = c.target)
           AND NOT EXISTS (SELECT 1 FROM changes d WHERE d.account = c.account AND d.target = c.target
             AND d.kind = 'delete' AND d.seq > c.seq))
-      OR (kind = 'create' AND NOT EXISTS (SELECT 1 FROM folders f WHERE f.account = c.account AND f.id = c.target))
+      OR (kind IN ('create','folder-update','folder-move')
+          AND NOT EXISTS (SELECT 1 FROM folders f WHERE f.account = c.account AND f.id = c.target)
+          AND NOT EXISTS (SELECT 1 FROM changes d WHERE d.account = c.account AND d.target = c.target
+            AND d.kind = 'folder-delete' AND d.seq > c.seq))
+      OR (kind = 'folder-delete' AND (target IN ('all','inbox')
+          OR EXISTS (SELECT 1 FROM folders f WHERE f.account = c.account AND f.id = c.target)
+          OR EXISTS (SELECT 1 FROM changes d WHERE d.account = c.account AND d.target = c.target
+            AND d.kind = 'folder-delete' AND d.seq > c.seq)))
     LIMIT 1
-  `).get()) throw new Error('INVALID_HISTORY');
+  `).get(version)) throw new Error('INVALID_HISTORY');
   // 3 段目より上にも親があれば循環または深さ超過。親の欠損は外部キー検査で検出する。
   if (db.prepare(`
     SELECT 1 FROM folders f
@@ -81,7 +99,7 @@ export function verifyDatabase(db: DatabaseSync) {
       OR target IS NOT json_extract(result, CASE kind WHEN 'save' THEN '$.tweetId' ELSE '$.id' END)
     LIMIT 1
   `).get()) throw new Error('INVALID_RECORD');
-  if (version === VERSION) verifyMemberships(db);
+  if (version >= 3) verifyMemberships(db);
   return version;
 }
 
@@ -108,25 +126,51 @@ function verifyMemberships(db: DatabaseSync) {
   `).get()) throw new Error('INVALID_MEMBERSHIP');
 }
 
-async function snapshot(input: string, stage: string, includeImages: boolean) {
+/** コピー中も画像回収だけを止める。プロセス終了時は SQLite が排他を解放する。 */
+export function protectImages(root: string, mode: 'backup' | 'collect') {
+  const path = join(root, 'image-guard.sqlite');
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat && !stat.isFile()) throw new Error('INVALID_IMAGE_GUARD');
+  const guard = new DatabaseSync(path);
+  try {
+    // 退避同士は共有できるが、回収には排他が必要。WAL では読み取りを排除できない。
+    guard.exec('PRAGMA trusted_schema = OFF');
+    if (guard.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'delete') throw new Error('INVALID_IMAGE_GUARD');
+    if (mode === 'backup') guard.exec('BEGIN; SELECT count(*) FROM sqlite_schema');
+    else guard.exec('BEGIN EXCLUSIVE');
+    return guard;
+  } catch (error) {
+    guard.close();
+    // SQLITE_BUSY の拡張コードも含める。破損や形式違いは待っても直らない。
+    if (error instanceof Error && 'errcode' in error && (Number(error.errcode) & 255) === 5) {
+      throw new Error('IMAGE_GUARD_BUSY', { cause: error });
+    }
+    throw error;
+  }
+}
+
+async function snapshot(
+  input: string, stage: string, includeImages: boolean, migrating: boolean, hold: { guard?: DatabaseSync },
+) {
   if (!lstatSync(input).isFile()) throw new Error('INVALID_SOURCE');
   const source = new DatabaseSync(input, { readOnly: true });
   let catalog: ReturnType<typeof captureCatalog>;
   await withCleanup(async () => {
     source.exec('PRAGMA busy_timeout = 3000');
     if (checkVersion(source) === 2 || !includeImages) {
-      // 旧版の移行中は呼び出し側がすでに書き込みを止めている。
       await backup(source, stage);
       return;
     }
     // 画像 API も library.sqlite の書き込みロックを先に取る。バックアップ自体は別接続で行う。
-    const lock = new DatabaseSync(input);
+    // 移行時は移行元で既に BEGIN IMMEDIATE を取得している。
+    const lock = migrating ? undefined : new DatabaseSync(input);
     try {
-      lock.exec('PRAGMA busy_timeout = 3000; PRAGMA trusted_schema = OFF; BEGIN IMMEDIATE');
+      lock?.exec('PRAGMA busy_timeout = 3000; PRAGMA trusted_schema = OFF; BEGIN IMMEDIATE');
       await backup(source, stage);
       catalog = captureCatalog(dirname(input));
+      if (catalog) hold.guard = protectImages(dirname(input), 'backup');
     } finally {
-      lock.close();
+      lock?.close();
     }
   }, () => source.close());
   return catalog;
@@ -160,6 +204,17 @@ export async function copyDatabase(
   report?: { images: number; missing: number | null },
   hooks?: { started(dir: string): void; inspect(db: DatabaseSync): void },
 ): Promise<string> {
+  return copySnapshot(mode, source, parent, false, report, hooks);
+}
+
+async function copySnapshot(
+  mode: 'backup' | 'backup-db' | 'restore',
+  source: string,
+  parent: string,
+  migrating: boolean,
+  report?: { images: number; missing: number | null },
+  hooks?: { started(dir: string): void; inspect(db: DatabaseSync): void },
+): Promise<string> {
   if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('NODE_24_REQUIRED');
   if (!['backup', 'backup-db', 'restore'].includes(mode)) throw new Error('INVALID_MODE');
   const input = resolve(source);
@@ -167,9 +222,10 @@ export async function copyDatabase(
   const stage = join(dir, 'pending.sqlite');
   const checksum = join(dir, CHECKSUM);
   const output = join(dir, mode === 'restore' ? 'library.sqlite' : SNAPSHOT);
+  const hold: { guard?: DatabaseSync } = {};
   try {
     hooks?.started(dir);
-    const catalog = mode === 'restore' ? undefined : await snapshot(input, stage, mode === 'backup');
+    const catalog = mode === 'restore' ? undefined : await snapshot(input, stage, mode === 'backup', migrating, hold);
     const expected = mode === 'restore' ? await copyForRestore(input, stage) : undefined;
     chmodSync(stage, 0o600);
 
@@ -207,10 +263,12 @@ export async function copyDatabase(
       () => rmdirSync(dir),
     );
     throw error;
+  } finally {
+    hold.guard?.close();
   }
 }
 
-/** 旧版の書き込みを止めて退避し、検査を通過した場合だけ同じファイルを第 3 版に切り替える。 */
+/** 旧版の書き込みを止めて退避し、検査を通過した場合だけ同じファイルを第 4 版に切り替える。 */
 export async function migrateDatabase(source: string, parent: string): Promise<string | null> {
   if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('NODE_24_REQUIRED');
   const file = resolve(source);
@@ -219,20 +277,25 @@ export async function migrateDatabase(source: string, parent: string): Promise<s
   let snapshotPath: string | null = null;
   await withCleanup(async () => {
     db.exec('PRAGMA busy_timeout = 3000; BEGIN IMMEDIATE');
-    if (verifyDatabase(db) === VERSION) return;
+    const version = verifyDatabase(db);
+    if (version === VERSION) return;
     // 同じ接続で backup すると書き込みトランザクションと競合する。別の読み取り接続で退避する。
-    snapshotPath = await copyDatabase('backup', file, parent);
-    if (db.prepare(`
-      SELECT 1 FROM posts WHERE json_type(data, '$.folderIds') IS NOT 'array'
-      UNION ALL
-      SELECT 1 FROM posts p, json_each(p.data, '$.folderIds') j WHERE j.type <> 'text' LIMIT 1
-    `).get()) throw new Error('INVALID_MEMBERSHIP');
-    db.exec(ADD_RELATIONS);
-    db.exec(`
-      INSERT INTO memberships(account, tweet, folder, position)
-        SELECT p.account, p.tweet, j.value, j.key FROM posts p, json_each(p.data, '$.folderIds') j;
-      UPDATE posts SET data = json_remove(data, '$.folderIds');
-    `);
+    snapshotPath = await copySnapshot('backup', file, parent, true);
+    if (version === 2) {
+      if (db.prepare(`
+        SELECT 1 FROM posts WHERE json_type(data, '$.folderIds') IS NOT 'array'
+        UNION ALL
+        SELECT 1 FROM posts p, json_each(p.data, '$.folderIds') j WHERE j.type <> 'text' LIMIT 1
+      `).get()) throw new Error('INVALID_MEMBERSHIP');
+      db.exec(ADD_RELATIONS);
+      db.exec(`
+        INSERT INTO memberships(account, tweet, folder, position)
+          SELECT p.account, p.tweet, j.value, j.key FROM posts p, json_each(p.data, '$.folderIds') j;
+        UPDATE posts SET data = json_remove(data, '$.folderIds');
+      `);
+    }
+    if (version < 4) db.exec(ADD_FOLDER_HISTORY);
+    db.exec(ADD_RETENTION);
     verifyDatabase(db);
     db.exec('COMMIT');
   }, () => {

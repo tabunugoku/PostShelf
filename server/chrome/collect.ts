@@ -24,10 +24,10 @@ async function send(handle: string, fields: object) {
   return result;
 }
 
-async function repairSaved(items: SeqEntry[], handle: string) {
+async function repairSaved(items: SeqEntry[], handle: string, startedAt?: number) {
   const posts = items.flatMap(it => it.snapshot ? [capturePost(handle, it.tweetId, it.snapshot)] : []);
-  if (posts.length) await send(handle, { posts, repair: true });
-  return posts.length;
+  if (!posts.length) return new Set<string>();
+  return new Set<string>((await send(handle, { posts, repair: true, startedAt })).skipped);
 }
 
 function install() {
@@ -41,15 +41,19 @@ function install() {
       const posts = items.map(({ tweetId, snapshot, listIndex }) => ({
         ...(snapshot ? capturePost(handle, tweetId, snapshot) : { handle, tweetId }), listIndex,
       }));
-      await send(handle, { posts, startedAt });
+      const { skipped } = await send(handle, { posts, startedAt });
+      if (skipped) return { skipped };
       return items.filter(item => item.snapshot).length;
     },
     repair: async (items, handle) => {
-      await repairSaved(items, handle);
-      return items.filter(it => it.snapshot.truncated).map(it => it.tweetId);
+      const skipped = await repairSaved(items, handle, collector.state?.startedAt);
+      return items.filter(it => !skipped.has(it.tweetId) && it.snapshot.truncated).map(it => it.tweetId);
     },
-    fillMissing: (items, handle) => repairSaved(items.flatMap(({ tweetId, snapshot }) => snapshot
-      ? [{ tweetId, snapshot: { ...snapshot, text: '', url: '', truncated: true } }] : []), handle),
+    fillMissing: async (items, handle) => {
+      const rows = items.flatMap(({ tweetId, snapshot }) => snapshot
+        ? [{ tweetId, snapshot: { ...snapshot, text: '', url: '', truncated: true } }] : []);
+      return rows.length - (await repairSaved(rows, handle, collector.state?.startedAt)).size;
+    },
   }, (handle, ids) => {
     if (ids.length) void send(handle, { full: ids.slice(0, 30) }).catch(() => {});
   });

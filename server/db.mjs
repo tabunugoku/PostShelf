@@ -7,6 +7,11 @@ const [mode, source, ...args] = process.argv.slice(2);
 
 async function main() {
   if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('NODE_24_REQUIRED');
+  if (mode === 'maintain' && source && (!args.length || (args.length === 1 && args[0] === '--confirm'))) {
+    const { maintain } = await import('./src/maintenance.ts');
+    console.log(JSON.stringify(maintain(source, args.length === 1)));
+    return;
+  }
   const report = mode === 'backup' && args.length === 2 && args[1] === '--report';
   const modes = ['backup', 'backup-db', 'restore', 'migrate'];
   if (source && modes.includes(mode) && (args.length === 1 || report) && args[0]) {
@@ -40,9 +45,10 @@ async function main() {
   const path = resolve(source);
   if (!lstatSync(path).isFile()) throw new Error('INVALID_SOURCE');
   const inspection = new DatabaseSync(path, { readOnly: true });
+  const { VERSION } = await import('./src/schema.mjs');
   await withCleanup(() => {
     inspection.exec('PRAGMA busy_timeout = 3000');
-    if (verifyDatabase(inspection) === 2) throw new Error('MIGRATION_REQUIRED');
+    if (verifyDatabase(inspection) !== VERSION) throw new Error('MIGRATION_REQUIRED');
     if (list) console.log(JSON.stringify(listAccounts(inspection)));
   }, () => inspection.close());
   if (list) return;

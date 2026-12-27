@@ -2,7 +2,9 @@ import type { Devices } from './devices';
 import { imageReady } from './imageApi.ts';
 import { sanitizeSegments } from '../../src/shared/segments.ts';
 import { isXImageUrl } from '../../src/shared/media.ts';
-import { acceptsWrite, browserScope, browserWrites } from '../../src/shared/libraryAccess.ts';
+import {
+  acceptsWrite, browserScope, browserWrites, type BulkCommand, type FolderEdit,
+} from '../../src/shared/libraryAccess.ts';
 import type { SqliteLibrary } from './sqlite';
 
 type Fields = Record<string, unknown>;
@@ -102,10 +104,78 @@ function snapshot(value: unknown, extended: boolean) {
   };
 }
 
+function folderEdit(value: unknown): FolderEdit {
+  valid(value && typeof value === 'object' && 'action' in value);
+  const edit = value as Fields;
+  const action = edit.action;
+  if (action === 'delete') {
+    shape(edit, 'action id');
+    return { action, id: text(edit.id, 128) };
+  }
+  if (action === 'move') {
+    shape(edit, 'action id parentId orderedIds');
+    valid(Array.isArray(edit.orderedIds));
+    return {
+      action, id: text(edit.id, 128), parentId: edit.parentId === null ? null : text(edit.parentId, 128),
+      orderedIds: edit.orderedIds.map(id => text(id, 128)),
+    };
+  }
+  valid(action === 'create' || action === 'edit');
+  shape(edit, action === 'create' ? 'action name icon color parentId' : 'action id name icon color');
+  const name = text(edit.name, 100, action === 'edit' && edit.id === 'inbox').trim();
+  const icon = text(edit.icon, 128);
+  const color = edit.color === null ? null : text(edit.color, 32);
+  if (action === 'edit') return { action, name, icon, color, id: text(edit.id, 128) };
+  return { action, name, icon, color, parentId: edit.parentId === null ? null : text(edit.parentId, 128) };
+}
+
+function ids(value: unknown, max: number) {
+  valid(Array.isArray(value) && value.length <= max);
+  const result = value.map(id => text(id, 128));
+  valid(result.length === new Set(result).size);
+  return result;
+}
+
+function bulk(kind: BulkCommand['edit']['kind'], input: unknown, base: unknown): BulkCommand {
+  valid(input && typeof input === 'object');
+  if ('undo' in input) {
+    shape(input, 'tweetIds undo');
+    valid(base === null && typeof input.undo === 'string' && /^[0-9a-f-]{36}$/.test(input.undo));
+  } else {
+    shape(input, kind === 'bulkClassify' ? 'tweetIds add remove' : 'tweetIds archived');
+    valid(typeof base === 'number' && Number.isSafeInteger(base) && base >= 0);
+  }
+  valid('tweetIds' in input);
+  const tweetIds = ids(input.tweetIds, 500);
+  valid(tweetIds.length > 0 && tweetIds.every(id => /^[1-9][0-9]{0,19}$/.test(id)));
+  if ('undo' in input) {
+    return { kind: 'bulk', tweetIds, base: null, edit: { kind, undo: text(input.undo, 36) } };
+  }
+  valid(typeof base === 'number');
+  if (kind === 'bulkClassify') {
+    const add = ids(input.add, 256);
+    const remove = ids(input.remove, 256);
+    valid(add.length + remove.length > 0 && !remove.includes('inbox') &&
+      (!add.includes('inbox') || add.length === 1) && !remove.some(id => add.includes(id)));
+    return { kind: 'bulk', tweetIds, base, edit: { kind, add, remove } };
+  }
+  valid(typeof input.archived === 'boolean');
+  return { kind: 'bulk', tweetIds, base, edit: { kind, archived: input.archived } };
+}
+
 function operation(fields: Fields, extended: boolean) {
   shape(fields, 'account serverId epoch operation kind input base');
   const { kind, input, base } = fields;
   valid(typeof fields.operation === 'string' && /^[0-9a-f-]{36}$/.test(fields.operation));
+  if (kind === 'bulkClassify' || kind === 'bulkArchive' || kind === 'bulkDelete') {
+    valid(extended);
+    return bulk(kind, input, base);
+  }
+  if (kind === 'folder') {
+    shape(input, 'edit');
+    valid(extended && typeof base === 'number' && Number.isSafeInteger(base) && base >= 0);
+    return { kind, input: { edit: folderEdit(input.edit) }, base } as const;
+  }
   if (kind === 'create') {
     shape(input, 'name parentId');
     valid(base === null);
@@ -206,6 +276,12 @@ export function libraryRequest(
         delete fields.durable;
       }
       const command = operation(fields, extended);
+      if (command.kind === 'bulk') {
+        valid(durable);
+        if (action === 'bulkDelete' && 'undo' in command.edit && !scopes.split(',').includes('save')) {
+          return { status: 403 };
+        }
+      }
       if (scope === 'save' && (fields.input as Fields).handle !== handle) return { status: 403 };
       const binding = { handle, serverId: text(fields.serverId, 128), epoch: text(fields.epoch, 128) };
       // 再登録後も同じ UUID の再送は一度だけ確定する。旧形式の再送は従来の名前空間で扱う。
@@ -214,15 +290,16 @@ export function libraryRequest(
       return { status: 200, body: { id: 'tweetId' in result ? result.tweetId : result.id } };
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
-      if (code === 'STALE_POST' && action === 'save') {
+      if (code === 'STALE_POST' && (action === 'save' || action === 'restore')) {
         const tweet = String((fields.input as Fields).tweetId);
         if (!library.version(account, tweet)) return { status: 409, body: { deletion: library.deletion(account, tweet) } };
       }
-      if (code === 'INVALID_CURSOR') return { status: 410 };
-      if (['STALE_POST', 'OPERATION_CONFLICT', 'OPERATION_RESULT_EXPIRED', 'ACCOUNT_MISMATCH'].includes(code)) {
+      // 409 では端末が別の操作 ID で再統合する場合がある。確定済みの操作には使わない。
+      if (code === 'INVALID_CURSOR' || code === 'OPERATION_RESULT_EXPIRED') return { status: 410 };
+      if (['STALE_FOLDER', 'STALE_POST', 'OPERATION_CONFLICT', 'ACCOUNT_MISMATCH'].includes(code)) {
         return { status: 409 };
       }
-      if (['INVALID_REQUEST', 'INVALID_PARENT', 'UNKNOWN_FOLDER', 'INVALID_FOLDER'].includes(code)) {
+      if (['INVALID_REQUEST', 'INVALID_PARENT', 'UNKNOWN_FOLDER', 'INVALID_FOLDER', 'INVALID_COLOR'].includes(code)) {
         return { status: 400 };
       }
       return { status: 500 };

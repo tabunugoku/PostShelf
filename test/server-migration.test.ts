@@ -5,7 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, openAsBlob, readFileSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { readdirSync } from 'node:fs';
-import { copyDatabase } from '../server/src/recovery';
+import { maintain } from '../server/src/maintenance';
+import { copyDatabase, protectImages } from '../server/src/recovery';
 import { schedule } from '../server/src/schedule';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { indexImages } from '../server/images';
@@ -491,6 +492,53 @@ it('退避先にデータディレクトリや保持数ゼロを指定できな�
   await expect(schedule(dir, 'backup-set', [dir, '2', '1', '--confirm'])).rejects.toThrow('INVALID_BACKUP_TARGET');
   await expect(schedule(dir, 'backup-set', [parent, '0', '1', '--confirm'])).rejects.toThrow('INVALID_BACKUP_SETTINGS');
   expect(await schedule(dir, 'backup-status', [])).toEqual({ enabled: false });
+});
+
+it('別アカウントの引用と退避中の実体を守り、最後の参照が消えた画像だけ回収する', async () => {
+  const { dir, mapping } = await indexedFixture('sharedHash');
+  await indexImages(dir);
+  const file = join(dir, 'library.sqlite');
+  const path = join(dir, 'images', await sha256(image));
+  const library = new SqliteLibrary(file);
+  function remove(index: number) {
+    const { id, handle } = mapping[index];
+    const base = library.detail(id, handle, '10').version!;
+    library.apply(id, 'remove', { kind: 'delete', input: { tweetId: '10' }, base });
+  }
+  try {
+    remove(0);
+    expect(maintain(file, true).images).toBe(0);
+    expect(imageRows(dir)).toMatchObject([{ account: mapping[1].id }]);
+    const saved = await copyDatabase('backup', file, parent, undefined, {
+      started() {},
+      inspect() {
+        protectImages(dir, 'backup').close();
+        remove(1);
+        expect(() => maintain(file, true)).toThrow('IMAGE_GUARD_BUSY');
+      },
+    });
+    expect(maintain(file)).toMatchObject({ images: 1, bytes: image.size });
+    expect(existsSync(path)).toBe(true);
+    expect(imageRows(dir)).toHaveLength(1);
+    expect(maintain(file, true).images).toBe(1);
+    expect(imageRows(dir)).toHaveLength(0);
+    expect(existsSync(path)).toBe(false);
+    const restored = await copyDatabase('restore', dirname(saved), parent);
+    expect(imageRows(dirname(restored))).toHaveLength(1);
+  } finally {
+    library.close();
+  }
+});
+
+it('整理後もプロフィールと管理外のファイルを守る', async () => {
+  const { dir } = await indexedFixture('avatarOnly');
+  await indexImages(dir);
+  const file = join(dir, 'library.sqlite');
+  const path = join(dir, 'images', 'a'.repeat(64));
+  writeFileSync(path, 'sample');
+  expect(maintain(file, true).images).toBe(0);
+  expect(imageRows(dir)).toHaveLength(1);
+  expect(existsSync(path)).toBe(true);
 });
 
 it('退避後に投稿を削除しても別環境で引用と共有画像を一つの新世代に戻せる', async () => {

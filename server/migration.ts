@@ -49,7 +49,8 @@ export async function imageInputs(dir: string) {
   try {
     // 索引の公開まで他の書き込みを止める。ライブラリへの変更は行わない。
     db.exec('BEGIN IMMEDIATE');
-    check(verifyDatabase(db) === 3);
+    // 第 3 版の移行前にも画像付きの退避を準備できるようにする。
+    check(verifyDatabase(db) >= 3);
     const { server_id, epoch } = db.prepare('SELECT server_id, epoch FROM metadata').get()!;
     if (original) {
       // 移行時の作成順で照合する。改名後のハンドルで画像を別人に結び付けない。
@@ -130,7 +131,7 @@ function populate(db: DatabaseSync, data: ExportData, mapping: Mapping) {
 }
 
 function snapshot(db: DatabaseSync, original: ExportData, mapping: Mapping, before = true): ExportData {
-  check(verifyDatabase(db) === 3);
+  check(verifyDatabase(db) >= 3);
   const handles = new Map(mapping.map(row => [row.id, row.handle]));
   const links = db.prepare('SELECT id, handle FROM accounts LEFT JOIN account_links ON id = account ORDER BY accounts.rowid').all();
   check(handles.size === mapping.length);

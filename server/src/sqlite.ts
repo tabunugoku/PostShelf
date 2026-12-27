@@ -1,7 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { serverFill } from '../../src/shared/libraryFill.ts';
-import { canParent, withoutDescendants } from '../../src/shared/folderRules.ts';
+import type { BulkCommand, FolderEdit } from '../../src/shared/libraryAccess.ts';
+import {
+  ancestors, canParent, descendants, flattenFolders, normalizeFolderIds, rankFolders,
+  reparentedFolderResolver, withAncestorResolver, withoutDeletedFolders, withoutDescendants, withoutDescendantsResolver,
+} from '../../src/shared/folderRules.ts';
 import {
   preparePost,
   withInboxFolder,
@@ -19,7 +23,7 @@ function initialize(db: DatabaseSync) {
     const id = db.prepare('PRAGMA application_id').get()?.application_id;
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
     if (id === APPLICATION_ID && version === VERSION) return;
-    if (id === APPLICATION_ID && version === 2) throw new Error('MIGRATION_REQUIRED');
+    if (id === APPLICATION_ID && (version === 2 || version === 3 || version === 4)) throw new Error('MIGRATION_REQUIRED');
     // 移行手順がない版や他のアプリの DB を初期化しない。
     if (id !== 0 || version !== 0 || db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get()) {
       throw new Error('UNSUPPORTED_DATABASE');
@@ -38,6 +42,18 @@ function checkId(id: string) {
 function readFolders(db: DatabaseSync, account: string): Folder[] {
   return db.prepare('SELECT data FROM folders WHERE account = ? ORDER BY rowid')
     .all(account).map((row) => JSON.parse(String(row.data)));
+}
+
+function visibleFolders(db: DatabaseSync, account: string) {
+  const folders = readFolders(db, account);
+  return [
+    ...folders.filter(f => f.id === INBOX_ID),
+    ...flattenFolders(folders.filter(f => f.id !== INBOX_ID)).map(row => row.folder),
+  ];
+}
+
+function cursorOf(db: DatabaseSync, account: string) {
+  return Number(db.prepare('SELECT max(seq) AS n FROM changes WHERE account = ?').get(account)!.n);
 }
 
 // 所属は正規化した表だけを正本とし、操作結果は応答時点の配列を保つ。
@@ -69,14 +85,23 @@ function insertFolder(db: DatabaseSync, account: string, folder: Folder) {
   recordChange(db, account, 'create', folder.id);
 }
 
-function create(db: DatabaseSync, account: string, input: NewFolder): Folder {
-  const folders = readFolders(db, account);
+function appearance(input: NewFolder, inbox = false) {
   const name = input.name.trim();
   const icon = input.icon ?? FOLDER_ICON;
-  const { color, parentId } = input;
-  if (!name || !(ICONS as readonly string[]).includes(icon)) throw new Error('INVALID_FOLDER');
+  const { color } = input;
+  if ((!name && !inbox) || !(ICONS as readonly string[]).includes(icon)) throw new Error('INVALID_FOLDER');
   if (color !== undefined && !(COLORS as readonly string[]).includes(color)) throw new Error('INVALID_COLOR');
-  if (parentId !== undefined) checkId(parentId);
+  return { name, icon, color };
+}
+
+function create(db: DatabaseSync, account: string, input: NewFolder): Folder {
+  const folders = readFolders(db, account);
+  const { name, icon, color } = appearance(input);
+  const { parentId } = input;
+  if (parentId !== undefined) {
+    checkId(parentId);
+    if (virtual(parentId)) throw new Error('INVALID_PARENT');
+  }
   if (!canParent(folders, undefined, parentId, account)) throw new Error('INVALID_PARENT');
   const order = folders.filter((f) => f.parentId === parentId).reduce((max, f) => Math.max(max, f.order), -1) + 1;
   const folder: Folder = {
@@ -114,8 +139,101 @@ function storePost(db: DatabaseSync, account: string, post: Bookmark, folders = 
   return post;
 }
 
+const virtual = (id: string) => id === 'all' || id === '@recent' || id === '@archive';
+
+function editTree(db: DatabaseSync, account: string, edit: FolderEdit, base: number): Folder {
+  // 削除確認後に増えた子や所属も保護するため、投稿を含む一覧の位置を照合する。
+  const cursor = cursorOf(db, account);
+  if (base !== cursor) {
+    // 見た目だけの編集は、対象に変更がなく履歴で照合できる場合に限り受け付ける。
+    if (edit.action !== 'edit' || !Number.isSafeInteger(base) || base < 0 || base > cursor ||
+        db.prepare('SELECT 1 FROM sync_limits WHERE account = ? AND floor > ?').get(account, base) ||
+        db.prepare(`SELECT 1 FROM changes WHERE account = ? AND target = ? AND seq > ?
+          AND kind IN ('create','folder-move','folder-update','folder-delete')`).get(account, edit.id, base)) {
+      throw new Error('STALE_FOLDER');
+    }
+  }
+  if (edit.action === 'create') {
+    return create(db, account, {
+      name: edit.name, icon: edit.icon, color: edit.color ?? undefined, parentId: edit.parentId ?? undefined,
+    });
+  }
+  const folders = readFolders(db, account);
+  const target = folders.find(folder => folder.id === edit.id);
+  if (!target || virtual(target.id)) throw new Error('UNKNOWN_FOLDER');
+  const update = db.prepare('UPDATE folders SET parent = ?, data = ? WHERE account = ? AND id = ?');
+  function write(folder: Folder) {
+    update.run(folder.parentId ?? null, JSON.stringify(folder), account, folder.id);
+  }
+  if (edit.action === 'edit') {
+    const style = { name: edit.name, icon: edit.icon, color: edit.color ?? undefined };
+    const next = { ...target, ...appearance(style, target.id === INBOX_ID) };
+    if (edit.color === null) delete next.color;
+    write(next);
+    return next;
+  }
+  if (target.id === INBOX_ID) throw new Error('INVALID_FOLDER');
+  const affected = [target, ...descendants(folders, target.id)];
+  const ids = new Set(affected.map(f => f.id));
+  let next: Folder[];
+  let resolve: (ids: readonly string[]) => string[];
+  if (edit.action === 'move') {
+    const { orderedIds, parentId } = edit;
+    const known = new Set(folders.map(f => f.id));
+    if ((parentId !== null && (!parentId || virtual(parentId))) || !canParent(folders, target.id, parentId, account) ||
+        new Set(orderedIds).size !== orderedIds.length || !orderedIds.includes(target.id) ||
+        orderedIds.some(id => virtual(id) || !known.has(id))) throw new Error('INVALID_PARENT');
+    const old = ancestors(folders, target.id).map(f => f.id);
+    if (parentId === null) delete target.parentId;
+    else target.parentId = parentId;
+    next = rankFolders(folders, orderedIds);
+    resolve = reparentedFolderResolver(next, target.id, old);
+    for (const folder of next) write(folder);
+  } else if (edit.action === 'delete') {
+    next = folders.filter(f => !ids.has(f.id));
+    resolve = current => normalizeFolderIds(withoutDeletedFolders(current, ids));
+  } else throw new Error('INVALID_REQUEST');
+
+  // 所属の更新中に検索結果が変わらないよう、対象の投稿 ID を先に確定する。
+  const tweets = db.prepare(`
+    SELECT DISTINCT tweet FROM memberships WHERE account = ? AND folder IN (SELECT value FROM json_each(?))
+  `).all(account, JSON.stringify([...ids]));
+  for (const { tweet } of tweets) {
+    const post = readPost(db, account, String(tweet))!;
+    const folderIds = resolve(post.folderIds);
+    if (JSON.stringify(folderIds) === JSON.stringify(post.folderIds)) continue;
+    if (folderIds.includes(INBOX_ID) && !next.some(f => f.id === INBOX_ID)) {
+      next = [...next, { id: INBOX_ID, name: '', icon: 'ti-star', order: 0, accountId: account }];
+      insertFolder(db, account, next.at(-1)!);
+    }
+    storePost(db, account, { ...post, folderIds }, next);
+  }
+  if (edit.action === 'delete') {
+    // 親と子を一文で削除し、外部キーを文末で検査する。
+    db.prepare('DELETE FROM folders WHERE account = ? AND id IN (SELECT value FROM json_each(?))')
+      .run(account, JSON.stringify([...ids]));
+    return target;
+  }
+  return next.find(f => f.id === target.id)!;
+}
+
 type Version = { generation: string; revision: number };
+type Binding = { handle: string; serverId: string; epoch: string };
+type BulkReceipt = {
+  accountId: string;
+  tweetId: string;
+  bulk?: {
+    binding: Binding;
+    kind: BulkCommand['edit']['kind'];
+    tweetIds: string[];
+    cursor: number;
+    before: (Pick<Bookmark, 'tweetId' | 'folderIds' | 'archived' | 'archivedAt'> & { deleted?: Bookmark; position?: number })[];
+  };
+};
+
 type Operation =
+  | BulkCommand
+  | { kind: 'folder'; input: { edit: FolderEdit }; base: number }
   | { kind: 'archive' | 'unarchive'; input: { tweetId: string }; base: Version }
   | { kind: 'add' | 'remove'; input: { tweetId: string; folderIds: string[] }; base: Version }
   | { kind: 'delete'; input: { tweetId: string }; base: Version }
@@ -126,6 +244,12 @@ type Operation =
   | { kind: 'order'; base: Version;
       input: { tweetId: string; below: string; belowGeneration: string; collectedAt: number } }
   | { kind: 'classify'; input: Pick<SavePost, 'tweetId' | 'folderIds'>; base: Version };
+
+function deletePost(db: DatabaseSync, account: string, tweetId: string) {
+  db.prepare('DELETE FROM memberships WHERE account = ? AND tweet = ?').run(account, tweetId);
+  db.prepare('DELETE FROM posts WHERE account = ? AND tweet = ?').run(account, tweetId);
+  recordChange(db, account, 'delete', tweetId);
+}
 
 function editPost(db: DatabaseSync, account: string, command: Extract<Operation, { kind: 'add' | 'remove' | 'archive' | 'unarchive' }>) {
   const { tweetId } = command.input;
@@ -233,9 +357,101 @@ export class SqliteLibrary {
       }
       return {
         serverId: meta.server_id, epoch: meta.epoch, api: 1,
-        folders: readFolders(this.db, account), posts: posts.slice(0, 25), more: posts.length > 25,
+        cursor: cursorOf(this.db, account),
+        folders: visibleFolders(this.db, account), posts: posts.slice(0, 25), more: posts.length > 25,
       };
     }, true);
+  }
+
+  // 同じ投稿への後続の書き込みと木の変更を検出する。無関係な投稿の更新は妨げない。
+  private checkSelection(account: string, cursor: number, ids: string[]) {
+    this.checkCursor(account, cursor);
+    if (cursor > cursorOf(this.db, account) || this.db.prepare(`
+      SELECT 1 FROM changes WHERE account = ? AND seq > ?
+        AND (kind NOT IN ('save','delete') OR target IN (SELECT value FROM json_each(?))) LIMIT 1
+    `).get(account, cursor, JSON.stringify(ids))) throw new Error('STALE_POST');
+  }
+
+  private bulk(account: string, command: BulkCommand, binding: Binding): BulkReceipt {
+    const db = this.db;
+    const { edit, tweetIds, base } = command;
+    const receipt = { accountId: account, tweetId: tweetIds[0] };
+    const folders = readFolders(db, account);
+    if ('undo' in edit) {
+      const row = db.prepare(`
+        SELECT result FROM operations JOIN receipts USING(seq) WHERE account = ? AND operation = ?
+      `).get(account, 'sync:' + edit.undo);
+      if (!row) throw new Error('OPERATION_RESULT_EXPIRED');
+      const prior: BulkReceipt['bulk'] = JSON.parse(String(row.result)).bulk;
+      if (!prior || prior.kind !== edit.kind || prior.binding.handle !== binding.handle ||
+          prior.binding.serverId !== binding.serverId || prior.binding.epoch !== binding.epoch ||
+          JSON.stringify(prior.tweetIds) !== JSON.stringify(tweetIds)) throw new Error('OPERATION_CONFLICT');
+      this.checkSelection(account, prior.cursor, tweetIds);
+      // 選択順に依存せず、同時刻の投稿は元の行順に戻す。再利用済みの位置は上書きしない。
+      const restorePosition = db.prepare(`
+        UPDATE posts SET rowid = ? WHERE account = ? AND tweet = ?
+          AND NOT EXISTS (SELECT 1 FROM posts WHERE rowid = ?)
+      `);
+      for (const old of prior.before.sort((a, b) => (a.position ?? 0) - (b.position ?? 0))) {
+        if (old.deleted) {
+          // 再保存は新しい世代。削除前の端末が持つ版は再利用しない。
+          storePost(db, account, old.deleted, folders);
+          if (old.position !== undefined) {
+            restorePosition.run(old.position, account, old.tweetId, old.position);
+          }
+        } else {
+          const current = readPost(db, account, old.tweetId);
+          if (!current) throw new Error('STALE_POST');
+          const { archived, archivedAt, ...active } = current;
+          storePost(db, account, { ...active, ...old }, folders);
+        }
+      }
+      return receipt;
+    }
+
+    if (base === null) throw new Error('INVALID_REQUEST');
+    this.checkSelection(account, base, tweetIds);
+    const before: NonNullable<BulkReceipt['bulk']>['before'] = [];
+    const now = Date.now();
+    const include = withAncestorResolver(folders);
+    const exclude = withoutDescendantsResolver(edit.kind === 'bulkClassify' ? edit.remove : [], folders);
+    if (edit.kind === 'bulkClassify') {
+      const known = new Set(folders.map(f => f.id));
+      if ([...edit.add, ...edit.remove].some(id => id !== INBOX_ID && !known.has(id))) {
+        throw new Error('UNKNOWN_FOLDER');
+      }
+    }
+    // 未分類が存在しない場合は最初の書き込みで一度だけ作る。
+    let available = folders;
+    for (const tweetId of tweetIds) {
+      const post = readPost(db, account, tweetId);
+      if (!post) throw new Error('STALE_POST');
+      const { folderIds, archived, archivedAt, ...active } = post;
+      if (edit.kind === 'bulkDelete') {
+        if (!!archived !== edit.archived) throw new Error('STALE_POST');
+        const row = db.prepare('SELECT rowid AS n FROM posts WHERE account = ? AND tweet = ?').get(account, tweetId)!;
+        before.push({ tweetId, folderIds, deleted: post, position: Number(row.n) });
+        deletePost(db, account, tweetId);
+        continue;
+      }
+      let next: Bookmark;
+      if (edit.kind === 'bulkClassify') {
+        if (archived) throw new Error('STALE_POST');
+        const ids = edit.add.includes(INBOX_ID) ? [INBOX_ID] : include([...exclude(folderIds), ...edit.add]);
+        if (ids.length === folderIds.length && ids.every(id => folderIds.includes(id))) continue;
+        next = { ...active, folderIds: ids };
+      } else {
+        if (!!archived === edit.archived) continue;
+        next = edit.archived ? { ...active, archived: true, archivedAt: now, folderIds: [] }
+          : { ...active, folderIds: [INBOX_ID] };
+      }
+      before.push({ tweetId, folderIds, archived, archivedAt });
+      storePost(db, account, next, available);
+      if (next.folderIds.includes(INBOX_ID) && !available.some(f => f.id === INBOX_ID)) {
+        available = readFolders(db, account);
+      }
+    }
+    return { ...receipt, bulk: { binding, kind: edit.kind, tweetIds, cursor: cursorOf(db, account), before } };
   }
 
   /** 同じ操作 ID は同じ要求に限って確定済みの結果を返す。 */
@@ -243,8 +459,8 @@ export class SqliteLibrary {
     account: string,
     operation: string,
     command: Operation,
-    binding?: { handle: string; serverId: string; epoch: string },
-  ): Bookmark | Folder {
+    binding?: Binding,
+  ): Bookmark | Folder | BulkReceipt {
     checkId(account);
     checkId(operation);
     const db = this.db;
@@ -266,22 +482,25 @@ export class SqliteLibrary {
         return JSON.parse(String(prior.result));
       }
       // null は新規限定。省略できるのは同一プロセス内で最新状態に適用するときだけ。
-      if (command.kind !== 'create' && command.base !== undefined) {
+      if (command.kind !== 'bulk' && command.kind !== 'create' &&
+          command.kind !== 'folder' && command.base !== undefined) {
         const current = this.version(account, command.input.tweetId);
         if (current?.generation !== command.base?.generation || current?.revision !== command.base?.revision) {
           throw new Error('STALE_POST');
         }
       }
       db.prepare('INSERT INTO accounts VALUES (?) ON CONFLICT DO NOTHING').run(account);
-      let result: Bookmark | Folder;
-      if (command.kind === 'create') result = create(db, account, command.input);
+      let result: Bookmark | Folder | BulkReceipt;
+      if (command.kind === 'bulk') {
+        if (!binding) throw new Error('INVALID_REQUEST');
+        result = this.bulk(account, command, binding);
+      } else if (command.kind === 'create') result = create(db, account, command.input);
+      else if (command.kind === 'folder') result = editTree(db, account, command.input.edit, command.base);
       else if (command.kind === 'classify') result = classify(db, account, command.input);
       else if (command.kind === 'delete') {
         const { tweetId } = command.input;
         result = readPost(db, account, tweetId)!;
-        db.prepare('DELETE FROM memberships WHERE account = ? AND tweet = ?').run(account, tweetId);
-        db.prepare('DELETE FROM posts WHERE account = ? AND tweet = ?').run(account, tweetId);
-        recordChange(db, account, 'delete', tweetId);
+        deletePost(db, account, tweetId);
       } else if (command.kind === 'order') {
         const { tweetId, below, belowGeneration, collectedAt } = command.input;
         const upper = readPost(db, account, tweetId)!;
@@ -330,9 +549,10 @@ export class SqliteLibrary {
           command.kind === 'archive' || command.kind === 'unarchive') {
         result = editPost(db, account, command);
       } else throw new Error('INVALID_REQUEST');
+      // 既存 DB の操作結果は投稿とフォルダの 2 区分。実際の変更種別は changes に残す。
       const target = 'tweetId' in result ? result.tweetId : result.id;
       const row = db.prepare('INSERT INTO operations(account, operation, kind, target, committed_at, request) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(account, operation, command.kind === 'create' ? 'create' : 'save', target, Date.now(), request);
+        .run(account, operation, 'tweetId' in result ? 'save' : 'create', target, Date.now(), request);
       const receipt = command.kind === 'delete' ? { accountId: account, tweetId: command.input.tweetId } : result;
       db.prepare('INSERT INTO receipts VALUES (?, ?)').run(row.lastInsertRowid, JSON.stringify(receipt));
       return result;
@@ -382,13 +602,21 @@ export class SqliteLibrary {
       .get(account, tweet)!.n;
   }
 
+  private checkCursor(account: string, after: number) {
+    if (!Number.isSafeInteger(after) || after < 0 ||
+        this.db.prepare('SELECT 1 FROM sync_limits WHERE account = ? AND floor > ?').get(account, after)) {
+      throw new Error('INVALID_CURSOR');
+    }
+  }
+
   /** 初回は履歴のない移行分も読む。途中の更新は初回開始時の位置から差分で回収する。 */
   sync(account: string, handle: string, after: number | null, key: string | null) {
     const db = this.db;
     return transaction(db, () => {
       if (resolveHandle(db, handle) !== account) throw new Error('ACCOUNT_MISMATCH');
       const meta = db.prepare('SELECT server_id, epoch FROM metadata').get()!;
-      const end = Number(db.prepare('SELECT max(seq) AS n FROM changes WHERE account = ?').get(account)!.n);
+      const end = cursorOf(db, account);
+      if (after !== null) this.checkCursor(account, after);
       if (after !== null && (after > end || (after > 0 &&
           !db.prepare('SELECT 1 FROM changes WHERE account = ? AND seq = ?').get(account, after)))) {
         throw new Error('INVALID_CURSOR');
@@ -402,7 +630,9 @@ export class SqliteLibrary {
       const batch = rows.slice(0, 25);
       const posts = [];
       const removed = [];
-      for (const id of new Set(batch.filter(row => row.kind !== 'create').map(row => String(row.target)))) {
+      // フォルダと投稿は ID の名前空間が異なる。初回の行には kind がない。
+      const postRows = initial ? batch : batch.filter(row => row.kind === 'save' || row.kind === 'delete');
+      for (const id of new Set(postRows.map(row => String(row.target)))) {
         const post = readPost(db, account, id);
         if (post) posts.push({
           ...post, version: this.version(account, id),
@@ -416,7 +646,7 @@ export class SqliteLibrary {
         api: 1, serverId: meta.server_id, epoch: meta.epoch, account, handle, cursor,
         key: initial && more ? String(batch.at(-1)!.target) : null,
         more: more || cursor < end, posts, removed,
-        folders: after === null || batch.some(row => row.kind === 'create') ? readFolders(db, account) : undefined,
+        folders: after === null || postRows.length !== batch.length ? visibleFolders(db, account) : undefined,
       };
     });
   }
@@ -433,9 +663,11 @@ export class SqliteLibrary {
   /** 指定した位置より後の変更対象だけを返し、再送用の本文は含めない。 */
   changes(account: string, after: number) {
     checkId(account);
-    if (!Number.isSafeInteger(after) || after < 0) throw new Error('INVALID_CURSOR');
-    return this.db.prepare('SELECT seq, kind, target FROM changes WHERE account = ? AND seq > ? ORDER BY seq LIMIT 100')
-      .all(account, after);
+    return transaction(this.db, () => {
+      this.checkCursor(account, after);
+      return this.db.prepare('SELECT seq, kind, target FROM changes WHERE account = ? AND seq > ? ORDER BY seq LIMIT 100')
+        .all(account, after);
+    }, true);
   }
 
   /** 確認済みの対応がなければ保存先を開かない。 */

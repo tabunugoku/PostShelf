@@ -29,10 +29,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function register() {
+async function register(scopes = ['read', 'classify']) {
   const api = await import('../server/chrome/session');
   fetch.mockResolvedValueOnce(Response.json({ token, expires: Date.now() + 60000 }));
-  fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1, handle: 'sample', scopes: ['read', 'classify'] }));
+  fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1, handle: 'sample', scopes }));
   await api.pair('sample', 'account', 'code', endpoint + '/');
   permissions.getAll.mockResolvedValue({ origins: [endpoint + '/*'] });
   return api;
@@ -142,6 +142,29 @@ it('破損して同じ固定 ID が重なった登録は選択せず、設定画
   expect(await api.current()).toBeUndefined();
   expect((await api.registrationOptions()).choices).toEqual([]);
   expect(await readRegistration()).toBeUndefined();
+});
+
+it('復活の再競合で通信層が最新の削除版を未送信一覧に渡す', async () => {
+  const scopes = ['read', 'save'];
+  const api = await register(scopes);
+  local.get.mockResolvedValue({ serverMode: identity });
+  const client = api.connection((await api.current())!);
+  const filters = { query: '', folder: '', offset: 0 };
+  const page = () => Response.json({
+    ...identity, api: 1, handle: 'sample', account: 'account', scopes,
+    cursor: 9, key: null, more: false, posts: [], folders: [], removed: [],
+  });
+  fetch.mockResolvedValueOnce(page());
+  await client.sync(filters);
+  fetch.mockResolvedValueOnce(page())
+    .mockResolvedValueOnce(Response.json({ deletion: 9 }, { status: 409 }))
+    .mockResolvedValueOnce(page());
+  const add = {
+    kind: 'restore', operation: crypto.randomUUID(), base: 4,
+    input: { tweetId: '100', handle: 'sample', snapshot: { text: '見本' } },
+  } as const;
+  const result = await client.sync(filters, { add });
+  expect(result.pending).toEqual([{ ...add, conflict: true, deletion: 9 }]);
 });
 
 it('読み取り専用で再登録した直後のオフライン表示や未送信操作に以前の分類権限を使わない', async () => {

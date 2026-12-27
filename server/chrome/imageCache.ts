@@ -1,7 +1,7 @@
 import { raster, sha256 } from '../../src/shared/backup';
 import { ensureRoom, fetchImageBlob } from '../../src/shared/cacheops';
 import {
-  DirStore, IdbIndex, IdbStore, dirPermission, hasMarker, loadDirHandle, prepareDirectory,
+  DirStore, IdbIndex, IdbStore, dirPermission, hasMarker, loadDirHandle, prepareDirectory, usageOf,
   type ImageStore,
 } from '../../src/shared/imagecache';
 import { isTwimgUrl, visitPostImages, withImageSize } from '../../src/shared/media';
@@ -30,6 +30,47 @@ export async function serverStore(scope: string, backend: ImageCacheSettings['ba
 /** 接続先をファイル名に露出させず、復元・別アカウント・別サーバーの同じ投稿を区別する。 */
 export function imageScope(endpoint: string, page: Pick<Page, 'account' | 'epoch' | 'serverId'>) {
   return hash([endpoint, page.serverId, page.epoch, page.account]);
+}
+
+/** 保存先ごとの使用量を調べる。上限を指定した場合だけ古い投稿から整理し、0 で全件を消去する。 */
+export async function maintainCache(
+  client: Pick<ReturnType<typeof connection>, 'check' | 'cacheIdentity'>,
+  backend: ImageCacheSettings['backend'], limit?: number,
+) {
+  const identity = client.cacheIdentity();
+  const scope = await imageScope(identity.endpoint, identity);
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0)) {
+    throw new Error('INVALID_CACHE_TARGET');
+  }
+  return navigator.locks.request('server-images-' + scope, () => navigator.locks.request('device', async () => {
+    await client.check();
+    const store = await serverStore(scope, backend);
+    if (!store) throw new Error('CACHE_UNAVAILABLE');
+    const entries = async () => {
+      const all = await store.list();
+      // 所属を確認できない旧形式のファイルは投稿単位の削除にも巻き込まない。
+      const other = new Set(all.filter(row => row.serverScope !== scope).map(row => row.tweetId));
+      return all.filter(row => !other.has(row.tweetId));
+    };
+    const own = await entries();
+    const before = usageOf(own);
+    if (limit === undefined) return before;
+    let remaining = before.bytes;
+    const sizes = new Map<string, number>();
+    for (const row of own.sort((a, b) => a.postSavedAt - b.postSavedAt)) {
+      sizes.set(row.tweetId, (sizes.get(row.tweetId) ?? 0) + row.size);
+    }
+    const ids = [];
+    for (const [id, bytes] of sizes) {
+      if (remaining <= limit) break;
+      ids.push(id);
+      remaining -= bytes;
+    }
+    await client.check();
+    if ('removePosts' in store) await store.removePosts(ids);
+    else for (const id of ids) await store.removePost(id);
+    return usageOf(await entries());
+  }));
 }
 
 async function profileTarget(
@@ -107,7 +148,9 @@ export async function readImage(
   if (store && blob.size <= cfg.maxBytes) {
     await navigator.locks.request('device', async () => {
       await check();
-      if (await ensureRoom(store, cfg, blob.size, id)) await store.put(id, name, blob, { postSavedAt: savedAt });
+      if (await ensureRoom(store, cfg, blob.size, id)) {
+        await store.put(id, name, blob, { postSavedAt: savedAt, serverScope: store.scope });
+      }
       else if (supplement) throw new Error('cacheBulkFull');
     }).catch(error => {
       if (supplement) throw error;
