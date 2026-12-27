@@ -1,7 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { serverFill } from '../../src/shared/libraryFill.ts';
-import { canParent, withoutDescendants } from '../../src/shared/folderRules.ts';
+import type { FolderEdit } from '../../src/shared/libraryAccess.ts';
+import {
+  ancestors, canParent, descendants, flattenFolders, normalizeFolderIds, rankFolders,
+  reparentedFolderResolver, withoutDeletedFolders, withoutDescendants,
+} from '../../src/shared/folderRules.ts';
 import {
   preparePost,
   withInboxFolder,
@@ -40,6 +44,18 @@ function readFolders(db: DatabaseSync, account: string): Folder[] {
     .all(account).map((row) => JSON.parse(String(row.data)));
 }
 
+function visibleFolders(db: DatabaseSync, account: string) {
+  const folders = readFolders(db, account);
+  return [
+    ...folders.filter(f => f.id === INBOX_ID),
+    ...flattenFolders(folders.filter(f => f.id !== INBOX_ID)).map(row => row.folder),
+  ];
+}
+
+function cursorOf(db: DatabaseSync, account: string) {
+  return Number(db.prepare('SELECT max(seq) AS n FROM changes WHERE account = ?').get(account)!.n);
+}
+
 // 所属は正規化した表だけを正本とし、操作結果は応答時点の配列を保つ。
 const SELECT_POSTS = `
   SELECT p.data, (
@@ -69,14 +85,23 @@ function insertFolder(db: DatabaseSync, account: string, folder: Folder) {
   recordChange(db, account, 'create', folder.id);
 }
 
-function create(db: DatabaseSync, account: string, input: NewFolder): Folder {
-  const folders = readFolders(db, account);
+function appearance(input: NewFolder, inbox = false) {
   const name = input.name.trim();
   const icon = input.icon ?? FOLDER_ICON;
-  const { color, parentId } = input;
-  if (!name || !(ICONS as readonly string[]).includes(icon)) throw new Error('INVALID_FOLDER');
+  const { color } = input;
+  if ((!name && !inbox) || !(ICONS as readonly string[]).includes(icon)) throw new Error('INVALID_FOLDER');
   if (color !== undefined && !(COLORS as readonly string[]).includes(color)) throw new Error('INVALID_COLOR');
-  if (parentId !== undefined) checkId(parentId);
+  return { name, icon, color };
+}
+
+function create(db: DatabaseSync, account: string, input: NewFolder): Folder {
+  const folders = readFolders(db, account);
+  const { name, icon, color } = appearance(input);
+  const { parentId } = input;
+  if (parentId !== undefined) {
+    checkId(parentId);
+    if (virtual(parentId)) throw new Error('INVALID_PARENT');
+  }
   if (!canParent(folders, undefined, parentId, account)) throw new Error('INVALID_PARENT');
   const order = folders.filter((f) => f.parentId === parentId).reduce((max, f) => Math.max(max, f.order), -1) + 1;
   const folder: Folder = {
@@ -114,8 +139,87 @@ function storePost(db: DatabaseSync, account: string, post: Bookmark, folders = 
   return post;
 }
 
+const virtual = (id: string) => id === 'all' || id === '@recent' || id === '@archive';
+
+function editTree(db: DatabaseSync, account: string, edit: FolderEdit, base: number): Folder {
+  // 削除確認後に増えた子や所属も保護するため、投稿を含む一覧の位置を照合する。
+  const cursor = cursorOf(db, account);
+  if (base !== cursor) {
+    // 見た目だけの編集は、対象に変更がなく履歴で照合できる場合に限り受け付ける。
+    if (edit.action !== 'edit' || !Number.isSafeInteger(base) || base < 0 || base > cursor ||
+        db.prepare('SELECT 1 FROM sync_limits WHERE account = ? AND floor > ?').get(account, base) ||
+        db.prepare(`SELECT 1 FROM changes WHERE account = ? AND target = ? AND seq > ?
+          AND kind IN ('create','folder-move','folder-update','folder-delete')`).get(account, edit.id, base)) {
+      throw new Error('STALE_FOLDER');
+    }
+  }
+  if (edit.action === 'create') {
+    return create(db, account, {
+      name: edit.name, icon: edit.icon, color: edit.color ?? undefined, parentId: edit.parentId ?? undefined,
+    });
+  }
+  const folders = readFolders(db, account);
+  const target = folders.find(folder => folder.id === edit.id);
+  if (!target || virtual(target.id)) throw new Error('UNKNOWN_FOLDER');
+  const update = db.prepare('UPDATE folders SET parent = ?, data = ? WHERE account = ? AND id = ?');
+  function write(folder: Folder) {
+    update.run(folder.parentId ?? null, JSON.stringify(folder), account, folder.id);
+  }
+  if (edit.action === 'edit') {
+    const style = { name: edit.name, icon: edit.icon, color: edit.color ?? undefined };
+    const next = { ...target, ...appearance(style, target.id === INBOX_ID) };
+    if (edit.color === null) delete next.color;
+    write(next);
+    return next;
+  }
+  if (target.id === INBOX_ID) throw new Error('INVALID_FOLDER');
+  const affected = [target, ...descendants(folders, target.id)];
+  const ids = new Set(affected.map(f => f.id));
+  let next: Folder[];
+  let resolve: (ids: readonly string[]) => string[];
+  if (edit.action === 'move') {
+    const { orderedIds, parentId } = edit;
+    const known = new Set(folders.map(f => f.id));
+    if ((parentId !== null && (!parentId || virtual(parentId))) || !canParent(folders, target.id, parentId, account) ||
+        new Set(orderedIds).size !== orderedIds.length || !orderedIds.includes(target.id) ||
+        orderedIds.some(id => virtual(id) || !known.has(id))) throw new Error('INVALID_PARENT');
+    const old = ancestors(folders, target.id).map(f => f.id);
+    if (parentId === null) delete target.parentId;
+    else target.parentId = parentId;
+    next = rankFolders(folders, orderedIds);
+    resolve = reparentedFolderResolver(next, target.id, old);
+    for (const folder of next) write(folder);
+  } else if (edit.action === 'delete') {
+    next = folders.filter(f => !ids.has(f.id));
+    resolve = current => normalizeFolderIds(withoutDeletedFolders(current, ids));
+  } else throw new Error('INVALID_REQUEST');
+
+  // 所属の更新中に検索結果が変わらないよう、対象の投稿 ID を先に確定する。
+  const tweets = db.prepare(`
+    SELECT DISTINCT tweet FROM memberships WHERE account = ? AND folder IN (SELECT value FROM json_each(?))
+  `).all(account, JSON.stringify([...ids]));
+  for (const { tweet } of tweets) {
+    const post = readPost(db, account, String(tweet))!;
+    const folderIds = resolve(post.folderIds);
+    if (JSON.stringify(folderIds) === JSON.stringify(post.folderIds)) continue;
+    if (folderIds.includes(INBOX_ID) && !next.some(f => f.id === INBOX_ID)) {
+      next = [...next, { id: INBOX_ID, name: '', icon: 'ti-star', order: 0, accountId: account }];
+      insertFolder(db, account, next.at(-1)!);
+    }
+    storePost(db, account, { ...post, folderIds }, next);
+  }
+  if (edit.action === 'delete') {
+    // 親と子を一文で削除し、外部キーを文末で検査する。
+    db.prepare('DELETE FROM folders WHERE account = ? AND id IN (SELECT value FROM json_each(?))')
+      .run(account, JSON.stringify([...ids]));
+    return target;
+  }
+  return next.find(f => f.id === target.id)!;
+}
+
 type Version = { generation: string; revision: number };
 type Operation =
+  | { kind: 'folder'; input: { edit: FolderEdit }; base: number }
   | { kind: 'archive' | 'unarchive'; input: { tweetId: string }; base: Version }
   | { kind: 'add' | 'remove'; input: { tweetId: string; folderIds: string[] }; base: Version }
   | { kind: 'delete'; input: { tweetId: string }; base: Version }
@@ -233,7 +337,8 @@ export class SqliteLibrary {
       }
       return {
         serverId: meta.server_id, epoch: meta.epoch, api: 1,
-        folders: readFolders(this.db, account), posts: posts.slice(0, 25), more: posts.length > 25,
+        cursor: cursorOf(this.db, account),
+        folders: visibleFolders(this.db, account), posts: posts.slice(0, 25), more: posts.length > 25,
       };
     }, true);
   }
@@ -266,7 +371,7 @@ export class SqliteLibrary {
         return JSON.parse(String(prior.result));
       }
       // null は新規限定。省略できるのは同一プロセス内で最新状態に適用するときだけ。
-      if (command.kind !== 'create' && command.base !== undefined) {
+      if (command.kind !== 'create' && command.kind !== 'folder' && command.base !== undefined) {
         const current = this.version(account, command.input.tweetId);
         if (current?.generation !== command.base?.generation || current?.revision !== command.base?.revision) {
           throw new Error('STALE_POST');
@@ -275,6 +380,7 @@ export class SqliteLibrary {
       db.prepare('INSERT INTO accounts VALUES (?) ON CONFLICT DO NOTHING').run(account);
       let result: Bookmark | Folder;
       if (command.kind === 'create') result = create(db, account, command.input);
+      else if (command.kind === 'folder') result = editTree(db, account, command.input.edit, command.base);
       else if (command.kind === 'classify') result = classify(db, account, command.input);
       else if (command.kind === 'delete') {
         const { tweetId } = command.input;
@@ -330,9 +436,10 @@ export class SqliteLibrary {
           command.kind === 'archive' || command.kind === 'unarchive') {
         result = editPost(db, account, command);
       } else throw new Error('INVALID_REQUEST');
+      // 既存 DB の操作結果は投稿とフォルダの 2 区分。実際の変更種別は changes に残す。
       const target = 'tweetId' in result ? result.tweetId : result.id;
       const row = db.prepare('INSERT INTO operations(account, operation, kind, target, committed_at, request) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(account, operation, command.kind === 'create' ? 'create' : 'save', target, Date.now(), request);
+        .run(account, operation, 'tweetId' in result ? 'save' : 'create', target, Date.now(), request);
       const receipt = command.kind === 'delete' ? { accountId: account, tweetId: command.input.tweetId } : result;
       db.prepare('INSERT INTO receipts VALUES (?, ?)').run(row.lastInsertRowid, JSON.stringify(receipt));
       return result;
@@ -395,7 +502,7 @@ export class SqliteLibrary {
     return transaction(db, () => {
       if (resolveHandle(db, handle) !== account) throw new Error('ACCOUNT_MISMATCH');
       const meta = db.prepare('SELECT server_id, epoch FROM metadata').get()!;
-      const end = Number(db.prepare('SELECT max(seq) AS n FROM changes WHERE account = ?').get(account)!.n);
+      const end = cursorOf(db, account);
       if (after !== null) this.checkCursor(account, after);
       if (after !== null && (after > end || (after > 0 &&
           !db.prepare('SELECT 1 FROM changes WHERE account = ? AND seq = ?').get(account, after)))) {
@@ -426,7 +533,7 @@ export class SqliteLibrary {
         api: 1, serverId: meta.server_id, epoch: meta.epoch, account, handle, cursor,
         key: initial && more ? String(batch.at(-1)!.target) : null,
         more: more || cursor < end, posts, removed,
-        folders: after === null || postRows.length !== batch.length ? readFolders(db, account) : undefined,
+        folders: after === null || postRows.length !== batch.length ? visibleFolders(db, account) : undefined,
       };
     });
   }

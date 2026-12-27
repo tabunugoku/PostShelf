@@ -1,5 +1,7 @@
 import type { Page } from './session';
-import { browserScope, browserWrites, supportsWrite, type BrowserChange } from '../../src/shared/libraryAccess';
+import {
+  browserScope, browserWrites, supportsWrite, type BrowserChange, type FolderEdit,
+} from '../../src/shared/libraryAccess';
 import { leafMemberFolders, MAX_FOLDER_DEPTH } from '../../src/shared/folderRules';
 import { INBOX_ID } from '../../src/shared/libraryModels';
 import { collectionOrder } from '../../src/shared/ordering';
@@ -7,7 +9,7 @@ import { collectionOrder } from '../../src/shared/ordering';
 type Post = Page['posts'][number] & { position: number };
 type Identity = Pick<Page, 'account' | 'serverId' | 'epoch'>;
 type Cursor = { cursor: number; key: string | null };
-type Meta = Cursor & Omit<Page, 'posts' | 'more'>;
+type Meta = Cursor & Omit<Page, 'posts' | 'more'> & { incomplete?: boolean };
 type Batch = Meta & { removed: string[]; posts: Post[]; more: boolean };
 
 // フォルダ変更時の応答はツリー全体。空配列も削除結果として反映する。
@@ -37,6 +39,7 @@ export type Pending = {
   input: {
     tweetId?: string; handle?: string; folderIds?: string[]; name?: string; snapshot?: { text: string };
     collectedAt?: number; below?: string; belowGeneration?: string;
+    edit?: FolderEdit;
   };
   base: Post['version'] | number | null;
   original?: string[];
@@ -278,6 +281,22 @@ export async function synchronize(
           const id = change.add.input.tweetId;
           if (id && pending.some(item => item.input.tweetId === id)) throw new Error('PENDING');
           let item = change.add;
+          if (item.kind === 'folder' && (!meta || meta.key !== null || meta.incomplete)) throw new Error('409');
+          // 端末が見ていた木で祖先を除く。送信時には移動済みかもしれない。未知の ID は黙って消さない。
+          if (item.kind === 'classify' && meta && item.input.folderIds) {
+            const folders = meta.folders;
+            const known = new Set(folders.map(folder => folder.id));
+            const selected = (ids: string[]) => {
+              if (!ids.every(id => known.has(id))) return ids;
+              const leaves = new Set(leafMemberFolders(folders, ids).map(folder => folder.id));
+              return ids.filter(id => leaves.has(id));
+            };
+            item = {
+              ...item,
+              input: { ...item.input, folderIds: selected(item.input.folderIds) },
+              ...(item.original && { original: selected(item.original) }),
+            };
+          }
           if (id && item.kind === 'save') {
             const existing = await get(id);
             if (existing) item = { ...item, kind: 'enrich', base: existing.version };
@@ -313,7 +332,7 @@ export async function synchronize(
             throw new Error('409');
           }
           const next: Meta = { account, serverId, epoch, handle, cursor, key, scopes: allowed(scopes), api: version,
-            writes: batch.writes, folders: folders ?? meta!.folders };
+            incomplete: batch.more, writes: batch.writes, folders: folders ?? meta!.folders };
           await guardedCommit((state, posts) => {
             if (!meta) posts.clear();
             for (const post of batch.posts) posts.put(post);

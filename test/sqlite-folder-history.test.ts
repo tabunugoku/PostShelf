@@ -122,6 +122,29 @@ it('退避できなければ第 3 版を変更しない', async () => {
   expect(verifyDatabase(db)).toBe(3);
 });
 
+it('フォルダ管理で親を削除しても同じ ID の別アカウントと未分類への移動を退避・復元できる', async () => {
+  await migrateDatabase(file, root);
+  const library = new SqliteLibrary(file);
+  try {
+    await library.account('a').save({
+      tweetId: '17', folderIds: ['child'], snapshot: { author: '見本', handle: '@sample_a', text: '山', media: [], url: '' },
+    });
+    const base = library.page('a', 'sample_a', '', '', 0).cursor;
+    library.apply('a', 'remove', { kind: 'folder', base, input: { edit: { action: 'delete', id: 'root' } } });
+  } finally {
+    library.close();
+  }
+  const saved = await copyDatabase('backup', file, root);
+  const restored = await copyDatabase('restore', dirname(saved), root);
+  const copy = new SqliteLibrary(restored);
+  try {
+    expect(copy.detail('a', 'sample_a', '17')).toMatchObject({ folderIds: ['inbox'], version: { revision: 2 } });
+    expect(await copy.account('b').folders()).toMatchObject([{ id: 'child' }]);
+  } finally {
+    copy.close();
+  }
+});
+
 it('更新・移動・削除を同時に確定し、作成後に削除した DB を復元する', async () => {
   await migrateDatabase(file, root);
   expect(() => db.exec("INSERT OR REPLACE INTO folders VALUES ('a','child',NULL,'{}')")).toThrow('INVALID_FOLDER');

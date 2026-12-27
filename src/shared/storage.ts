@@ -37,6 +37,7 @@ import {
   flattenFolders,
   leafMemberFolders,
   normalizeFolderIds,
+  rankFolders,
   reparentedFolderResolver,
   sanitizeParents,
   withAncestors,
@@ -2456,16 +2457,7 @@ export function reorderFolders(orderedIds: string[], move?: { id:string; parentI
       oldAncestorIds = ancestors(folders, move.id).map(a => a.id);
       if (move.parentId) f.parentId = move.parentId; else delete f.parentId;
     }
-    const rank = new Map(realIds(orderedIds).map((id, i) => [id, i]));
-    const sorted = [...folders].sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity) || a.order - b.order);
-    const counts = new Map<string,number>();
-    // order は、同じ親の中での連番に振り直す
-    const next = sorted.map(f => {
-      const parent = f.parentId ?? '';
-      const order = counts.get(parent) ?? 0;
-      counts.set(parent, order + 1);
-      return { ...f, order };
-    });
+    const next = rankFolders(folders, orderedIds);
     if (move) await writeReparented(target, all, next, move.id, oldAncestorIds);
     else await writeFoldersOf(target, all, next);
   });

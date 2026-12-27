@@ -18,8 +18,16 @@ export function assertLibraryMode(before: LibraryMode, after: LibraryMode) {
       before.serverId !== after.serverId || before.epoch !== after.epoch) throw new Error('409');
 }
 
+/** フォルダ管理で受け付ける操作。作成と編集の色なしは null で指定する。 */
+export type FolderEdit =
+  | { action: 'create'; name: string; icon: string; color: string | null; parentId: string | null }
+  | { action: 'edit'; id: string; name: string; icon: string; color: string | null }
+  | { action: 'move'; id: string; parentId: string | null; orderedIds: string[] }
+  | { action: 'delete'; id: string };
+
 // ブラウザ API と MCP は同じ権限名でも公開する操作が異なる。
 const browserScopes = {
+  folder: 'folders',
   list: 'read', save: 'save', enrich: 'save', restore: 'save', order: 'save',
   classify: 'classify', create: 'classify', delete: 'delete',
 } as const;
@@ -32,7 +40,7 @@ const legacyOperations: readonly BrowserChange[] = ['save', 'enrich', 'restore',
 
 /** ブラウザ API の書込形式。端末ごとの許可は別に検査する。 */
 export const browserWrites = {
-  version: 1, operations: [...legacyOperations, 'order'], snapshot: 2, collection: 1,
+  version: 1, operations: [...legacyOperations, 'order', 'folder'], snapshot: 2, collection: 1,
 } as const;
 
 /** 旧端末からの版なし要求と、現行形式で明示した要求だけを受ける。 */

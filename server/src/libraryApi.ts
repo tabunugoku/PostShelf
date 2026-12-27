@@ -2,7 +2,7 @@ import type { Devices } from './devices';
 import { imageReady } from './imageApi.ts';
 import { sanitizeSegments } from '../../src/shared/segments.ts';
 import { isXImageUrl } from '../../src/shared/media.ts';
-import { acceptsWrite, browserScope, browserWrites } from '../../src/shared/libraryAccess.ts';
+import { acceptsWrite, browserScope, browserWrites, type FolderEdit } from '../../src/shared/libraryAccess.ts';
 import type { SqliteLibrary } from './sqlite';
 
 type Fields = Record<string, unknown>;
@@ -102,10 +102,40 @@ function snapshot(value: unknown, extended: boolean) {
   };
 }
 
+function folderEdit(value: unknown): FolderEdit {
+  valid(value && typeof value === 'object' && 'action' in value);
+  const edit = value as Fields;
+  const action = edit.action;
+  if (action === 'delete') {
+    shape(edit, 'action id');
+    return { action, id: text(edit.id, 128) };
+  }
+  if (action === 'move') {
+    shape(edit, 'action id parentId orderedIds');
+    valid(Array.isArray(edit.orderedIds));
+    return {
+      action, id: text(edit.id, 128), parentId: edit.parentId === null ? null : text(edit.parentId, 128),
+      orderedIds: edit.orderedIds.map(id => text(id, 128)),
+    };
+  }
+  valid(action === 'create' || action === 'edit');
+  shape(edit, action === 'create' ? 'action name icon color parentId' : 'action id name icon color');
+  const name = text(edit.name, 100, action === 'edit' && edit.id === 'inbox').trim();
+  const icon = text(edit.icon, 128);
+  const color = edit.color === null ? null : text(edit.color, 32);
+  if (action === 'edit') return { action, name, icon, color, id: text(edit.id, 128) };
+  return { action, name, icon, color, parentId: edit.parentId === null ? null : text(edit.parentId, 128) };
+}
+
 function operation(fields: Fields, extended: boolean) {
   shape(fields, 'account serverId epoch operation kind input base');
   const { kind, input, base } = fields;
   valid(typeof fields.operation === 'string' && /^[0-9a-f-]{36}$/.test(fields.operation));
+  if (kind === 'folder') {
+    shape(input, 'edit');
+    valid(extended && typeof base === 'number' && Number.isSafeInteger(base) && base >= 0);
+    return { kind, input: { edit: folderEdit(input.edit) }, base } as const;
+  }
   if (kind === 'create') {
     shape(input, 'name parentId');
     valid(base === null);
@@ -220,10 +250,10 @@ export function libraryRequest(
       }
       // 409 では端末が別の操作 ID で再統合する場合がある。確定済みの操作には使わない。
       if (code === 'INVALID_CURSOR' || code === 'OPERATION_RESULT_EXPIRED') return { status: 410 };
-      if (['STALE_POST', 'OPERATION_CONFLICT', 'ACCOUNT_MISMATCH'].includes(code)) {
+      if (['STALE_FOLDER', 'STALE_POST', 'OPERATION_CONFLICT', 'ACCOUNT_MISMATCH'].includes(code)) {
         return { status: 409 };
       }
-      if (['INVALID_REQUEST', 'INVALID_PARENT', 'UNKNOWN_FOLDER', 'INVALID_FOLDER'].includes(code)) {
+      if (['INVALID_REQUEST', 'INVALID_PARENT', 'UNKNOWN_FOLDER', 'INVALID_FOLDER', 'INVALID_COLOR'].includes(code)) {
         return { status: 400 };
       }
       return { status: 500 };

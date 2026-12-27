@@ -50,6 +50,7 @@ export function registrationBinding(device: Session) {
 
 /** 所属の編集時に照合する版を含む一覧。 */
 export type Page = {
+  cursor?: number;
   overviewCursor?: number;
   account: string;
   serverId: string;
