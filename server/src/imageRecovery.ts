@@ -111,14 +111,22 @@ function copyObjects(root: string, dir: string, links: Link[], extraBytes: numbe
   check(bavail * bsize >= required, 'INSUFFICIENT_SPACE');
   const dest = join(dir, 'images');
   mkdirSync(dest, { mode: 0o700 });
+  const failures: string[] = [];
   for (const [hash, bytes] of files) {
     const path = join(source, hash);
     const file = info(path);
-    check(file?.isFile() && file.size === bytes, 'MISSING_IMAGE: ' + hash);
+    if (!file?.isFile() || file.size !== bytes) {
+      failures.push('MISSING_IMAGE: ' + hash);
+      continue;
+    }
     const data = readFileSync(path);
-    check(data.length === bytes && digest(data) === hash && rasterType(data), 'INVALID_IMAGE: ' + hash);
-    writeFileSync(join(dest, hash), data, { flag: 'wx', mode: 0o600, flush: true });
+    if (data.length !== bytes || digest(data) !== hash || !rasterType(data)) {
+      failures.push('INVALID_IMAGE: ' + hash);
+      continue;
+    }
+    if (!failures.length) writeFileSync(join(dest, hash), data, { flag: 'wx', mode: 0o600, flush: true });
   }
+  if (failures.length) throw new Error(failures.join('\n'));
 }
 
 /** 実体は内容ごとに一度だけ独立したファイルにコピーする。 */

@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { once } from 'node:events';
+import { spawn } from 'node:child_process';
 import { withCleanup } from './cleanup.mjs';
 
 function defaultDirectory() {
@@ -14,6 +15,26 @@ function defaultDirectory() {
 
 function check(condition) {
   if (!condition) throw new Error('INVALID_ARGUMENTS');
+}
+
+// 画像の検査とコピーで API のイベントループを止めない。
+function daily(dir) {
+  let running = false;
+  const tick = () => {
+    if (running || !existsSync(join(dir, 'backup.json'))) return;
+    running = true;
+    const child = spawn(process.execPath, [process.argv[1], 'backup-due', dir], {
+      windowsHide: true,
+      stdio: ['ignore', 'ignore', 'inherit'],
+    });
+    child.once('error', () => console.error('BACKUP_START_FAILED'));
+    child.once('close', code => {
+      running = false;
+      if (code !== 0) console.error('BACKUP_ALERT');
+    });
+  };
+  tick();
+  return setInterval(tick, 3600000).unref();
 }
 
 async function main() {
@@ -56,6 +77,12 @@ async function main() {
     }), () => fresh.close());
   }
   if (action !== 'init') check(lstatSync(config).isFile());
+  if (['backup-set', 'backup-off', 'backup-status', 'backup-due'].includes(action)) {
+    const { schedule } = await import('./src/schedule.ts');
+    const result = await schedule(dir, action, args);
+    if (result) console.log(JSON.stringify(result));
+    return;
+  }
   const settings = action === 'init'
     ? { port: Number(args[0] ?? 17323), proxy: args[1] }
     : JSON.parse(readFileSync(config, 'utf8'));
@@ -94,7 +121,9 @@ async function main() {
         process.once('SIGINT', stop);
         process.once('SIGTERM', stop);
         console.log('READY', endpoint);
+        const timer = daily(dir);
         await once(server, 'close');
+        clearInterval(timer);
       } else if (action === 'mcp-token' || action === 'mcp-reissue') {
         const replace = action === 'mcp-reissue' ? args.shift() : undefined;
         const [name, account, scopes, days, confirm] = args;

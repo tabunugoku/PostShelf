@@ -6,12 +6,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { readdirSync } from 'node:fs';
 import { copyDatabase } from '../server/src/recovery';
+import { schedule } from '../server/src/schedule';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { indexImages } from '../server/images';
 import { imageReady, imageRequest } from '../server/src/imageApi';
 import { Devices } from '../server/src/devices';
 import { imageTransfer } from '../server/chrome/imageTransfer';
-import { renameSync, statfsSync } from 'node:fs';
+import { renameSync, statfsSync, unlinkSync } from 'node:fs';
 import { activate, exportGeneration, preview, stage } from '../server/migration';
 import { SqliteLibrary } from '../server/src/sqlite';
 import { inspectBackup, sha256 } from '../src/shared/backup';
@@ -21,7 +22,7 @@ import { imageKey } from '../src/shared/restoredImages';
 let parent: string;
 vi.mock('node:fs', async importOriginal => {
   const fs = await importOriginal<typeof import('node:fs')>();
-  return { ...fs, statfsSync: vi.fn(fs.statfsSync), renameSync: vi.fn(fs.renameSync) };
+  return { ...fs, statfsSync: vi.fn(fs.statfsSync), renameSync: vi.fn(fs.renameSync), unlinkSync: vi.fn(fs.unlinkSync) };
 });
 let file: string;
 const media = 'https://pbs.twimg.com/media/example.jpg';
@@ -348,6 +349,148 @@ it('未収録画像は同じキーでも追加したアカウントだけに結�
   expect(await indexImages(dir, { ...add, account: mapping[1].id })).toMatchObject({
     images: 1, references: 2, addedBytes: 0,
   });
+});
+
+const day = 86400000;
+async function scheduled() {
+  const { dir } = await indexedFixture('sharedHash');
+  await indexImages(dir);
+  const status = () => JSON.parse(readFileSync(join(dir, 'backup.json'), 'utf8'));
+  await schedule(dir, 'backup-set', [parent, '2', '1', '--confirm']);
+  const due = (time: number) => schedule(dir, 'backup-due', [], time);
+  await due(day);
+  const { target, history } = status();
+  return { dir, status, due, target, first: join(target, history[0].name) };
+}
+
+it('日次退避は再起動後も間隔を守り、成功時だけ設定した世代数まで整理する', async () => {
+  const { dir, status, due, first, target } = await scheduled();
+  const manual = await copyDatabase('backup', join(dir, 'library.sqlite'), target);
+  expect(await due(day * 2 - 1)).toBeUndefined();
+  const running = due(day * 2);
+  await expect(due(day * 2)).rejects.toThrow(/locked/);
+  await running;
+  expect(existsSync(first)).toBe(true);
+  await due(day * 3);
+  expect(status().history).toHaveLength(2);
+  expect(existsSync(first)).toBe(false);
+  expect(existsSync(manual)).toBe(true);
+  await schedule(dir, 'backup-off', ['--confirm']);
+  expect(await due(day * 4)).toBeUndefined();
+  expect(status().history[0].time).toBe(day * 3);
+});
+
+it.each(['LOW_SPACE', 'IMAGE_COUNT_DROP', 'WRONG_BACKUP_TARGET', 'INVALID_IMAGE'])(
+  '日次退避が失敗しても以前の世代は復元できる（%s）', async reason => {
+    const { dir, status, due, first, target } = await scheduled();
+    await due(day * 2);
+    if (reason === 'LOW_SPACE') {
+      vi.mocked(statfsSync).mockReturnValueOnce({ ...statfsSync(dir, { bigint: true }), bavail: 0n });
+    }
+    if (reason === 'IMAGE_COUNT_DROP') {
+      const index = new DatabaseSync(join(dir, 'images.sqlite'));
+      index.exec('DELETE FROM refs');
+      index.close();
+    }
+    if (reason === 'WRONG_BACKUP_TARGET') writeFileSync(join(target, '.owner'), 'other');
+    if (reason === 'INVALID_IMAGE') writeFileSync(join(dir, 'images', await sha256(image)), Buffer.alloc(image.size));
+    await expect(due(day * 3)).rejects.toThrow(reason);
+    expect(status().alert).toContain(reason);
+    expect(status().history).toHaveLength(2);
+    const restored = await copyDatabase('restore', first, parent);
+    expect(imageRows(dirname(restored)).length).toBeGreaterThan(0);
+  },
+);
+
+it('状態ファイルの置換が一時的に拒まれても直前の履歴を残して再試行する', async () => {
+  const { status, due } = await scheduled();
+  const first = status().history[0];
+  vi.mocked(renameSync).mockImplementationOnce(() => {
+    throw Object.assign(new Error('busy'), { code: 'EPERM' });
+  });
+  await due(day * 2);
+  expect(status().history[1]).toEqual(first);
+});
+
+it('中断の場所を記録し、その起動中に退避を再試行する', async () => {
+  const { dir, status, due, target } = await scheduled();
+  const working = join(target, 'sample');
+  mkdirSync(working);
+  writeFileSync(join(dir, 'backup.json'), JSON.stringify({ ...status(), working, alert: 'RUNNING' }));
+  await due(day * 2);
+  expect(status().interrupted[0].folder).toBe(working);
+  expect(status().history).toHaveLength(2);
+  expect(existsSync(working)).toBe(true);
+});
+
+it.each(['partial', 'removed'])('旧世代の整理を再開できる（%s）', async cause => {
+  const { status, due, first } = await scheduled();
+  await due(day * 2);
+  if (cause === 'removed') {
+    rmSync(first, { force: true, recursive: true });
+  } else {
+    const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
+    vi.mocked(unlinkSync).mockImplementationOnce(fs.unlinkSync).mockImplementationOnce(() => {
+      throw new Error('DELETE_FAILED');
+    });
+    await expect(due(day * 3)).rejects.toThrow('PRUNE_FAILED');
+    expect(status().retiring).toBeDefined();
+    expect(existsSync(join(first, 'images'))).toBe(false);
+  }
+  await due(day * 3);
+  expect(status().retiring).toBeUndefined();
+  expect(status().history).toHaveLength(2);
+  expect(existsSync(first)).toBe(false);
+});
+
+it('管理外ファイルで整理が止まっても、次の日の退避を確定し、原因を除いたら整理できる', async () => {
+  const { status, due, first, target } = await scheduled();
+  const extra = join(first, '.DS_Store');
+  writeFileSync(extra, 'sample');
+  await due(day * 2);
+  for (const time of [day * 3, day * 4]) {
+    await expect(due(time)).rejects.toThrow('PRUNE_FAILED');
+    const { history, cleanupFailed } = status();
+    expect(join(target, cleanupFailed)).toBe(first);
+    expect(history[0].time).toBe(time);
+    expect(readFileSync(extra, 'utf8')).toBe('sample');
+    await copyDatabase('restore', join(target, history[0].name), parent);
+  }
+  rmSync(extra);
+  await due(day * 4);
+  expect(status().cleanupFailed).toBeUndefined();
+  expect(status().history).toHaveLength(2);
+});
+
+it('画像の索引と実体が同時に失われても DB 単体を正常世代に数えない', async () => {
+  const { first } = await scheduled();
+  const dir = dirname(await copyDatabase('restore', first, parent));
+  await schedule(dir, 'backup-set', [parent, '2', '1', '--confirm']);
+  await schedule(dir, 'backup-due', [], day);
+  rmSync(join(dir, 'images'), { recursive: true });
+  rmSync(join(dir, 'images.sqlite'));
+  await expect(schedule(dir, 'backup-due', [], day * 2)).rejects.toThrow('IMAGE_INDEX_LOST');
+});
+
+it('複数の画像の欠落と破損を一度の検査で通知する', async () => {
+  const { dir, due, status } = await scheduled();
+  const other = 'a'.repeat(64);
+  const index = new DatabaseSync(join(dir, 'images.sqlite'));
+  index.prepare('INSERT INTO images VALUES (?,?)').run(other, image.size);
+  index.prepare('UPDATE refs SET hash=? WHERE key=(SELECT key FROM refs LIMIT 1)').run(other);
+  index.close();
+  const hash = await sha256(image);
+  writeFileSync(join(dir, 'images', hash), Buffer.alloc(image.size));
+  await expect(due(day * 2)).rejects.toThrow();
+  expect(status().alert).toContain('MISSING_IMAGE: ' + other);
+  expect(status().alert).toContain('INVALID_IMAGE: ' + hash);
+});
+
+it('退避先にデータディレクトリや保持数ゼロを指定できない', async () => {
+  const { dir } = await indexedFixture();
+  await expect(schedule(dir, 'backup-set', [dir, '2', '1', '--confirm'])).rejects.toThrow('INVALID_BACKUP_TARGET');
+  await expect(schedule(dir, 'backup-set', [parent, '0', '1', '--confirm'])).rejects.toThrow('INVALID_BACKUP_SETTINGS');
+  expect(await schedule(dir, 'backup-status', [])).toEqual({ enabled: false });
 });
 
 it('退避後に投稿を削除しても別環境で引用と共有画像を一つの新世代に戻せる', async () => {

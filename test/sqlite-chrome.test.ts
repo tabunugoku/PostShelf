@@ -1325,6 +1325,28 @@ it('差分の期限切れ時は操作を退避し、復元前の未送信件数�
   expect(await pendingCount(endpoint, { ...identity, epoch: 'new' })).toBe(0);
 });
 
+it('退避と同じ書き込みロックで待ち時間を超えた保存は解放後に同じ ID で再送できる', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  const add: Pending = { operation: randomUUID(), kind: 'save', input, base: null };
+  const lock = new DatabaseSync(join(dir, 'library.sqlite'));
+  const apply = library.apply.bind(library);
+  const write = vi.spyOn(library, 'apply').mockImplementationOnce((...args) => {
+    lock.exec('BEGIN IMMEDIATE');
+    return apply(...args);
+  });
+  try {
+    expect((await client.run({ add })).pending).toEqual([{ ...add, failures: 1 }]);
+  } finally {
+    write.mockRestore();
+    lock.close();
+  }
+  const result = await client.run();
+  expect(result.pending).toHaveLength(0);
+  expect(result.page.posts).toHaveLength(1);
+  expect(client.sent).toEqual([expect.objectContaining({ operation: add.operation }), client.sent[0]]);
+}, 20000);
+
 it('一時的なサーバーエラーは同じ操作で再送し、繰り返し失敗した場合だけ競合にする', async () => {
   const client = syncClient(new IDBFactory());
   await client.run();

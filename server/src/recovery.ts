@@ -158,6 +158,7 @@ export async function copyDatabase(
   source: string,
   parent: string,
   report?: { images: number; missing: number | null },
+  hooks?: { started(dir: string): void; inspect(db: DatabaseSync): void },
 ): Promise<string> {
   if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('NODE_24_REQUIRED');
   if (!['backup', 'backup-db', 'restore'].includes(mode)) throw new Error('INVALID_MODE');
@@ -167,6 +168,7 @@ export async function copyDatabase(
   const checksum = join(dir, CHECKSUM);
   const output = join(dir, mode === 'restore' ? 'library.sqlite' : SNAPSHOT);
   try {
+    hooks?.started(dir);
     const catalog = mode === 'restore' ? undefined : await snapshot(input, stage, mode === 'backup');
     const expected = mode === 'restore' ? await copyForRestore(input, stage) : undefined;
     chmodSync(stage, 0o600);
@@ -176,6 +178,7 @@ export async function copyDatabase(
       verifyDatabase(db);
       const counts = catalog ? selectLive(db, catalog) : { images: 0, missing: null };
       if (report) Object.assign(report, counts);
+      hooks?.inspect(db);
       // 単一ファイルとして移動できる状態にしてから、復旧時だけ世代を更新する。
       if (db.prepare('PRAGMA journal_mode = DELETE').get()?.journal_mode !== 'delete') {
         throw new Error('JOURNAL_MODE_FAILED');
