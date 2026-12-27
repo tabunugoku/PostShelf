@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { serverFill } from '../../src/shared/libraryFill.ts';
-import type { FolderEdit } from '../../src/shared/libraryAccess.ts';
+import type { BulkCommand, FolderEdit } from '../../src/shared/libraryAccess.ts';
 import {
   ancestors, canParent, descendants, flattenFolders, normalizeFolderIds, rankFolders,
-  reparentedFolderResolver, withoutDeletedFolders, withoutDescendants,
+  reparentedFolderResolver, withAncestorResolver, withoutDeletedFolders, withoutDescendants, withoutDescendantsResolver,
 } from '../../src/shared/folderRules.ts';
 import {
   preparePost,
@@ -218,7 +218,21 @@ function editTree(db: DatabaseSync, account: string, edit: FolderEdit, base: num
 }
 
 type Version = { generation: string; revision: number };
+type Binding = { handle: string; serverId: string; epoch: string };
+type BulkReceipt = {
+  accountId: string;
+  tweetId: string;
+  bulk?: {
+    binding: Binding;
+    kind: BulkCommand['edit']['kind'];
+    tweetIds: string[];
+    cursor: number;
+    before: (Pick<Bookmark, 'tweetId' | 'folderIds' | 'archived' | 'archivedAt'> & { deleted?: Bookmark; position?: number })[];
+  };
+};
+
 type Operation =
+  | BulkCommand
   | { kind: 'folder'; input: { edit: FolderEdit }; base: number }
   | { kind: 'archive' | 'unarchive'; input: { tweetId: string }; base: Version }
   | { kind: 'add' | 'remove'; input: { tweetId: string; folderIds: string[] }; base: Version }
@@ -230,6 +244,12 @@ type Operation =
   | { kind: 'order'; base: Version;
       input: { tweetId: string; below: string; belowGeneration: string; collectedAt: number } }
   | { kind: 'classify'; input: Pick<SavePost, 'tweetId' | 'folderIds'>; base: Version };
+
+function deletePost(db: DatabaseSync, account: string, tweetId: string) {
+  db.prepare('DELETE FROM memberships WHERE account = ? AND tweet = ?').run(account, tweetId);
+  db.prepare('DELETE FROM posts WHERE account = ? AND tweet = ?').run(account, tweetId);
+  recordChange(db, account, 'delete', tweetId);
+}
 
 function editPost(db: DatabaseSync, account: string, command: Extract<Operation, { kind: 'add' | 'remove' | 'archive' | 'unarchive' }>) {
   const { tweetId } = command.input;
@@ -343,13 +363,104 @@ export class SqliteLibrary {
     }, true);
   }
 
+  // 同じ投稿への後続の書き込みと木の変更を検出する。無関係な投稿の更新は妨げない。
+  private checkSelection(account: string, cursor: number, ids: string[]) {
+    this.checkCursor(account, cursor);
+    if (cursor > cursorOf(this.db, account) || this.db.prepare(`
+      SELECT 1 FROM changes WHERE account = ? AND seq > ?
+        AND (kind NOT IN ('save','delete') OR target IN (SELECT value FROM json_each(?))) LIMIT 1
+    `).get(account, cursor, JSON.stringify(ids))) throw new Error('STALE_POST');
+  }
+
+  private bulk(account: string, command: BulkCommand, binding: Binding): BulkReceipt {
+    const db = this.db;
+    const { edit, tweetIds, base } = command;
+    const receipt = { accountId: account, tweetId: tweetIds[0] };
+    const folders = readFolders(db, account);
+    if ('undo' in edit) {
+      const row = db.prepare(`
+        SELECT result FROM operations JOIN receipts USING(seq) WHERE account = ? AND operation = ?
+      `).get(account, 'sync:' + edit.undo);
+      if (!row) throw new Error('OPERATION_RESULT_EXPIRED');
+      const prior: BulkReceipt['bulk'] = JSON.parse(String(row.result)).bulk;
+      if (!prior || prior.kind !== edit.kind || prior.binding.handle !== binding.handle ||
+          prior.binding.serverId !== binding.serverId || prior.binding.epoch !== binding.epoch ||
+          JSON.stringify(prior.tweetIds) !== JSON.stringify(tweetIds)) throw new Error('OPERATION_CONFLICT');
+      this.checkSelection(account, prior.cursor, tweetIds);
+      // 選択順に依存せず、同時刻の投稿は元の行順に戻す。再利用済みの位置は上書きしない。
+      const restorePosition = db.prepare(`
+        UPDATE posts SET rowid = ? WHERE account = ? AND tweet = ?
+          AND NOT EXISTS (SELECT 1 FROM posts WHERE rowid = ?)
+      `);
+      for (const old of prior.before.sort((a, b) => (a.position ?? 0) - (b.position ?? 0))) {
+        if (old.deleted) {
+          // 再保存は新しい世代。削除前の端末が持つ版は再利用しない。
+          storePost(db, account, old.deleted, folders);
+          if (old.position !== undefined) {
+            restorePosition.run(old.position, account, old.tweetId, old.position);
+          }
+        } else {
+          const current = readPost(db, account, old.tweetId);
+          if (!current) throw new Error('STALE_POST');
+          const { archived, archivedAt, ...active } = current;
+          storePost(db, account, { ...active, ...old }, folders);
+        }
+      }
+      return receipt;
+    }
+
+    if (base === null) throw new Error('INVALID_REQUEST');
+    this.checkSelection(account, base, tweetIds);
+    const before: NonNullable<BulkReceipt['bulk']>['before'] = [];
+    const now = Date.now();
+    const include = withAncestorResolver(folders);
+    const exclude = withoutDescendantsResolver(edit.kind === 'bulkClassify' ? edit.remove : [], folders);
+    if (edit.kind === 'bulkClassify') {
+      const known = new Set(folders.map(f => f.id));
+      if ([...edit.add, ...edit.remove].some(id => id !== INBOX_ID && !known.has(id))) {
+        throw new Error('UNKNOWN_FOLDER');
+      }
+    }
+    // 未分類が存在しない場合は最初の書き込みで一度だけ作る。
+    let available = folders;
+    for (const tweetId of tweetIds) {
+      const post = readPost(db, account, tweetId);
+      if (!post) throw new Error('STALE_POST');
+      const { folderIds, archived, archivedAt, ...active } = post;
+      if (edit.kind === 'bulkDelete') {
+        if (!!archived !== edit.archived) throw new Error('STALE_POST');
+        const row = db.prepare('SELECT rowid AS n FROM posts WHERE account = ? AND tweet = ?').get(account, tweetId)!;
+        before.push({ tweetId, folderIds, deleted: post, position: Number(row.n) });
+        deletePost(db, account, tweetId);
+        continue;
+      }
+      let next: Bookmark;
+      if (edit.kind === 'bulkClassify') {
+        if (archived) throw new Error('STALE_POST');
+        const ids = edit.add.includes(INBOX_ID) ? [INBOX_ID] : include([...exclude(folderIds), ...edit.add]);
+        if (ids.length === folderIds.length && ids.every(id => folderIds.includes(id))) continue;
+        next = { ...active, folderIds: ids };
+      } else {
+        if (!!archived === edit.archived) continue;
+        next = edit.archived ? { ...active, archived: true, archivedAt: now, folderIds: [] }
+          : { ...active, folderIds: [INBOX_ID] };
+      }
+      before.push({ tweetId, folderIds, archived, archivedAt });
+      storePost(db, account, next, available);
+      if (next.folderIds.includes(INBOX_ID) && !available.some(f => f.id === INBOX_ID)) {
+        available = readFolders(db, account);
+      }
+    }
+    return { ...receipt, bulk: { binding, kind: edit.kind, tweetIds, cursor: cursorOf(db, account), before } };
+  }
+
   /** 同じ操作 ID は同じ要求に限って確定済みの結果を返す。 */
   apply(
     account: string,
     operation: string,
     command: Operation,
-    binding?: { handle: string; serverId: string; epoch: string },
-  ): Bookmark | Folder {
+    binding?: Binding,
+  ): Bookmark | Folder | BulkReceipt {
     checkId(account);
     checkId(operation);
     const db = this.db;
@@ -371,23 +482,25 @@ export class SqliteLibrary {
         return JSON.parse(String(prior.result));
       }
       // null は新規限定。省略できるのは同一プロセス内で最新状態に適用するときだけ。
-      if (command.kind !== 'create' && command.kind !== 'folder' && command.base !== undefined) {
+      if (command.kind !== 'bulk' && command.kind !== 'create' &&
+          command.kind !== 'folder' && command.base !== undefined) {
         const current = this.version(account, command.input.tweetId);
         if (current?.generation !== command.base?.generation || current?.revision !== command.base?.revision) {
           throw new Error('STALE_POST');
         }
       }
       db.prepare('INSERT INTO accounts VALUES (?) ON CONFLICT DO NOTHING').run(account);
-      let result: Bookmark | Folder;
-      if (command.kind === 'create') result = create(db, account, command.input);
+      let result: Bookmark | Folder | BulkReceipt;
+      if (command.kind === 'bulk') {
+        if (!binding) throw new Error('INVALID_REQUEST');
+        result = this.bulk(account, command, binding);
+      } else if (command.kind === 'create') result = create(db, account, command.input);
       else if (command.kind === 'folder') result = editTree(db, account, command.input.edit, command.base);
       else if (command.kind === 'classify') result = classify(db, account, command.input);
       else if (command.kind === 'delete') {
         const { tweetId } = command.input;
         result = readPost(db, account, tweetId)!;
-        db.prepare('DELETE FROM memberships WHERE account = ? AND tweet = ?').run(account, tweetId);
-        db.prepare('DELETE FROM posts WHERE account = ? AND tweet = ?').run(account, tweetId);
-        recordChange(db, account, 'delete', tweetId);
+        deletePost(db, account, tweetId);
       } else if (command.kind === 'order') {
         const { tweetId, below, belowGeneration, collectedAt } = command.input;
         const upper = readPost(db, account, tweetId)!;

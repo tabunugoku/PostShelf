@@ -1,6 +1,6 @@
 import type { Page } from './session';
 import {
-  browserScope, browserWrites, supportsWrite, type BrowserChange, type FolderEdit,
+  browserScope, browserWrites, supportsWrite, type BrowserChange, type BulkEdit, type FolderEdit,
 } from '../../src/shared/libraryAccess';
 import { leafMemberFolders, MAX_FOLDER_DEPTH } from '../../src/shared/folderRules';
 import { INBOX_ID } from '../../src/shared/libraryModels';
@@ -40,8 +40,10 @@ export type Pending = {
     tweetId?: string; handle?: string; folderIds?: string[]; name?: string; snapshot?: { text: string };
     collectedAt?: number; below?: string; belowGeneration?: string;
     edit?: FolderEdit;
+    tweetIds?: string[]; add?: string[]; remove?: string[]; archived?: boolean; undo?: string;
   };
   base: Post['version'] | number | null;
+  selection?: Identity;
   original?: string[];
   conflict?: boolean;
   deletion?: number;
@@ -62,12 +64,31 @@ export type Change = {
   };
 };
 
+/** 選択した時点の一覧で確定と取消の要求を作る。送信・再送時には作り直さない。 */
+export function bulkChanges(page: Page, ids: string[], edit: BulkEdit) {
+  if (!Number.isSafeInteger(page.cursor) || !ids.length || ids.length > 500 || new Set(ids).size !== ids.length) {
+    throw new Error('400');
+  }
+  const { account, serverId, epoch } = page;
+  const selection = { account, serverId, epoch };
+  const tweetIds = [...ids];
+  const { kind, ...fields } = structuredClone(edit);
+  const add: Pending = {
+    operation: crypto.randomUUID(), kind, selection, input: { tweetIds, ...fields }, base: page.cursor!,
+  };
+  const undo: Pending = {
+    operation: crypto.randomUUID(), kind, selection, input: { tweetIds, undo: add.operation }, base: null,
+  };
+  return { add, undo };
+}
+
 const prefix = 'postshelf:sync:';
 
 /** 保留の理由を最新の同期情報から求める。競合とは別に扱う。 */
 export function holdReason(meta: Pick<Page, 'writes' | 'scopes'>, item: Pending) {
   const scope = browserScope(item.kind);
   if (!scope || scope === 'read' || !meta.scopes.includes(scope)) return 403;
+  if (item.kind === 'bulkDelete' && item.input.undo && !meta.scopes.includes('save')) return 403;
   if (!supportsWrite(meta.writes, item.kind, item.input)) return 409;
 }
 
@@ -191,10 +212,12 @@ function structural(item: Pending) {
 }
 
 function overlaps(prior: Pending, next: Pending) {
-  // 競合済みのフォルダ操作は自動再送しないので、別の保存の位置を進めることはない。
-  if (prior.kind === 'folder' && prior.conflict) return false;
+  // 競合済みの一括・フォルダ操作は自動再送も置換もしない。後続の個別操作を止めない。
+  if (prior.conflict && (prior.kind === 'folder' || prior.input.tweetIds)) return false;
   if (structural(prior) || (structural(next) && !prior.conflict)) return true;
-  if (next.input.tweetId) return prior.input.tweetId === next.input.tweetId;
+  const previous = prior.input.tweetIds ?? (prior.input.tweetId ? [prior.input.tweetId] : []);
+  if (next.input.tweetId) return previous.includes(next.input.tweetId);
+  if (next.input.tweetIds) return next.input.tweetIds.some(id => previous.includes(id));
   const a = prior.input.edit;
   const b = next.input.edit;
   return a?.action === 'edit' && b?.action === 'edit' && a.id === b.id;
@@ -225,7 +248,9 @@ export type Replica = {
 /** 端末内の複数画面を直列化し、再起動後も最後に確定したページから再開する。 */
 export async function synchronize(
   api: Transport,
-  filters: { query: string; folder: string; offset: number; metadataOnly?: boolean; overview?: boolean | Page },
+  filters: {
+    query: string; folder: string; offset: number; metadataOnly?: boolean; archived?: boolean; overview?: boolean | Page;
+  },
   change?: Change,
 ): Promise<Replica> {
   const { account, serverId, epoch } = api.identity;
@@ -271,7 +296,12 @@ export async function synchronize(
           if (pending.some(item => !item.conflict && structural(item))) throw new Error('PENDING');
           const { handle, posts, repair, startedAt } = change.collect;
           if (!meta || meta.handle !== handle || !meta.scopes.includes('save')) throw new Error('403');
-          const queued = new Map(pending.map(item => [item.input.tweetId, item]));
+          const queued = new Map<string, Pending>();
+          for (const item of pending) {
+            if (item.input.tweetId) queued.set(item.input.tweetId, item);
+            if (item.conflict) continue;
+            for (const id of item.input.tweetIds ?? []) queued.set(id, item);
+          }
           for (const { tweetId, snapshot } of posts) {
             const prior = queued.get(tweetId);
             if (!snapshot || !prior || skipped.has(tweetId)) continue;
@@ -286,7 +316,9 @@ export async function synchronize(
             const post = await get(id);
             if (post) saved.set(id, post);
           }
-          const enqueue = (kind: BrowserChange, input: Pending['input'], base: Pending['base']) => {
+          const enqueue = (
+            kind: BrowserChange, input: Pending['input'] & { tweetId: string }, base: Pending['base'],
+          ) => {
             if (!supportsWrite(meta?.writes, kind, input)) throw new Error('409');
             const item: Pending = { operation: crypto.randomUUID(), kind, input, base, automatic: true };
             if (startedAt !== undefined) item.runStartedAt = startedAt;
@@ -339,7 +371,17 @@ export async function synchronize(
           const id = change.add.input.tweetId;
           let item = change.add;
           if (pending.some(prior => overlaps(prior, item))) throw new Error('PENDING');
-          if (item.kind === 'folder' && (!meta || meta.key !== null || meta.incomplete)) throw new Error('409');
+          if (item.kind === 'folder' || item.kind.startsWith('bulk')) {
+            if (!meta || meta.key !== null || meta.incomplete) throw new Error('409');
+          }
+          if (item.kind.startsWith('bulk')) {
+            const target = item.selection;
+            if (!target || target.account !== account || target.serverId !== serverId || target.epoch !== epoch) {
+              throw new Error('409');
+            }
+            if (!meta || !meta.scopes.includes(scope) ||
+                (item.kind === 'bulkDelete' && item.input.undo && !meta.scopes.includes('save'))) throw new Error('403');
+          }
           // 端末が見ていた木で祖先を除く。送信時には移動済みかもしれない。未知の ID は黙って消さない。
           if (item.kind === 'classify' && meta && item.input.folderIds) {
             const folders = meta.folders;
@@ -510,13 +552,16 @@ export async function synchronize(
       const terms = query.normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
       const rows: Post[] = filters.metadataOnly ? [] : await request(read('posts').getAll());
       const posts = rows.filter(post => {
-        if (post.archived || folder && !post.folderIds.includes(folder)) return false;
+        if (!!post.archived !== !!filters.archived || folder && !post.folderIds.includes(folder)) return false;
         if (!terms.length) return true;
         const { text, handle, author, quote } = post.snapshot;
         const haystack = [text, handle, author, quote?.text, quote?.author, quote?.handle]
           .join(' ').normalize('NFKC').toLowerCase();
         return terms.every(term => haystack.includes(term));
-      }).sort((a, b) => b.savedAt - a.savedAt || a.position - b.position);
+      }).sort((a, b) => {
+        if (filters.archived) return (b.archivedAt ?? 0) - (a.archivedAt ?? 0) || a.position - b.position;
+        return b.savedAt - a.savedAt || a.position - b.position;
+      });
       await api.check();
       return { page: { ...meta, posts: posts.slice(offset, offset + 25), more: posts.length > offset + 25 },
         pending, remote, offline, notice, skipped: [...skipped] };

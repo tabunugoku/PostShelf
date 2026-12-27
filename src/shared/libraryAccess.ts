@@ -25,9 +25,22 @@ export type FolderEdit =
   | { action: 'move'; id: string; parentId: string | null; orderedIds: string[] }
   | { action: 'delete'; id: string };
 
+/** 一括分類は解除と追加を一度に行う。未分類への移動は inbox 単独の追加。 */
+export type BulkEdit =
+  | { kind: 'bulkClassify'; add: string[]; remove: string[] }
+  | { kind: 'bulkArchive' | 'bulkDelete'; archived: boolean };
+
+/** 一覧の位置と選択を固定する。取消は元の操作 ID を参照する。 */
+export type BulkCommand = {
+  kind: 'bulk';
+  tweetIds: string[];
+  edit: BulkEdit | { kind: BulkEdit['kind']; undo: string };
+  base: number | null;
+};
+
 // ブラウザ API と MCP は同じ権限名でも公開する操作が異なる。
 const browserScopes = {
-  folder: 'folders',
+  folder: 'folders', bulkClassify: 'classify', bulkArchive: 'archive', bulkDelete: 'delete',
   list: 'read', save: 'save', enrich: 'save', restore: 'save', order: 'save',
   classify: 'classify', create: 'classify', delete: 'delete',
 } as const;
@@ -40,7 +53,8 @@ const legacyOperations: readonly BrowserChange[] = ['save', 'enrich', 'restore',
 
 /** ブラウザ API の書込形式。端末ごとの許可は別に検査する。 */
 export const browserWrites = {
-  version: 1, operations: [...legacyOperations, 'order', 'folder'], snapshot: 2, collection: 1,
+  version: 1, snapshot: 2, collection: 1,
+  operations: [...legacyOperations, 'order', 'folder', 'bulkClassify', 'bulkArchive', 'bulkDelete'],
 } as const;
 
 /** 旧端末からの版なし要求と、現行形式で明示した要求だけを受ける。 */

@@ -2,7 +2,9 @@ import type { Devices } from './devices';
 import { imageReady } from './imageApi.ts';
 import { sanitizeSegments } from '../../src/shared/segments.ts';
 import { isXImageUrl } from '../../src/shared/media.ts';
-import { acceptsWrite, browserScope, browserWrites, type FolderEdit } from '../../src/shared/libraryAccess.ts';
+import {
+  acceptsWrite, browserScope, browserWrites, type BulkCommand, type FolderEdit,
+} from '../../src/shared/libraryAccess.ts';
 import type { SqliteLibrary } from './sqlite';
 
 type Fields = Record<string, unknown>;
@@ -127,10 +129,48 @@ function folderEdit(value: unknown): FolderEdit {
   return { action, name, icon, color, parentId: edit.parentId === null ? null : text(edit.parentId, 128) };
 }
 
+function ids(value: unknown, max: number) {
+  valid(Array.isArray(value) && value.length <= max);
+  const result = value.map(id => text(id, 128));
+  valid(result.length === new Set(result).size);
+  return result;
+}
+
+function bulk(kind: BulkCommand['edit']['kind'], input: unknown, base: unknown): BulkCommand {
+  valid(input && typeof input === 'object');
+  if ('undo' in input) {
+    shape(input, 'tweetIds undo');
+    valid(base === null && typeof input.undo === 'string' && /^[0-9a-f-]{36}$/.test(input.undo));
+  } else {
+    shape(input, kind === 'bulkClassify' ? 'tweetIds add remove' : 'tweetIds archived');
+    valid(typeof base === 'number' && Number.isSafeInteger(base) && base >= 0);
+  }
+  valid('tweetIds' in input);
+  const tweetIds = ids(input.tweetIds, 500);
+  valid(tweetIds.length > 0 && tweetIds.every(id => /^[1-9][0-9]{0,19}$/.test(id)));
+  if ('undo' in input) {
+    return { kind: 'bulk', tweetIds, base: null, edit: { kind, undo: text(input.undo, 36) } };
+  }
+  valid(typeof base === 'number');
+  if (kind === 'bulkClassify') {
+    const add = ids(input.add, 256);
+    const remove = ids(input.remove, 256);
+    valid(add.length + remove.length > 0 && !remove.includes('inbox') &&
+      (!add.includes('inbox') || add.length === 1) && !remove.some(id => add.includes(id)));
+    return { kind: 'bulk', tweetIds, base, edit: { kind, add, remove } };
+  }
+  valid(typeof input.archived === 'boolean');
+  return { kind: 'bulk', tweetIds, base, edit: { kind, archived: input.archived } };
+}
+
 function operation(fields: Fields, extended: boolean) {
   shape(fields, 'account serverId epoch operation kind input base');
   const { kind, input, base } = fields;
   valid(typeof fields.operation === 'string' && /^[0-9a-f-]{36}$/.test(fields.operation));
+  if (kind === 'bulkClassify' || kind === 'bulkArchive' || kind === 'bulkDelete') {
+    valid(extended);
+    return bulk(kind, input, base);
+  }
   if (kind === 'folder') {
     shape(input, 'edit');
     valid(extended && typeof base === 'number' && Number.isSafeInteger(base) && base >= 0);
@@ -236,6 +276,12 @@ export function libraryRequest(
         delete fields.durable;
       }
       const command = operation(fields, extended);
+      if (command.kind === 'bulk') {
+        valid(durable);
+        if (action === 'bulkDelete' && 'undo' in command.edit && !scopes.split(',').includes('save')) {
+          return { status: 403 };
+        }
+      }
       if (scope === 'save' && (fields.input as Fields).handle !== handle) return { status: 403 };
       const binding = { handle, serverId: text(fields.serverId, 128), epoch: text(fields.epoch, 128) };
       // 再登録後も同じ UUID の再送は一度だけ確定する。旧形式の再送は従来の名前空間で扱う。

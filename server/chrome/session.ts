@@ -450,7 +450,10 @@ export function connection(session: Session) {
     savedIds: () => cached({ identity, endpoint, check }, posts => posts.getAllKeys()),
     saved: (tweetId: string): Promise<Page['posts'][number] | undefined> =>
       cached({ identity, endpoint, check }, posts => posts.get(tweetId)),
-    sync(filters: { query: string; folder: string; offset: number; overview?: boolean | Page }, change?: Change) {
+    sync(
+      filters: { query: string; folder: string; offset: number; archived?: boolean; overview?: boolean | Page },
+      change?: Change,
+    ) {
       return synchronize({
         identity, endpoint, check, granted: initial.scopes,
         changed() {

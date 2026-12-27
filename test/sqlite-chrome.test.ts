@@ -15,7 +15,7 @@ import type { Snapshot } from '../src/shared/libraryModels';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { IDBFactory } from 'fake-indexeddb';
-import { pendingAccounts, pendingCount, synchronize, type Pending, type Change } from '../server/chrome/sync';
+import { bulkChanges, pendingAccounts, pendingCount, synchronize, type Pending, type Change } from '../server/chrome/sync';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { temporaryDatabaseCleanup, withCleanup } from '../server/cleanup.mjs';
 import { maintain } from '../server/src/maintenance';
@@ -747,7 +747,7 @@ function syncClient(storage: IDBFactory, credential = token, adapt = (page: Reco
     rejectNext(status: number) { refused = status; },
     dropResponse() { drop = true; },
     changed,
-    run(change?: Change, overview: boolean | Page = false) {
+    run(change?: Change, overview: boolean | Page = false, archived = false) {
       vi.stubGlobal('indexedDB', storage);
       vi.stubGlobal('navigator', { locks: { request: (_: string, run: () => unknown) => run() } });
       return synchronize({
@@ -755,12 +755,239 @@ function syncClient(storage: IDBFactory, credential = token, adapt = (page: Reco
         pull: (after, key) => send('changes', { after, key }),
         push: ({ operation, kind, input, base }, writeApi) =>
           send('operations', { operation, kind, input, base, durable: true, writeApi }),
-      }, { ...list, overview }, change);
+      }, { ...list, overview, archived }, change);
     },
   };
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+async function bulkSetup() {
+  const account = library.account('a');
+  const root = await account.createFolder({ name: '親' });
+  const child = await account.createFolder({ name: '子', parentId: root.id });
+  const other = await account.createFolder({ name: '別' });
+  const ids = ['100', '200'];
+  for (const tweetId of ids) await post('operations', operation('save', { ...input, tweetId }));
+  const credential = (await register('read,save,classify,archive,delete')).token;
+  const storage = new IDBFactory();
+  const client = syncClient(storage, credential);
+  const page = (await client.run()).page;
+  return { account, page, ids, client, storage, credential, root, child, other };
+}
+
+it('一括追加・親からの移動・解除・未分類と取消が別端末にも反映される', async () => {
+  const { ids, client, page, root, child, other } = await bulkSetup();
+  const classify = (view: Page, add: string[], remove: string[]) =>
+    bulkChanges(view, ids, { kind: 'bulkClassify', add, remove });
+  const first = await client.run(classify(page, [child.id], []));
+  expect(first.pending).toEqual([]);
+  expect(first.page.posts.map(p => p.folderIds)).toEqual(ids.map(() => [child.id, root.id]));
+  const move = classify(first.page, [other.id], [root.id]);
+  const moved = await client.run(move);
+  expect(moved.page.posts.map(p => p.folderIds)).toEqual(ids.map(() => [other.id]));
+  const remove = classify(moved.page, [], [other.id]);
+  const empty = await client.run(remove);
+  expect(empty.page.posts.map(p => p.folderIds)).toEqual(ids.map(() => ['inbox']));
+  await post('operations', operation('save', { ...input, tweetId: '300' }));
+  const restored = await client.run({ add: remove.undo });
+  expect(restored.pending).toEqual([]);
+  const reader = syncClient(new IDBFactory());
+  expect((await reader.run()).page.posts.filter(p => ids.includes(p.tweetId)).map(p => p.folderIds))
+    .toEqual(ids.map(() => [other.id]));
+  const reset = await client.run(classify(restored.page, ['inbox'], []));
+  expect(reset.page.posts.every(p => p.folderIds.join() === 'inbox')).toBe(true);
+  verifyDatabase(db);
+});
+
+it('アーカイブは通常検索から除外し、取消は所属と日時を復元、解除は未分類に戻す', async () => {
+  const { ids, client, page, child } = await bulkSetup();
+  const active = await client.run(bulkChanges(page, ids, { kind: 'bulkClassify', add: [child.id], remove: [] }));
+  const archive = bulkChanges(active.page, ids, { kind: 'bulkArchive', archived: true });
+  const result = await client.run(archive);
+  expect(result.pending).toEqual([]);
+  expect(result.page.posts).toEqual([]);
+  await client.run({ collect: batch(9000, ...ids) });
+  const archived = await client.run(undefined, false, true);
+  expect(archived.page.posts).toHaveLength(2);
+  expect(archived.page.posts.every(p => p.archived && !p.folderIds.length)).toBe(true);
+  expect(new Set(archived.page.posts.map(p => p.archivedAt)).size).toBe(1);
+  const undo = await client.run({ add: archive.undo });
+  expect(undo.page.posts.map(p => p.folderIds)).toEqual(active.page.posts.map(p => p.folderIds));
+  const again = await client.run(bulkChanges(undo.page, ids, { kind: 'bulkArchive', archived: true }));
+  const unarchive = bulkChanges(again.page, ids, { kind: 'bulkArchive', archived: false });
+  const returned = await client.run(unarchive);
+  expect(returned.page.posts.map(p => p.folderIds)).toEqual(ids.map(() => ['inbox']));
+  const reverted = await client.run({ add: unarchive.undo }, false, true);
+  expect(reverted.page.posts).toHaveLength(2);
+  verifyDatabase(db);
+});
+
+it('一括削除と取消は応答を失っても一度だけ確定し、別アカウントを変えない', async () => {
+  const { ids, client, page, storage, credential } = await bulkSetup();
+  await library.account('b').save({ tweetId: '100', snapshot: { ...snapshot, url: '' }, folderIds: [] });
+  const group = bulkChanges(page, ids, { kind: 'bulkDelete', archived: false });
+  client.offline(true);
+  expect((await client.run(group)).pending).toEqual([group.add]);
+  await expect(client.run({ add: group.undo })).rejects.toThrow('PENDING');
+  await expect(client.run({ add: { kind: 'save', operation: randomUUID(), input, base: null } })).rejects.toThrow('PENDING');
+  expect((await client.run({ collect: batch(8000, '100') })).skipped).toEqual(['100']);
+  const restarted = syncClient(storage, credential);
+  restarted.dropResponse();
+  expect((await restarted.run()).pending).toEqual([group.add]);
+  expect((await restarted.run()).page.posts).toEqual([]);
+  expect(restarted.sent[1]).toEqual(restarted.sent[0]);
+  restarted.dropResponse();
+  await restarted.run({ add: group.undo });
+  const restored = await restarted.run();
+  expect(restored.pending).toEqual([]);
+  expect(restarted.sent[3]).toEqual(restarted.sent[2]);
+  for (const before of page.posts) {
+    const after = restored.page.posts.find(p => p.tweetId === before.tweetId)!;
+    expect(after.snapshot).toEqual(before.snapshot);
+    expect(after.savedAt).toBe(before.savedAt);
+    expect(after.version.generation).not.toBe(before.version.generation);
+  }
+  expect(library.version('b', '100')?.revision).toBe(1);
+  verifyDatabase(db);
+});
+
+it('同時刻の投稿を逆順に選択して削除しても、取消後は未選択分を含めて表示順が戻る', async () => {
+  const ids = ['300', '200', '100', '400'];
+  for (const tweetId of ids) await post('operations', operation('save', { ...input, tweetId }));
+  db.exec("UPDATE posts SET data = json_set(data, '$.savedAt', 9000)");
+  const client = syncClient(new IDBFactory(), (await register('read,save,delete')).token);
+  const page = (await client.run()).page;
+  expect(page.posts.map(p => p.tweetId)).toEqual(ids);
+  const group = bulkChanges(page, ['400', '100', '300'], { kind: 'bulkDelete', archived: false });
+  await client.run(group);
+  const restored = await client.run({ add: group.undo });
+  expect(restored.page.posts.map(p => p.tweetId)).toEqual(ids);
+  expect(library.page('a', input.handle, '', '', 0).posts.map(p => p.tweetId)).toEqual(ids);
+  verifyDatabase(db);
+});
+
+it('一括操作の後半で対象が欠けても先行分・履歴・再送記録を残さない', async () => {
+  const { ids, page, client } = await bulkSetup();
+  const group = bulkChanges(page, [...ids, '999'], { kind: 'bulkDelete', archived: false });
+  const rejected = await client.run(group);
+  expect(rejected.pending).toEqual([{ ...group.add, conflict: true }]);
+  expect(rejected.page.posts).toEqual(page.posts);
+  expect(rejected.page.cursor).toBe(page.cursor);
+  expect(db.prepare('SELECT seq FROM operations WHERE operation = ?').get('sync:' + group.add.operation)).toBeUndefined();
+});
+
+it('別端末の分類後は一部も取り消さず、古い一覧からの削除も拒否する', async () => {
+  const { client, ids, page, child, other } = await bulkSetup();
+  const group = bulkChanges(page, ids, { kind: 'bulkClassify', add: [child.id], remove: [] });
+  const changed = (await client.run(group)).page;
+  library.apply('a', randomUUID(), {
+    kind: 'add', input: { tweetId: '200', folderIds: [other.id] }, base: library.version('a', '200')!,
+  });
+  const conflict = await client.run({ add: group.undo });
+  expect(conflict.pending[0].conflict).toBe(true);
+  expect(conflict.page.posts.every(p => p.folderIds.includes(child.id))).toBe(true);
+  expect(conflict.page.posts.find(p => p.tweetId === '200')!.folderIds).toContain(other.id);
+  await client.run({ remove: group.undo.operation });
+  const stale = await client.run(bulkChanges(changed, ids, { kind: 'bulkDelete', archived: false }));
+  expect(stale.pending[0].conflict).toBe(true);
+  expect(stale.page.posts).toEqual(conflict.page.posts);
+});
+
+it('一括競合を残しても個別の分類と取り込みを続けられる', async () => {
+  const { client, page, child, ids } = await bulkSetup();
+  const pending = bulkChanges(page, [...ids, '999'], { kind: 'bulkDelete', archived: false });
+  const conflict = (await client.run(pending)).pending;
+  expect(conflict[0].conflict).toBe(true);
+  const result = await client.run({ add: {
+    kind: 'classify', operation: randomUUID(), base: library.version('a', '100'),
+    input: { tweetId: '100', folderIds: [child.id] },
+  } });
+  expect(result.pending).toEqual(conflict);
+  expect(result.page.posts.find(p => p.tweetId === '100')?.folderIds).toContain(child.id);
+  const collected = await client.run({ collect: batch(9000, '100', '999') });
+  expect(collected.skipped).toEqual([]);
+  expect(collected.pending).toEqual(conflict);
+  expect(collected.page.posts.some(p => p.tweetId === '999')).toBe(true);
+});
+
+it('HTTP 経由で 500 件をまとめて確定・取消し、501 件は全件拒否する', async () => {
+  const account = library.account('a');
+  const ids = Array.from({ length: 500 }, (_, index) => String(1000 + index));
+  for (const tweetId of ids) await account.save({ tweetId, snapshot: { ...snapshot, url: '' }, folderIds: [] });
+  const credential = (await register('read,archive')).token;
+  const page = (await syncClient(new IDBFactory(), credential).run()).page;
+  const edit = { kind: 'bulkArchive', archived: true } as const;
+  const send = async (input: object, base: number | null) => {
+    const request = { ...operation(edit.kind, input, base), durable: true, writeApi: 1 };
+    const response = await post('operations', request, credential);
+    return { operation: request.operation, status: response.status };
+  };
+  const tooMany = [...ids, '999'];
+  expect(() => bulkChanges(page, tooMany, edit)).toThrow('400');
+  expect((await send({ tweetIds: tooMany, archived: true }, page.cursor!)).status).toBe(400);
+  const archived = await send({ tweetIds: ids, archived: true }, page.cursor!);
+  expect(archived.status).toBe(200);
+  expect((await account.posts()).filter(p => p.archived)).toHaveLength(500);
+  expect((await send({ tweetIds: ids, undo: archived.operation }, null)).status).toBe(200);
+  expect((await account.posts()).filter(p => !p.archived)).toHaveLength(500);
+  verifyDatabase(db);
+});
+
+it('元の結果を整理した後は取消を競合として残す', async () => {
+  const { client, page, ids } = await bulkSetup();
+  const group = bulkChanges(page, ids, { kind: 'bulkDelete', archived: false });
+  await client.run(group);
+  db.exec('UPDATE operations SET committed_at = 0');
+  maintain(join(dir, 'library.sqlite'), true);
+  const result = await client.run({ add: group.undo });
+  expect(result.pending).toEqual([{ ...group.undo, conflict: true }]);
+  expect(result.page.posts).toEqual([]);
+});
+
+it('削除後に別端末が復活させた投稿を取消で上書きしない', async () => {
+  const { client, ids, page } = await bulkSetup();
+  const group = bulkChanges(page, ids, { kind: 'bulkDelete', archived: false });
+  await client.run(group);
+  const restore = operation('restore', input, library.deletion('a', '100'));
+  expect((await post('operations', restore)).status).toBe(200);
+  const conflict = await client.run({ add: group.undo });
+  expect(conflict.pending[0].conflict).toBe(true);
+  expect(conflict.page.posts.map(p => p.tweetId)).toEqual(['100']);
+});
+
+it('一括操作と取消で権限・版・操作 ID・選択のすり替えを検査する', async () => {
+  const { page, credential, ids } = await bulkSetup();
+  const data = { tweetIds: ids, archived: false };
+  const request = { ...operation('bulkDelete', data, page.cursor), input: data, durable: true, writeApi: 1 };
+  const send = async (body: object, auth = credential) => (await post('operations', body, auth)).status;
+  expect(await send(request, token)).toBe(403);
+  expect(await send({ ...request, writeApi: undefined })).toBe(400);
+  expect(await send({ ...request, durable: undefined })).toBe(400);
+  expect(await send({ ...request, input: { ...request.input, tweetIds: ['100', '100'] } })).toBe(400);
+  expect(await send({ ...request, input: { ...request.input, tweetIds: [] } })).toBe(400);
+  expect(await send({ ...request, input: { ...request.input, unknown: true } })).toBe(400);
+  expect(await send(request)).toBe(200);
+  expect(await send({ ...request, input: { ...request.input, tweetIds: ['100'] } })).toBe(409);
+  const undo = { ...request, operation: randomUUID(), input: { tweetIds: ids, undo: request.operation }, base: null };
+  expect(await send(undo, (await register('read,delete')).token)).toBe(403);
+  expect(await send({ ...undo, kind: 'bulkArchive' })).toBe(409);
+  expect(await send({ ...undo, input: { ...undo.input, tweetIds: ['100'] } })).toBe(409);
+  expect(await send(undo)).toBe(200);
+});
+
+it('旧版には一括操作を送らず、別の保存先から選択を流用しない', async () => {
+  const { ids, client, storage, credential, page } = await bulkSetup();
+  const edit = { kind: 'bulkArchive', archived: true } as const;
+  const group = bulkChanges(page, ids, edit);
+  await expect(client.run(bulkChanges({ ...page, account: 'b' }, ids, edit))).rejects.toThrow('409');
+  client.offline(true);
+  await client.run(group);
+  const old = syncClient(storage, credential, ({ writes, ...rest }) => rest);
+  expect((await old.run()).pending).toEqual([group.add]);
+  expect(old.sent).toEqual([]);
+  expect((await syncClient(storage, credential).run()).pending).toEqual([]);
+});
 
 const style = { icon: ICONS[0], color: COLORS[0] };
 

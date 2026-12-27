@@ -77,13 +77,22 @@ function Queue({ replica, resolve }: { replica: Replica; resolve: (change: Chang
       const edit = item.input.edit;
       const label = edit && ('name' in edit ? edit.name || t('inboxName') :
         page.folders.find(f => f.id === edit.id)?.name || edit.id);
-      const target = tweetId || name || label;
+      const ids = item.input.tweetIds;
+      const summary = ids && '(' + ids.length + ') ' + ids.slice(0, 3).join(' · ') + (ids.length > 3 ? ' …' : '');
+      const target = tweetId || name || label || summary;
       const retry = post && !post.archived && typeof item.base === 'object' &&
         item.base?.generation === post.version.generation && (item.kind === 'classify' || item.kind === 'delete');
       const restore = (item.kind === 'save' || item.kind === 'restore') && !post && !!item.deletion;
       const undoDelete = t('undo') + ' (' + t('deletePost') + ')';
       return <article key={item.operation}>
         <strong>{item.conflict && t('serverConflict')} {target}</strong>
+        {item.input.tweetIds && <p>
+          {item.input.undo && t('undo') + ' · '}
+          {item.kind === 'bulkClassify' && t('openFolders')}
+          {item.kind === 'bulkDelete' && t('deletePost')}
+          {item.kind === 'bulkArchive' && item.input.undo && t('archiveName')}
+          {item.kind === 'bulkArchive' && !item.input.undo && t(item.input.archived ? 'archivePost' : 'unarchivePost')}
+        </p>}
         {edit && <p>
           {t(({ create: 'newFolder', edit: 'edit', move: 'edit', delete: 'delete' })[edit.action])}
           {edit.action === 'move' && ' → ' + (edit.parentId ? labels([edit.parentId]) : '/')}

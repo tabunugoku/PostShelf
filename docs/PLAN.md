@@ -23,7 +23,8 @@ P06 で管理タブに Server の一覧・件数・更新通知を接続した�
 4D-1 で[画像と履歴の整理](SERVER_DB.md)を追加した。
 6A-1 で[フォルダ管理 API と端末同期](SERVER_SYNC.md)を追加した。管理画面への接続は 6B-1。
 6A-1b で[未送信操作の重複拒否と競合確認](SERVER_SYNC.md)を追加した。
-次は [6A-2](SERVER_ROADMAP.md) で一括操作と取消を扱う。
+6A-2 で[一括操作と取消の API・端末同期](SERVER_SYNC.md)を追加した。
+次は [6B-1](SERVER_ROADMAP.md) で管理画面に統合する。
 [設計と公開条件](POSTSHELF_SERVER.md)を参照。以下の旧版の計画はブラウザ内保存の経緯として残す。
 
 ## v90 アーカイブ
