@@ -1,8 +1,9 @@
 import { mkdtempSync, openAsBlob, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { activate, exportGeneration, preview, stage } from '../server/migration';
+import { copyDatabase } from '../server/src/recovery';
 import { SqliteLibrary } from '../server/src/sqlite';
 import { inspectBackup } from '../src/shared/backup';
 import { queryBookmarks } from '../src/shared/query';
@@ -43,6 +44,31 @@ it('移行前検査で同一投稿の別アカウント保存と未割当を区�
       { handle: 'unknown', posts: 1, memberships: 1 },
     ],
   });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('SQLite 単体の復元先から全アカウントの投稿と所属順を旧版へ戻せる', async ({ onTestFinished }) => {
+  const { dir: parent, file } = await inputFile();
+  onTestFinished(() => rmSync(parent, { recursive: true, force: true }));
+  const { dir, confirmation } = await stage(file, parent);
+  await activate(dir, confirmation);
+  const saved = await copyDatabase('backup', join(dir, 'library.sqlite'), parent);
+  const restored = await copyDatabase('restore', dirname(saved), parent);
+  const output = join(parent, 'standalone.postshelf');
+  const result = await exportGeneration(dirname(restored), output, 'export-db');
+  expect(result).toMatchObject({ images: 0, missing: 3, settings: false });
+  const { data, refs, prefs } = await inspectBackup(await openAsBlob(output));
+  expect(refs.size).toBe(0);
+  expect(prefs).toBeUndefined();
+  installChromeMock();
+  await restorePortableData(data, true);
+  const library = await exportData();
+  expect(library.accounts).toEqual([
+    { id: 'sample_a', handle: 'sample_a', lastSeenAt: 0 },
+    { id: 'sample_b', handle: 'sample_b', lastSeenAt: 0 },
+  ]);
+  expect(library.folders).toEqual(expected.restored.folders);
+  expect(library.bookmarks).toEqual(expected.restored.bookmarks);
   expect(fetch).not.toHaveBeenCalled();
 });
 

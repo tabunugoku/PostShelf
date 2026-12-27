@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { confirmAccount } from '../server/src/accounts';
 import { existsSync, mkdtempSync, openAsBlob, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -67,6 +68,63 @@ async function fixture(mode = '') {
   await zip.finish();
   writeFileSync(file, new Uint8Array(await new Blob(blobs).arrayBuffer()));
 }
+
+it('init した DB から現在のハンドルと保存内容を出力し、固定 ID は移送しない', async () => {
+  execFileSync(process.execPath, ['server/cli.mjs', 'init', parent]);
+  const path = join(parent, 'library.sqlite');
+  const db = new DatabaseSync(path);
+  let id: string;
+  try {
+    id = confirmAccount(db, { kind: 'register', handle: 'sample_old' }).id;
+    confirmAccount(db, { kind: 'link', id, expected: 'sample_old', handle: 'sample_new' });
+    confirmAccount(db, { kind: 'register', handle: 'sample_empty' });
+  } finally {
+    db.close();
+  }
+  const library = new SqliteLibrary(path);
+  try {
+    const account = library.account(id);
+    const folder = await account.createFolder({ name: '星図' });
+    await account.save({
+      tweetId: '10', folderIds: [folder.id],
+      snapshot: {
+        author: '見本', handle: '@sample_star', text: '観測', media: [media], url: 'https://x.com/sample_star/status/10',
+      },
+    });
+  } finally {
+    library.close();
+  }
+  await expect(exportGeneration(parent, file)).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(existsSync(file)).toBe(false);
+  await exportGeneration(parent, file, 'export-db');
+  const { data, missing } = await inspectBackup(await openAsBlob(file));
+  expect(data.accounts.map(a => a.id)).toEqual(['sample_new', 'sample_empty']);
+  expect(data.folders).toMatchObject([{ accountId: 'sample_new', name: '星図' }]);
+  expect(data.bookmarks).toMatchObject([{ accountId: 'sample_new', folderIds: [data.folders[0].id] }]);
+  expect(JSON.stringify(data)).not.toContain(id);
+  expect(missing).toBe(1);
+  await expect(exportGeneration(parent, file, 'export-db')).rejects.toThrow('OUTPUT_EXISTS');
+});
+
+it.each(['source.postshelf', 'mapping.json', 'pending.sqlite'])('移行中の %s が残る場合は DB 単体で出力しない', async name => {
+  new SqliteLibrary(join(parent, 'library.sqlite')).close();
+  writeFileSync(join(parent, name), 'broken');
+  await expect(exportGeneration(parent, file, 'export-db')).rejects.toThrow('MIGRATION_FILES_PRESENT');
+  expect(existsSync(file)).toBe(false);
+});
+
+it('未割当の固定 ID が複数あるときは旧版の未設定に統合しない', async () => {
+  const path = join(parent, 'library.sqlite');
+  new SqliteLibrary(path).close();
+  const db = new DatabaseSync(path);
+  try {
+    db.exec("INSERT INTO accounts VALUES ('first'), ('second')");
+  } finally {
+    db.close();
+  }
+  await expect(exportGeneration(parent, file, 'export-db')).rejects.toThrow('AMBIGUOUS_ACCOUNT');
+  expect(existsSync(file)).toBe(false);
+});
 
 it('確認後に有効化し、追加したフォルダと全アカウントの画像・引用・所属を再出力する', async () => {
   await fixture();

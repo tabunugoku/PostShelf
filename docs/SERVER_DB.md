@@ -68,7 +68,8 @@ node server/db.mjs restore ./backups/postshelf-backup-XXXXXX ./restored
 4. 復元先には `library.sqlite` だけがある。元サーバーを停止し、復元先ディレクトリを DIR として
    `node server/cli.mjs init DIR`、`node server/cli.mjs serve DIR` の順で起動する。
    別の端末画面で[端末の登録コード](SERVER_CLI.md)と必要な [MCP トークン](SERVER_MCP.md)を再発行する。
-   再登録時は復元世代と未送信件数を確認する。移行原本がないため[再出力の制約 R03](SERVER_MIGRATION.md#export-limits)がある。
+   再登録時は復元世代と未送信件数を確認する。ブラウザへ戻すだけなら、起動や再登録の前に
+   [DB 単体の出力](SERVER_MIGRATION.md#export-db)を使える。画像の実体と可搬設定は含まれない。
 
 異常終了後の元 DB に SQLite の回復処理が必要な場合、読み取り専用の退避は失敗することがある。
 付随ファイルを削除せず、所有者が元の書き込み可能な環境で DB を正常に開き直して閉じた後に再試行する。
