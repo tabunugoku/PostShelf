@@ -19,6 +19,7 @@ import { listen } from '../server/src/listener';
 import { SqliteLibrary } from '../server/src/sqlite';
 import { addCollected, listBookmarksOf } from '../src/shared/storage';
 import { installChromeMock } from './chrome-mock';
+import type { Page } from '../server/chrome/session';
 import { seedBookmarks } from './stored-bookmarks';
 
 const origin = 'chrome-extension://' + 'a'.repeat(32);
@@ -403,6 +404,7 @@ it('MCP は不正な Host を拒否し、長さ未定の転送にも上限と旧
 });
 
 function syncClient(storage: IDBFactory, credential = token, adapt = (page: Record<string, unknown>) => page) {
+  const changed = vi.fn();
   const sent: unknown[] = [];
   let offline = false;
   let drop = false;
@@ -436,20 +438,69 @@ function syncClient(storage: IDBFactory, credential = token, adapt = (page: Reco
     expireCursor() { expired = true; },
     rejectNext(status: number) { refused = status; },
     dropResponse() { drop = true; },
-    run(change?: Change) {
+    changed,
+    run(change?: Change, overview: boolean | Page = false) {
       vi.stubGlobal('indexedDB', storage);
       vi.stubGlobal('navigator', { locks: { request: (_: string, run: () => unknown) => run() } });
       return synchronize({
-        identity, endpoint, check: async () => {},
+        identity, endpoint, changed, check: async () => {},
         pull: (after, key) => send('changes', { after, key }),
         push: ({ operation, kind, input, base }, writeApi) =>
           send('operations', { operation, kind, input, base, durable: true, writeApi }),
-      }, list, change);
+      }, { ...list, overview }, change);
     },
   };
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('別画面の保存を通知し、管理タブではページをまたいで全件を読む', async () => {
+  const storage = new IDBFactory();
+  const writer = syncClient(storage);
+  const view = syncClient(storage);
+  for (let n = 101; n <= 126; n++) {
+    await library.account('a').save({ tweetId: String(n), folderIds: [], snapshot: { ...snapshot, url: '' } });
+  }
+  const initial = (await view.run(undefined, true)).page;
+  expect(initial.posts).toHaveLength(26);
+  expect((await view.run(undefined, initial)).page).toBe(initial);
+  await writer.run({ add: { operation: randomUUID(), kind: 'save', input, base: null } });
+  expect(writer.changed).toHaveBeenCalledTimes(1);
+  const { page } = await view.run(undefined, initial);
+  expect(page.posts).toHaveLength(27);
+  expect(page.posts.some(p => p.tweetId === input.tweetId)).toBe(true);
+  await writer.run();
+  expect(writer.changed).toHaveBeenCalledTimes(1);
+});
+
+it('初回同期の途中で切断したら部分件数を出さず、続きから取得する', async () => {
+  const storage = new IDBFactory();
+  for (let n = 101; n <= 126; n++) {
+    await library.account('a').save({ tweetId: String(n), folderIds: [], snapshot: { ...snapshot, url: '' } });
+  }
+  const view = syncClient(storage, token, batch => {
+    if (batch.key) view.offline(true);
+    return batch;
+  });
+  await expect(view.run(undefined, true)).rejects.toThrow('OFFLINE');
+  view.offline(false);
+  expect((await view.run(undefined, true)).page.posts).toHaveLength(26);
+});
+
+it('管理タブの閲覧では保留中の保存を送らず、新しい操作も受け付けない', async () => {
+  const storage = new IDBFactory();
+  const writer = syncClient(storage);
+  const view = syncClient(storage);
+  await writer.run();
+  writer.offline(true);
+  const add: Pending = { operation: randomUUID(), kind: 'save', input, base: null };
+  await writer.run({ add });
+  const result = await view.run(undefined, true);
+  expect(result.page.posts).toHaveLength(0);
+  expect(view.sent).toEqual([]);
+  expect(await pendingCount(endpoint, { ...meta, account: 'a' })).toBe(1);
+  await expect(view.run({ add }, true)).rejects.toThrow('403');
+});
 
 it('初期取得中の更新は次の差分で回収し、異なる世代やアカウントを拒否する', async () => {
   const account = library.account('a');

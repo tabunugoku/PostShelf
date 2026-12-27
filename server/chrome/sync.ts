@@ -68,6 +68,7 @@ export async function cached<T>(
 }
 
 type Transport = {
+  changed?: () => void;
   granted?: string[];
   identity: Identity;
   endpoint: string;
@@ -169,11 +170,13 @@ export type Replica = {
 
 /** 端末内の複数画面を直列化し、再起動後も最後に確定したページから再開する。 */
 export async function synchronize(
-  api: Transport, filters: { query: string; folder: string; offset: number; metadataOnly?: boolean },
+  api: Transport,
+  filters: { query: string; folder: string; offset: number; metadataOnly?: boolean; overview?: boolean | Page },
   change?: Change,
 ): Promise<Replica> {
   const { account, serverId, epoch } = api.identity;
   const name = databaseName(api);
+  if (filters.overview && change) throw new Error('403');
   return navigator.locks.request(name, async () => {
     await api.check();
     const db = await open(name);
@@ -181,6 +184,8 @@ export async function synchronize(
       const read = (store: string) => db.transaction(store).objectStore(store);
       const get = (id: string) => request<Post | undefined>(read('posts').get(id));
       let meta: Meta | undefined = await request(read('state').get('meta'));
+      const previousCursor = meta?.cursor;
+      const previousKey = meta?.key;
       // 同じ固定 ID に権限を狭めて再登録した直後は、旧キャッシュの権限を使わない。
       const allowed = (scopes: string[]) => scopes.filter(scope => !api.granted || api.granted.includes(scope));
       if (meta && meta.api !== 1) throw new Error('409');
@@ -309,7 +314,8 @@ export async function synchronize(
       const acknowledged = new Set<Pending>();
       try {
         await pull();
-        for (const item of [...pending]) {
+        // 管理タブは差分の受信だけを行う。閲覧を送信の契機にしない。
+        for (const item of filters.overview ? [] : [...pending]) {
           if (item.conflict) continue;
           await api.check();
           // 片側更新中は未対応の操作を元の ID のまま保留する。
@@ -373,6 +379,22 @@ export async function synchronize(
       }
       await api.check();
       if (!meta) throw new Error('409');
+      if (meta.cursor !== previousCursor || meta.key !== previousKey) api.changed?.();
+      if (filters.overview) {
+        if (meta.key !== null) throw new Error('409');
+        const last = filters.overview;
+        // 通常のページには overviewCursor がない。全件を取得済みの同じ複製だけを再利用する。
+        if (last !== true && last.overviewCursor === meta.cursor && last.account === account &&
+            last.serverId === serverId && last.epoch === epoch && last.handle === meta.handle) {
+          return { page: last, pending: [], remote: {}, offline };
+        }
+        // 25 件のページをつなぐ間に版が混ざらないよう、同じロック内で一覧と集計の元を一度に読む。
+        const posts: Post[] = await request(read('posts').getAll());
+        posts.sort((a, b) => a.position - b.position);
+        await api.check();
+        const page = { ...meta, posts, more: false, overviewCursor: meta.cursor };
+        return { page, pending: [], remote: {}, offline };
+      }
       const remote: Replica['remote'] = {};
       for (const item of pending) {
         if (item.input.tweetId) remote[item.operation] = await get(item.input.tweetId);

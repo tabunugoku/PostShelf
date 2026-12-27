@@ -11,6 +11,8 @@ import { clearRegistration, readRegistration, saveRegistration } from './registr
 declare const __SERVER_ENDPOINT__: string;
 /** 通常版と保存先を切り替えるベータのみ、端末登録を保持する。 */
 export const beta = typeof __SERVER_ENDPOINT__ !== 'undefined';
+/** 試用版の画面間で共通の製品名。 */
+export const serverName = 'PostShelf Server';
 const loopback = destination(17323);
 /** 接続先を初めて入力するときの既定値。 */
 export const defaultEndpoint = beta ? __SERVER_ENDPOINT__ : loopback;
@@ -47,6 +49,7 @@ export function registrationBinding(device: Session) {
 
 /** 所属の編集時に照合する版を含む一覧。 */
 export type Page = {
+  overviewCursor?: number;
   account: string;
   serverId: string;
   epoch: string;
@@ -370,6 +373,17 @@ async function checkDevice(expected: Session) {
   return saved;
 }
 
+function channel(session: Session) {
+  return new BroadcastChannel('postshelf:changes:' + registrationBinding(session));
+}
+
+/** 同じ登録を使う拡張画面の変更通知だけを受け取る。 */
+export function observeLibrary(session: Session, refresh: () => void) {
+  const updates = channel(session);
+  updates.onmessage = refresh;
+  return () => updates.close();
+}
+
 /** 開いた時点の登録先と同じ場合だけ読み書きする。 */
 export function connection(session: Session) {
   const initial = { ...session };
@@ -402,9 +416,15 @@ export function connection(session: Session) {
     savedIds: () => cached({ identity, endpoint, check }, posts => posts.getAllKeys()),
     saved: (tweetId: string): Promise<Page['posts'][number] | undefined> =>
       cached({ identity, endpoint, check }, posts => posts.get(tweetId)),
-    sync(filters: { query: string; folder: string; offset: number }, change?: Change) {
+    sync(filters: { query: string; folder: string; offset: number; overview?: boolean | Page }, change?: Change) {
       return synchronize({
         identity, endpoint, check, granted: initial.scopes,
+        changed() {
+          if (!beta || filters.overview) return;
+          const updates = channel(initial);
+          updates.postMessage(null);
+          updates.close();
+        },
         pull: (after, key) => send('changes', { ...identity, after, key }),
         push: ({ operation, kind, input, base }, writeApi) =>
           send('operations', { ...identity, durable: true, operation, kind, input, base, writeApi }),

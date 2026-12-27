@@ -4,7 +4,7 @@ import { ancestors, folderDepth, leafMemberFolders } from '../../src/shared/fold
 import { INBOX_ID, type Folder } from '../../src/shared/libraryModels';
 import { getSettings } from '../../src/shared/settings';
 import { t } from '../../src/shared/strings';
-import { beta, connection, current, registrationBinding, type Page } from './session';
+import { beta, connection, current, registrationBinding, serverName, type Page } from './session';
 
 import { holdReason, type Change, type Pending, type Replica } from './sync';
 type Post = Page['posts'][number];
@@ -209,13 +209,13 @@ function Manager() {
   return <main>
     <header>
       <div class="row">
-        <h1>PostShelf Server</h1>
+        <h1>{serverName}</h1>
         <button onClick={() => chrome.runtime.openOptionsPage()}>{t('settings')}</button>
         <button onClick={() => void load()} disabled={busy}>↻</button>
       </div>
       <div class="row">
         {page && <strong>@{page.handle}</strong>}
-        <a href={beta ? 'server.html' : 'manager.html'} target="_blank" rel="noopener">{t('openManager')}</a>
+        <a href="manager.html" target="_blank" rel="noopener">{t('openManager')}</a>
       </div>
     </header>
     <output aria-live="polite">{busy ? '…' : error || notice}</output>

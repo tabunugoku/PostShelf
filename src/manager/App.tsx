@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { JSX } from 'preact';
+import { inboxView, smartFolders } from './smartViews';
 import {
   ancestors,
   canParent,
@@ -124,10 +125,6 @@ export function takeEntryHash(): { inbox?: boolean; triage?: boolean; q?: string
   if (out) history.replaceState(null, '', location.pathname + location.search);
   return out;
 }
-
-/** 「未分類」は保存データにまだ無くても常にスマートビューに出す。アイコンは受け皿らしく inbox に統一する */
-const inboxView = (stored?: Folder): Folder => ({ id: INBOX_ID, name: stored?.name ?? '', icon: 'ti-inbox', order: -1, color: stored?.color });
-const recentView = (): Folder => ({ id: RECENT_ID, name: t('recent7'), icon: 'ti-clock', order: -1 });
 
 /** 一覧に最初に描くポストの数と、末尾に近づいたときに増やす数 (ビューごと。サイドパネルは 30)。調整しやすいように定数にしてある */
 export const PAGE_SIZE: Record<ViewMode, number> = { post: 30, list: 60, grid: 60 };
@@ -572,12 +569,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   const storedInbox = useMemo(() => folders.find((f) => f.id === INBOX_ID), [folders]);
   // 親の再描画のたびに参照が変わると、開いているフォルダ選択の DOM が作り直されるので、保存データが変わるまで使い回す
   const userFolders = useMemo(() => userFoldersOf(folders), [folders]);
-  const smartViews: Folder[] = [
-    folders[0] ?? { id: ALL_FOLDER_ID, name: '', icon: 'ti-bookmarks', order: -1 },
-    inboxView(storedInbox),
-    recentView(),
-    { id: ARCHIVE_ID, name: t('archiveName'), icon: 'ti-archive', order: -1 },
-  ];
+  const smartViews = smartFolders(storedInbox);
   const treeRows = useMemo(() => flattenFolders(userFolders, collapsed), [userFolders, collapsed]);
   const toggleTree = (id:string) => {
     const next = new Set(collapsed); if(next.has(id))next.delete(id);else next.add(id);
