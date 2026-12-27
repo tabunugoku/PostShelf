@@ -37,7 +37,7 @@ const server = [
   ...['accounts.ts', 'destination.mjs', 'devices.ts', 'libraryApi.ts', 'listener.ts', 'mcp.ts',
     'recovery.ts', 'schema.mjs', 'service.mjs', 'sqlite.ts', 'transaction.mjs', 'version.mjs'].map(file => 'server/src/' + file),
   ...sharedLibraryFiles.map(file => 'src/shared/' + file),
-  ...['CLI', 'DB', 'SERVICE', 'CHROME', 'MIGRATION', 'MCP', 'SYNC'].map(name => 'docs/SERVER_' + name + '.md'),
+  ...['CLI', 'DB', 'SERVICE', 'CHROME', 'MIGRATION', 'IMAGES', 'MCP', 'SYNC'].map(name => 'docs/SERVER_' + name + '.md'),
 ];
 await pack('server', [
   { name: 'README.md', data: readFileSync(`docs/releases/v${version}.md`) },

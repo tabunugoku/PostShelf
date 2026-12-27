@@ -36,6 +36,38 @@ function capacity(parent: string, bytes: number) {
   check(stats.bavail * stats.bsize >= BigInt(bytes), 'INSUFFICIENT_SPACE');
 }
 
+/** 画像索引の作成前に、原本の検査と固定 ID・復元世代の照合を行う。 */
+export async function imageInputs(dir: string) {
+  const info = lstatSync(dir);
+  check(info.isDirectory() && (!process.getuid || (info.uid === process.getuid() && !(info.mode & 0o077))));
+  const path = join(dir, active);
+  regular(path);
+  const migrated = [source, 'mapping.json', pending].some(name =>
+    lstatSync(join(dir, name), { throwIfNoEntry: false }));
+  const original = migrated ? await readOriginal(dir) : undefined;
+  const db = new DatabaseSync(path);
+  try {
+    // 索引の公開まで他の書き込みを止める。ライブラリへの変更は行わない。
+    db.exec('BEGIN IMMEDIATE');
+    check(verifyDatabase(db) === 3);
+    const { server_id, epoch } = db.prepare('SELECT server_id, epoch FROM metadata').get()!;
+    if (original) {
+      // 移行時の作成順で照合する。改名後のハンドルで画像を別人に結び付けない。
+      const ids = db.prepare('SELECT id FROM accounts ORDER BY rowid').all();
+      const { receipt, mapping, backup } = original;
+      check(receipt.serverId === server_id && receipt.epoch === epoch, 'GENERATION_CHANGED');
+      const handles = Array.from(accountHandles(backup.data));
+      check(mapping.length === handles.length && new Set(mapping.map(row => row.id)).size === handles.length);
+      check(mapping.every((row, i) => row.handle === handles[i] && row.id === ids[i]?.id));
+    }
+    const posts = db.prepare('SELECT account, tweet, data FROM posts').all();
+    return { original, posts, serverId: String(server_id), epoch: String(epoch), close: () => db.close() };
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
 async function digest(file: string) {
   const hash = createHash('sha256');
   for await (const bytes of createReadStream(file)) hash.update(bytes);

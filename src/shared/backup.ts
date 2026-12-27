@@ -81,7 +81,7 @@ export function prepareImages(data: ExportData) {
 }
 
 function sources(
-  data: ExportData,
+  data: Pick<ExportData, 'accounts' | 'bookmarks'>,
   options: Pick<BackupOptions, 'avatars' | 'media'>,
   stores?: Map<string, { store: ImageStore; size: number }>,
   originals?: Map<string[], string[]>,
@@ -112,6 +112,11 @@ function sources(
     }
   }
   return all;
+}
+
+/** バックアップと同じ規則でプロフィールと投稿の画像キーを列挙する。 */
+export function imageKeys(data: Pick<ExportData, 'accounts' | 'bookmarks'>) {
+  return sources(data, { media: true, avatars: true }).keys();
 }
 
 /** 復元検査と同じ画像キーで、現在も参照されている収録済み画像を選ぶ。 */
