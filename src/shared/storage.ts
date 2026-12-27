@@ -45,6 +45,7 @@ import {
   withoutDescendantsResolver,
 } from './folderTree';
 import { keepFullText, preparePost, withInboxFolder } from './library';
+import { assertLibraryMode, type LibraryMode } from './libraryAccess';
 export { keepFullText } from './library';
 import { isXImageUrl } from './media';
 import { assignOrder, COLLECT_BATCH_SIZE } from './ordering';
@@ -225,7 +226,8 @@ function withStorageLock<T>(fn: () => Promise<T>): Promise<T> {
   if (!locks || globalThis.location?.protocol !== 'chrome-extension:') return fn();
   if (typeof __SERVER_BETA__ !== 'undefined' && __SERVER_BETA__) {
     return locks.request(STORAGE_LOCK, async () => {
-      if ((await chrome.storage.local.get('serverMode')).serverMode !== undefined) throw new Error('409');
+      const { serverMode } = await chrome.storage.local.get<{ serverMode?: LibraryMode }>('serverMode');
+      assertLibraryMode(undefined, serverMode);
       return fn();
     }) as Promise<T>;
   }

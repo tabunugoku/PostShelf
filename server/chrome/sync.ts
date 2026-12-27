@@ -1,4 +1,5 @@
 import type { Page } from './session';
+import { browserScope, type BrowserChange } from '../../src/shared/libraryAccess';
 import { leafMemberFolders } from '../../src/shared/folderRules';
 import { INBOX_ID } from '../../src/shared/libraryModels';
 
@@ -11,7 +12,7 @@ type Batch = Meta & { removed: string[]; posts: Post[]; more: boolean };
 /** 再送のたびに ID や基準版を作り直さない。認証情報は保存しない。 */
 export type Pending = {
   operation: string;
-  kind: 'classify' | 'create' | 'save' | 'delete' | 'enrich' | 'restore';
+  kind: BrowserChange;
   input: { tweetId?: string; folderIds?: string[]; name?: string; snapshot?: { text: string } };
   base: Post['version'] | number | null;
   original?: string[];
@@ -142,7 +143,12 @@ export async function synchronize(
       const get = (id: string) => request<Post | undefined>(read('posts').get(id));
       let meta: Meta | undefined = await request(read('state').get('meta'));
       let pending: Pending[] = await request(read('state').get('pending')) ?? [];
-      const persist = () => commit(db, state => state.put(pending, 'pending'));
+      // 登録の再確認から IDB の確定まで解除・再登録を待たせる。通信中は端末ロックを持たない。
+      const guardedCommit = (changes: Parameters<typeof commit>[1]) => navigator.locks.request('device', async () => {
+        await api.check();
+        await commit(db, changes);
+      });
+      const persist = () => guardedCommit(state => state.put(pending, 'pending'));
       if (change) {
         if (change.collect) {
           const { handle, posts, repair } = change.collect;
@@ -171,7 +177,8 @@ export async function synchronize(
             const existing = await get(id);
             if (existing) item = { ...item, kind: 'enrich', base: existing.version };
           }
-          pending.push(item);
+          // 拒否応答が古くても、呼び出し元の操作に競合や失敗回数を書き戻さない。
+          pending.push(structuredClone(item));
         }
         await persist();
       }
@@ -200,8 +207,7 @@ export async function synchronize(
           }
           const next: Meta = { account, serverId, epoch, handle, cursor, key, scopes, api: version,
             folders: folders ?? meta!.folders };
-          await api.check();
-          await commit(db, (state, posts) => {
+          await guardedCommit((state, posts) => {
             if (!meta) posts.clear();
             for (const post of batch.posts) posts.put(post);
             for (const id of batch.removed) posts.delete(id);
@@ -225,9 +231,8 @@ export async function synchronize(
         for (const item of [...pending]) {
           if (item.conflict) continue;
           await api.check();
-          const scope = item.kind === 'delete' ? 'delete' :
-            ['create', 'classify'].includes(item.kind) ? 'classify' : 'save';
-          if (!meta!.scopes.includes(scope)) {
+          const scope = browserScope(item.kind);
+          if (!scope || scope === 'read' || !meta!.scopes.includes(scope)) {
             item.conflict = true;
             await persist();
             continue;

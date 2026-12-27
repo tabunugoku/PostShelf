@@ -9,7 +9,8 @@ v2.2.2 の[共通試験データと期待値](SERVER_PARITY.md#reference-data)�
 R01 で投稿削除後の画像の再出力を、R02 で全文補完後のカード表示を修正した。
 R03 で[新規 DB・SQLite 復元先からの出力](SERVER_MIGRATION.md#export-db)を追加した。
 P03 で通常版の更新時の回帰試験を追加した。Chrome での上書き更新は実機未確認。
-次は [P04](SERVER_ROADMAP.md) で保存先の共通契約と機能別の認可表を定義する。
+P04 で[保存先と認可の契約](SERVER_SYNC.md)を定義し、切替前の応答の反映を防ぐ試験を追加した。
+次は [P04a](SERVER_ROADMAP.md) で登録単位とアカウントの選択、固定 ID とハンドルの対応を見直す。
 [設計と公開条件](POSTSHELF_SERVER.md)を参照。以下の旧版の計画はブラウザ内保存の経緯として残す。
 
 ## v90 アーカイブ

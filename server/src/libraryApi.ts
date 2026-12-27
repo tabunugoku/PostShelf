@@ -1,4 +1,5 @@
 import type { Devices } from './devices';
+import { browserScope } from '../../src/shared/libraryAccess.ts';
 import type { SqliteLibrary } from './sqlite';
 
 type Fields = Record<string, unknown>;
@@ -100,12 +101,8 @@ export function libraryRequest(
   read: boolean, fields: Fields, sync = false,
 ) {
   const action = read || sync ? 'list' : fields.kind;
-  const permissions = new Map([
-    ['list', 'read'], ['save', 'save'], ['enrich', 'save'], ['restore', 'save'],
-    ['classify', 'classify'], ['create', 'classify'], ['delete', 'delete'],
-  ]);
   if (typeof action !== 'string' || (!read && !sync && action === 'list')) return { status: 400 };
-  const scope = permissions.get(action);
+  const scope = browserScope(action);
   if (!scope) return { status: 400 };
   return devices.browser(credential, endpoint, origin, fields.account, action, scope, grant => {
     const { account, handle, scopes } = grant;

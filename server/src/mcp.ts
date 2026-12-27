@@ -1,4 +1,5 @@
 import { BETA_VERSION } from './version.mjs';
+import { agentScopes } from '../../src/shared/libraryAccess.ts';
 import type { Devices } from './devices.ts';
 import type { SqliteLibrary } from './sqlite.ts';
 import type { Bookmark } from '../../src/shared/libraryModels.ts';
@@ -22,25 +23,25 @@ const edit = {
   revision: { type: 'integer', minimum: 1 },
 };
 const tools = new Map<string, Tool>();
-function tool(name: string, scope: Tool['scope'], description: string, properties: Tool['properties'],
+function tool(name: keyof typeof agentScopes, description: string, properties: Tool['properties'],
   required = Object.keys(properties)) {
-  tools.set(name, { scope, description, properties, required });
+  tools.set(name, { scope: agentScopes[name], description, properties, required });
 }
 
-tool('list_accounts', 'read', 'Return the single authorized account and its totals.', {});
-tool('list_folders', 'read', 'Return folders of the authorized account. inbox means unclassified.', {});
-tool('search_posts', 'read', 'Search saved posts. Default active only. Pass nextOffset as offset to continue.', {
+tool('list_accounts', 'Return the single authorized account and its totals.', {});
+tool('list_folders', 'Return folders of the authorized account. inbox means unclassified.', {});
+tool('search_posts', 'Search saved posts. Default active only. Pass nextOffset as offset to continue.', {
   query: { type: 'string', maxLength: 200 }, folderId, archived: { type: 'boolean' },
   offset: { type: 'integer', minimum: 0 },
 }, []);
-tool('get_post', 'read', 'Read one post and its generation and revision for edits.', { tweetId });
-tool('create_folder', 'classify', 'Create one folder, up to three levels deep.', {
+tool('get_post', 'Read one post and its generation and revision for edits.', { tweetId });
+tool('create_folder', 'Create one folder, up to three levels deep.', {
   operationId, name: { type: 'string', minLength: 1, maxLength: 100 }, parentId: folderId,
 }, ['operationId', 'name']);
-tool('add_to_folders', 'classify', 'Add one saved post to a folder, preserving its other folders.', { ...edit, folderId });
-tool('remove_from_folders', 'classify', 'Remove one post from a folder and its descendants.', { ...edit, folderId });
-tool('archive_posts', 'archive', 'Archive one post and clear its memberships.', edit);
-tool('unarchive_posts', 'archive', 'Return one archived post to the inbox.', edit);
+tool('add_to_folders', 'Add one saved post to a folder, preserving its other folders.', { ...edit, folderId });
+tool('remove_from_folders', 'Remove one post from a folder and its descendants.', { ...edit, folderId });
+tool('archive_posts', 'Archive one post and clear its memberships.', edit);
+tool('unarchive_posts', 'Return one archived post to the inbox.', edit);
 
 function object(value: unknown): value is Fields {
   return !!value && typeof value === 'object' && !Array.isArray(value);

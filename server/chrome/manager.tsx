@@ -4,7 +4,7 @@ import { ancestors, folderDepth, leafMemberFolders } from '../../src/shared/fold
 import { INBOX_ID, type Folder } from '../../src/shared/libraryModels';
 import { getSettings } from '../../src/shared/settings';
 import { t } from '../../src/shared/strings';
-import { beta, connection, current, type Page } from './session';
+import { beta, connection, current, registrationBinding, type Page } from './session';
 
 import type { Change, Pending, Replica } from './sync';
 type Post = Page['posts'][number];
@@ -93,7 +93,7 @@ function Queue({ replica, resolve }: { replica: Replica; resolve: (change: Chang
 function Manager() {
   const [auto, setAuto] = useState(false);
   const [replica, setReplica] = useState<Replica>();
-  const [page, setPage] = useState<Page>();
+  const [page, setPage] = useState<Page & { binding: string }>();
   const [error, setError] = useState('');
   const loading = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -116,7 +116,8 @@ function Manager() {
     try {
       const session = await current();
       if (!session) throw new Error('401');
-      if (write && (session.account !== page?.account || session.serverId !== page.serverId ||
+      const binding = registrationBinding(session);
+      if (write && (binding !== page?.binding || session.account !== page.account || session.serverId !== page.serverId ||
           session.epoch !== page.epoch)) throw new Error('409');
       const client = connection(session);
       const change = await write?.();
@@ -129,7 +130,7 @@ function Manager() {
       if (refreshOnly && document.querySelector('article form, details[open]')) return;
       setFilters(next);
       setReplica(result);
-      setPage(result.page);
+      setPage({ ...result.page, binding });
       setRevision(value => value + 1);
       if (!refreshOnly) setNotice(result.pending.length ? '' : success);
     } catch (err) {
@@ -179,7 +180,7 @@ function Manager() {
     if (!page) return;
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     const opened = tab?.id && await chrome.tabs.sendMessage(tab.id, {
-      type: 'serverDialog', handle: page.handle, binding: JSON.stringify([page.account, page.epoch, page.serverId]),
+      type: 'serverDialog', handle: page.handle, binding: page.binding,
     }).catch(() => false);
     if (opened) window.close();
     else setNotice(t('saveCurrentFail'));

@@ -30,6 +30,80 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const filters = { query: '', folder: '', offset: 0 };
+const batch = {
+  ...identity, account: device.account, api: 1, handle: 'sample_a', cursor: 1, key: null,
+  posts: [], folders: [], removed: [], more: false, scopes: ['read', 'classify'],
+};
+
+async function replaceDevice(change: Partial<typeof device>) {
+  await saveRegistration({ ...device, ...change, expires: Date.now() + 60000 });
+}
+
+it.each([{ token: 'y'.repeat(43) }, { account: 'sample_b' }, { epoch: 'second' }, { serverId: 'another' }])(
+  '一覧の取得中に登録が変わったら応答を返さない（%#）', async change => {
+    const api = await import('../server/chrome/session');
+    local.get.mockResolvedValue({ serverMode: identity });
+    fetch.mockImplementationOnce(async () => {
+      await replaceDevice(change);
+      return Response.json(batch);
+    });
+    await expect(api.connection(device).list('', '', 0)).rejects.toThrow('401');
+  },
+);
+
+it('同じ保存先・同じ件数でも再登録前の確認結果で切り替えられない', async () => {
+  const api = await import('../server/chrome/session');
+  const shown = await api.totals();
+  await replaceDevice({ token: 'y'.repeat(43) });
+  await expect(api.choose(shown)).rejects.toThrow('401');
+  expect(local.set).not.toHaveBeenCalled();
+});
+
+it('送信中に保存先が変わったら旧応答を成功として扱わない', async () => {
+  const api = await import('../server/chrome/session');
+  local.get.mockResolvedValue({ serverMode: identity });
+  fetch.mockImplementationOnce(async () => {
+    local.get.mockResolvedValue({ serverMode: 'pending' });
+    return Response.json({});
+  });
+  await expect(api.connection(device).write('create', { name: '見本' })).rejects.toThrow('409');
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('端末ロック待ちで登録が変わったら取得結果をキャッシュに書かない', async () => {
+  const api = await import('../server/chrome/session');
+  local.get.mockResolvedValue({ serverMode: identity });
+  const client = api.connection(device);
+  fetch.mockResolvedValueOnce(Response.json(batch));
+  const locks = { request: async (name: string, run: () => Promise<void>) => {
+    if (name === 'device' && fetch.mock.calls.length) await replaceDevice({ account: 'sample_b' });
+    return run();
+  } };
+  vi.stubGlobal('navigator', { locks });
+  await expect(client.sync(filters)).rejects.toThrow('401');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await replaceDevice({});
+  fetch.mockClear();
+  fetch.mockRejectedValueOnce(new TypeError('offline'));
+  await expect(client.sync(filters)).rejects.toThrow('OFFLINE');
+});
+
+it.each([403, 500])('再登録後に届いた %i で旧キューの競合や失敗回数を変えない', async status => {
+  const api = await import('../server/chrome/session');
+  local.get.mockResolvedValue({ serverMode: identity });
+  const client = api.connection(device);
+  const add = { kind: 'create', operation: 'sample', input: { name: '見本' }, base: null } as const;
+  fetch.mockResolvedValueOnce(Response.json(batch)).mockImplementationOnce(async () => {
+    await replaceDevice({ token: 'y'.repeat(43) });
+    return new Response(null, { status });
+  });
+  await expect(client.sync(filters, { add })).rejects.toThrow('401');
+  await replaceDevice({});
+  fetch.mockRejectedValueOnce(new TypeError('offline'));
+  expect((await client.sync(filters)).pending).toEqual([add]);
+});
+
 it('照合中の端末は書き込みを送信できない', async () => {
   const { connection } = await import('../server/chrome/session');
   await expect(connection(device).write('create', { name: '見本' })).rejects.toThrow('409');

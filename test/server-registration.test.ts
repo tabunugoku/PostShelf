@@ -38,6 +38,32 @@ async function register() {
   return api;
 }
 
+it('同じ接続先へ再登録しても以前の取り込みと接続を再利用しない', async () => {
+  const api = await register();
+  const first = (await api.current())!;
+  const binding = api.registrationBinding(first);
+  expect(binding).not.toContain(token);
+  expect(api.registrationBinding((await api.current())!)).toBe(binding);
+  await api.disconnect(first);
+  await register();
+  expect(api.registrationBinding((await api.current())!)).not.toBe(binding);
+  local.get.mockResolvedValue({ serverMode: identity });
+  await expect(api.connection(first).list('', '', 0)).rejects.toThrow('401');
+});
+
+it('権限を確認している間に解除された端末からは送信しない', async () => {
+  const api = await register();
+  const client = api.connection((await api.current())!);
+  local.get.mockResolvedValue({ serverMode: identity });
+  permissions.contains.mockImplementationOnce(async () => {
+    await clearRegistration();
+    return true;
+  });
+  fetch.mockClear();
+  await expect(client.write('create', { name: '見本' })).rejects.toThrow('401');
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it('登録時は選んだホストだけを要求し、再起動後にも同じ接続先を使う', async () => {
   await register();
   expect(permissions.request).toHaveBeenCalledWith({ origins: [endpoint + '/*'] });

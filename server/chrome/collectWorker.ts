@@ -1,16 +1,14 @@
 import { type FullTextItem, AUTO_CAP, defaultDeps, FullTextQueue } from '../../src/background/fulltext';
 import { getSettings } from '../../src/shared/settings';
 import { isBookmarksPath } from '../../src/shared/selectors';
-import { connection, current } from './session';
+import { connection, current, registrationBinding } from './session';
 import { capturePost } from './snapshot';
 
 const filters = { query: '', folder: '', offset: 0, metadataOnly: true };
-const key = (device: { account: string; epoch: string; serverId: string }) =>
-  JSON.stringify([device.account, device.epoch, device.serverId]);
 
 async function clientFor(binding: string) {
   const session = await current();
-  if (!session || binding !== key(session)) throw new Error('409');
+  if (!session || binding !== registrationBinding(session)) throw new Error('409');
   return connection(session);
 }
 

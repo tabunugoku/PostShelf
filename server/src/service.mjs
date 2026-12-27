@@ -7,6 +7,9 @@ import { fileURLToPath } from 'node:url';
 
 const source = fileURLToPath(new URL('../', import.meta.url));
 
+/** 常駐サービスの導入先と配布 ZIP に同じ共有モジュールを収める。 */
+export const sharedLibraryFiles = ['library.ts', 'libraryAccess.ts', 'libraryModels.ts', 'folderRules.ts'];
+
 function run(command, args, env = process.env, allowed = []) {
   const result = spawnSync(command, args, { shell: false, encoding: 'utf8', env, windowsHide: true });
   if (result.error) throw result.error;
@@ -191,7 +194,7 @@ export async function service(action, dataDir) {
     mkdirSync(app, { mode: 0o700 });
     const shared = join(runtime, 'src', 'shared');
     mkdirSync(shared, { recursive: true, mode: 0o700 });
-    for (const file of ['library.ts', 'libraryModels.ts', 'folderRules.ts']) {
+    for (const file of sharedLibraryFiles) {
       copyFileSync(join(source, '..', 'src', 'shared', file), join(shared, file));
     }
     for (const file of ['cli.mjs', 'cleanup.mjs']) {

@@ -1,5 +1,6 @@
 import { cached, pendingCount, synchronize, type Change } from './sync';
 import { frozenLibrary } from '../../src/shared/storage';
+import { assertLibraryTarget, type LibraryMode } from '../../src/shared/libraryAccess';
 import { libraryProof } from '../proof';
 import type { Bookmark, Folder } from '../../src/shared/libraryModels';
 import { destination } from '../src/destination.mjs';
@@ -26,6 +27,7 @@ function permissionFor(endpoint: string) {
 }
 
 type Session = {
+  binding?: string;
   endpoint?: string;
   account: string;
   token: string;
@@ -33,6 +35,11 @@ type Session = {
   epoch: string;
   expires?: number;
 };
+
+/** 再登録前の画面や全文取得を区別する。従来の登録は再登録まで旧形式で識別する。 */
+export function registrationBinding(device: Session) {
+  return device.binding ?? JSON.stringify([device.account, device.epoch, device.serverId]);
+}
 
 /** 所属の編集時に照合する版を含む一覧。 */
 export type Page = {
@@ -59,6 +66,8 @@ function nonEmpty(value: unknown): value is string {
 }
 
 function validDevice(saved: Session | null | undefined): saved is Session & { endpoint: string } {
+  if (saved?.binding !== undefined && (typeof saved.binding !== 'string' ||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(saved.binding))) return false;
   if (!saved || !nonEmpty(saved.account) || !nonEmpty(saved.serverId) || !nonEmpty(saved.epoch) ||
       !nonEmpty(saved.token) || !/^[\w-]{43}$/.test(saved.token) || !validExpiry(saved.expires ?? 0) ||
       !nonEmpty(saved.endpoint)) return false;
@@ -81,9 +90,12 @@ async function checkTarget(endpoint: string) {
   if (!selected || (selected !== 'pending' && selected.endpoint !== endpoint)) throw new Error('409');
 }
 
-async function post(endpoint: string, path: 'pair' | 'library' | 'operations' | 'changes', credential: string, body: unknown) {
+async function post(
+  endpoint: string, path: 'pair' | 'library' | 'operations' | 'changes', credential: string, body: unknown,
+  check?: () => Promise<void>,
+) {
   if (!await chrome.permissions.contains(permissionFor(endpoint))) throw new Error('403');
-  const response = await fetch(endpoint + '/v1/' + path, {
+  const start = () => fetch(endpoint + '/v1/' + path, {
     method: 'POST',
     redirect: 'error',
     credentials: 'omit',
@@ -92,6 +104,13 @@ async function post(endpoint: string, path: 'pair' | 'library' | 'operations' | 
     headers: { Authorization: 'Bearer ' + credential, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+  // 権限照会中の再登録も検出する。登録処理自身はすでに device を保持している。
+  // 通常操作は送信開始までを排他し、応答待ちで登録解除を止めない。
+  const pending = check ? await navigator.locks.request('device', async () => {
+    await check();
+    return { response: start() };
+  }) : { response: start() };
+  const response = await pending.response;
   if (!response.ok) {
     const error = new Error(String(response.status));
     if (response.status === 409) {
@@ -131,7 +150,7 @@ export async function pair(name: string, account: string, code: string, input = 
         account, query: '', folder: '', offset: 0,
       });
       if (api !== 1 || !nonEmpty(serverId) || !nonEmpty(epoch)) throw new Error('409');
-      const device = { token, account, serverId, epoch, endpoint };
+      const device = { token, account, serverId, epoch, endpoint, binding: crypto.randomUUID() };
       if (beta) {
         if (!validExpiry(expires)) throw new Error('401');
         const selected = await mode();
@@ -217,36 +236,44 @@ export async function disconnect(expected?: Session) {
   await navigator.locks.request('device', async () => {
     if (beta && expected) {
       const saved = await current();
-      if (saved && saved.token !== expected.token) throw new Error('409');
+      if (saved && !sameDevice(saved, expected)) throw new Error('409');
     }
     await forget();
   });
 }
 
+function sameDevice(saved: Session, expected: Session) {
+  return saved.token === expected.token && saved.binding === expected.binding && saved.account === expected.account &&
+    saved.endpoint === expected.endpoint && saved.serverId === expected.serverId && saved.epoch === expected.epoch;
+}
+
+async function checkDevice(expected: Session) {
+  const saved = await current();
+  if (!saved || !sameDevice(saved, expected)) throw new Error('401');
+  return saved;
+}
+
 /** 開いた時点の登録先と同じ場合だけ読み書きする。 */
 export function connection(session: Session) {
-  const { account, serverId, epoch, token, endpoint = loopback } = session;
+  const initial = { ...session };
+  const { account, serverId, epoch, token, endpoint = loopback } = initial;
+  const target = { account, mode: { endpoint, serverId, epoch } };
   async function check() {
-    const saved = await current();
-    if (!saved || saved.token !== token || saved.account !== account || saved.endpoint !== session.endpoint ||
-        saved.serverId !== serverId || saved.epoch !== epoch) throw new Error('401');
-    if (beta) {
-      const selected = await mode();
-      if (!selected || selected === 'pending' || selected.serverId !== serverId ||
-          selected.epoch !== epoch || selected.endpoint !== endpoint) throw new Error('409');
-    }
+    const saved = await checkDevice(initial);
+    if (beta) assertLibraryTarget(target, { account: saved.account, mode: await mode() });
   }
   const identity = { account, serverId, epoch };
   async function send(path: 'operations' | 'changes', body: unknown) {
     try {
-      return await post(endpoint, path, token, body);
+      return await post(endpoint, path, token, body, check);
     } catch (error) {
       if (error instanceof TypeError || error instanceof DOMException && error.name === 'TimeoutError') {
         throw new Error('OFFLINE');
       }
       if (error instanceof Error && error.message === '401') {
         await navigator.locks.request('device', async () => {
-          if ((await current())?.token === token) await forget();
+          const saved = await current();
+          if (saved && sameDevice(saved, initial)) await forget();
         });
       }
       throw error;
@@ -266,7 +293,11 @@ export function connection(session: Session) {
     },
     async list(query: string, folder: string, offset: number): Promise<Page> {
       await check();
-      const page = await post(endpoint, 'library', token, { account, query, folder, offset });
+      const page = await post(endpoint, 'library', token, { account, query, folder, offset }, check);
+      await check();
+      if (page.account !== undefined && page.account !== account) throw new Error('409');
+      if (page.posts?.some((post: Bookmark) => post.accountId !== account) ||
+          page.folders?.some((folder: Folder) => folder.accountId !== account)) throw new Error('409');
       if (page.serverId !== serverId || page.epoch !== epoch || page.api !== 1) throw new Error('409');
       return { ...page, account };
     },
@@ -274,23 +305,25 @@ export function connection(session: Session) {
       const fields = { account, serverId, epoch, operation: crypto.randomUUID(), kind, input, base };
       await check();
       try {
-        await post(endpoint, 'operations', token, fields);
+        await post(endpoint, 'operations', token, fields, check);
       } catch (error) {
         // 応答の消失時だけ同じ要求を一度再送する。認可や版の拒否は再送しない。
         if (!(error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError'))) throw error;
         await check();
-        await post(endpoint, 'operations', token, fields);
+        await post(endpoint, 'operations', token, fields, check);
       }
+      await check();
     },
   };
 }
 
-type Mode = 'pending' | { serverId: string; epoch: string; endpoint: string };
-
 /** 保存先だけはブラウザ終了後も残し、資格情報が消えてもローカル保存に戻さない。 */
 export async function mode() {
-  return (await chrome.storage.local.get<{ serverMode?: Mode }>('serverMode')).serverMode;
+  return (await chrome.storage.local.get<{ serverMode?: LibraryMode }>('serverMode')).serverMode;
 }
+
+// 件数が同じでも再登録後は再照合する。画面の表示データに資格情報を含めない。
+const confirmations = new WeakMap<object, Session>();
 
 /** 登録先を読み取り、確定時にも同じアカウントの件数を再確認する。 */
 export async function totals() {
@@ -298,16 +331,19 @@ export async function totals() {
   if (!device) throw new Error('401');
   const { account, token, serverId, epoch, endpoint = loopback } = device;
   const result = await post(endpoint, 'library', token, { account, totals: true });
+  await checkDevice(device);
   if (result.api !== 1 || result.serverId !== serverId || result.epoch !== epoch ||
       !/^[a-z0-9_]{1,15}$/.test(result.handle) ||
       ![result.posts, result.archived, result.folders].every(n => Number.isSafeInteger(n) && n >= 0)) {
     throw new Error('409');
   }
   const { handle, posts, archived, folders } = result;
-  return {
+  const summary = {
     endpoint, serverId, epoch, account, handle: String(handle),
     posts: Number(posts), archived: Number(archived), folders: Number(folders),
   };
+  confirmations.set(summary, device);
+  return summary;
 }
 
 /** 照合に使うのはローカルの記録だけ。別のアカウントの件数や識別子は送信しない。 */
@@ -337,6 +373,9 @@ export async function choose(expected?: Awaited<ReturnType<typeof totals>>, proo
   await navigator.locks.request('device', async () => {
     if (await mode() !== 'pending') throw new Error('409');
     if (expected) {
+      const device = confirmations.get(expected);
+      if (!device) throw new Error('409');
+      await checkDevice(device);
       const local = await comparison(expected);
       if (!join && (!local.matches || local.proof !== proof)) throw new Error('409');
       const result = await totals();

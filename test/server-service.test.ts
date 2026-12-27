@@ -51,6 +51,8 @@ it('常駐用の一式をコピーし、再登録で上書きしない', async (
     expect(readFileSync(join(runtime, 'server', file))).toEqual(readFileSync(join('server', file)));
   }
   expect(existsSync(join(runtime, 'server', 'src', 'service.mjs'))).toBe(true);
+  const access = join('src', 'shared', 'libraryAccess.ts');
+  expect(readFileSync(join(runtime, access))).toEqual(readFileSync(access));
   await expect(service('install', data)).rejects.toThrow(/EEXIST/);
 });
 
