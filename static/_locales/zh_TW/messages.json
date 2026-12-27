@@ -1,4 +1,19 @@
 {
+  "serverBatchLimit": {
+    "message": "每次最多選取 500 則貼文。"
+  },
+  "serverWaitUndo": {
+    "message": "同步完成後才能復原。"
+  },
+  "serverRetained": {
+    "message": "刪除後，內文會保留在操作記錄與備份中，直到清理。"
+  },
+  "serverNeedUpdate": {
+    "message": "請更新擴充功能和伺服器，再重新同步。"
+  },
+  "serverNeedGrant": {
+    "message": "請使用所需權限重新註冊，再重新同步。"
+  },
   "serverPending": {
     "message": "待傳送的操作"
   },

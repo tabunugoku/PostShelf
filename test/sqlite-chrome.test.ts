@@ -15,6 +15,7 @@ import type { Snapshot } from '../src/shared/libraryModels';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { IDBFactory } from 'fake-indexeddb';
+import { managerBackend } from '../server/chrome/managerBackend';
 import { bulkChanges, pendingAccounts, pendingCount, synchronize, type Pending, type Change } from '../server/chrome/sync';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { temporaryDatabaseCleanup, withCleanup } from '../server/cleanup.mjs';
@@ -747,7 +748,7 @@ function syncClient(storage: IDBFactory, credential = token, adapt = (page: Reco
     rejectNext(status: number) { refused = status; },
     dropResponse() { drop = true; },
     changed,
-    run(change?: Change, overview: boolean | Page = false, archived = false) {
+    run(change?: Change, overview: boolean | Page = false, archived = false, manager?: true | Page) {
       vi.stubGlobal('indexedDB', storage);
       vi.stubGlobal('navigator', { locks: { request: (_: string, run: () => unknown) => run() } });
       return synchronize({
@@ -755,12 +756,79 @@ function syncClient(storage: IDBFactory, credential = token, adapt = (page: Reco
         pull: (after, key) => send('changes', { after, key }),
         push: ({ operation, kind, input, base }, writeApi) =>
           send('operations', { operation, kind, input, base, durable: true, writeApi }),
-      }, { ...list, overview, archived }, change);
+      }, { ...list, overview, archived, manager }, change);
     },
   };
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+function managerClient(client: ReturnType<typeof syncClient>, page: Page) {
+  return managerBackend(page, async add => {
+    const result = await client.run({ add }, false, false, page);
+    if (result.pending.some(item => item.operation === add.operation)) throw new Error('PENDING');
+    return result;
+  });
+}
+
+it('管理タブで作成した直後の分類、アーカイブ、取消を別画面でも読める', async () => {
+  const { storage, ids } = await bulkSetup();
+  const client = syncClient(storage, (await register('read,save,classify,archive,delete,folders')).token);
+  const open = async () => managerClient(client, (await client.run(undefined, false, false, true)).page);
+  const initial = await open();
+  const created = await initial.createFolder({ name: '試験' });
+  await initial.changeBookmarkFolders(ids, [created.id], ['inbox']);
+  const classified = await open();
+  expect(await classified.folderDeletionImpact(created.id)).toEqual({ folders: 1, posts: 2 });
+  const before = await classified.setArchived(ids, true);
+  const archived = await open();
+  expect(archived.posts.every(p => p.archived)).toBe(true);
+  await archived.restoreBookmarks(before);
+  expect((await open()).posts.map(p => p.folderIds)).toEqual(ids.map(() => [created.id]));
+  await (await open()).deleteFolder(created.id);
+  expect((await open()).posts.map(p => p.folderIds)).toEqual(ids.map(() => ['inbox']));
+});
+
+it('管理タブの古い木からは子だけを送り、別タブの親変更を巻き戻さない', async () => {
+  const { page, client, root, child, other, ids, storage } = await bulkSetup();
+  const manager = managerClient(client, page);
+  const writer = syncClient(storage, (await register('read,classify,folders')).token);
+  await managerClient(writer, page).reorderFolders([root.id, other.id, child.id], { id: child.id, parentId: other.id });
+  await expect(manager.addToFolders(ids, [root.id, child.id])).rejects.toThrow('PENDING');
+  const replica = await client.run(undefined, false, false, true);
+  expect(replica.pending[0]).toMatchObject({ conflict: true, input: { add: [child.id] }, base: page.cursor });
+  expect(replica.page.posts.every(p => p.folderIds.includes('inbox'))).toBe(true);
+});
+
+it('オフライン削除を別画面で再送し、再起動後に管理タブから取り消す', async () => {
+  const { page, client, ids, credential, storage } = await bulkSetup();
+  client.offline(true);
+  await expect(managerClient(client, page).deleteBookmarks(ids)).rejects.toThrow('PENDING');
+  const waiting = await client.run(undefined, false, false, true);
+  expect(waiting.resumed).toEqual([]);
+  expect(waiting.pending).toHaveLength(1);
+  await syncClient(storage, credential).run();
+  const next = syncClient(storage, credential);
+  const confirmed = await next.run(undefined, false, false, true);
+  expect(confirmed.page.posts).toHaveLength(0);
+  expect(confirmed.resumed).toHaveLength(1);
+  expect(confirmed.resumed![0].input.undo).toBe(waiting.pending[0].operation);
+  const restored = await next.run({ add: confirmed.resumed![0] }, false, false, true);
+  expect(restored.page.posts.map(p => p.tweetId)).toEqual(ids);
+  expect(restored.resumed).toEqual([]);
+});
+
+it('管理タブで別端末の変更後に古い選択を削除すると競合として残す', async () => {
+  const { page, client, ids, credential } = await bulkSetup();
+  const manager = managerClient(client, page);
+  const other = syncClient(new IDBFactory(), credential);
+  await other.run();
+  await managerClient(other, page).setArchived([ids[0]], true);
+  await expect(manager.deleteBookmarks(ids, false)).rejects.toThrow('PENDING');
+  const replica = await client.run(undefined, false, false, true);
+  expect(replica.pending[0]).toMatchObject({ conflict: true, kind: 'bulkDelete', base: page.cursor });
+  expect(replica.page.posts).toHaveLength(2);
+});
 
 async function bulkSetup() {
   const account = library.account('a');

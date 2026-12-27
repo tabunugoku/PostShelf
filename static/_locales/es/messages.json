@@ -1,4 +1,19 @@
 {
+  "serverBatchLimit": {
+    "message": "Selecciona hasta 500 publicaciones a la vez."
+  },
+  "serverWaitUndo": {
+    "message": "Podrás deshacer al terminar la sincronización."
+  },
+  "serverRetained": {
+    "message": "El texto eliminado se conserva en los registros de operaciones y las copias de seguridad hasta su limpieza."
+  },
+  "serverNeedUpdate": {
+    "message": "Actualiza la extensión y el servidor y vuelve a sincronizar."
+  },
+  "serverNeedGrant": {
+    "message": "Vuelve a registrarte con los permisos necesarios y sincroniza de nuevo."
+  },
   "serverPending": {
     "message": "Cambios pendientes"
   },

@@ -1,4 +1,19 @@
 {
+  "serverBatchLimit": {
+    "message": "Selecione até 500 posts por vez."
+  },
+  "serverWaitUndo": {
+    "message": "Você pode desfazer após a sincronização."
+  },
+  "serverRetained": {
+    "message": "O texto excluído permanece nos registros de operações e nos backups até a limpeza."
+  },
+  "serverNeedUpdate": {
+    "message": "Atualize a extensão e o servidor e sincronize novamente."
+  },
+  "serverNeedGrant": {
+    "message": "Registre-se novamente com as permissões necessárias e sincronize de novo."
+  },
   "serverPending": {
     "message": "Alterações pendentes"
   },

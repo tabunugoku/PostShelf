@@ -1,4 +1,19 @@
 {
+  "serverBatchLimit": {
+    "message": "Sélectionnez jusqu’à 500 publications à la fois."
+  },
+  "serverWaitUndo": {
+    "message": "Vous pourrez annuler après la synchronisation."
+  },
+  "serverRetained": {
+    "message": "Le texte supprimé reste dans le journal des opérations et les sauvegardes jusqu’au nettoyage."
+  },
+  "serverNeedUpdate": {
+    "message": "Mettez à jour l’extension et le serveur, puis synchronisez à nouveau."
+  },
+  "serverNeedGrant": {
+    "message": "Réenregistrez l’appareil avec les autorisations requises, puis synchronisez à nouveau."
+  },
   "serverPending": {
     "message": "Modifications en attente"
   },

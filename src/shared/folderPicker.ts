@@ -152,6 +152,7 @@ export function divider(th: PickerTheme): HTMLElement {
 }
 
 export function createFolderPicker(opts: {
+  writer?: Parameters<typeof createFolderMenu>[0]['writer'];
   folders: Folder[];
   selected: Set<string>;
   /** 一括選択用。一部のポストだけが入っている行 (省略時は従来の二状態) */
@@ -321,6 +322,7 @@ export function createFolderPicker(opts: {
   });
 
   const menu = createFolderMenu({
+    writer: opts.writer,
     theme: th,
     bounded,
     existing: () => [inboxOf(folders), ...folders], // 「未分類」(まだ保存されていないときの仮想の行) も同名の判定に含める

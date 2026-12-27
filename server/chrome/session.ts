@@ -451,7 +451,10 @@ export function connection(session: Session) {
     saved: (tweetId: string): Promise<Page['posts'][number] | undefined> =>
       cached({ identity, endpoint, check }, posts => posts.get(tweetId)),
     sync(
-      filters: { query: string; folder: string; offset: number; archived?: boolean; overview?: boolean | Page },
+      filters: {
+        query: string; folder: string; offset: number; archived?: boolean;
+        overview?: boolean | Page; manager?: true | Page;
+      },
       change?: Change,
     ) {
       return synchronize({

@@ -1,4 +1,19 @@
 {
+  "serverBatchLimit": {
+    "message": "每次最多选择 500 条帖子。"
+  },
+  "serverWaitUndo": {
+    "message": "同步完成后才能撤销。"
+  },
+  "serverRetained": {
+    "message": "删除后，正文会保留在操作记录和备份中，直到清理。"
+  },
+  "serverNeedUpdate": {
+    "message": "请更新扩展程序和服务器，然后重新同步。"
+  },
+  "serverNeedGrant": {
+    "message": "请使用所需权限重新注册，然后重新同步。"
+  },
   "serverPending": {
     "message": "待发送的操作"
   },

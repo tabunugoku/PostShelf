@@ -10,8 +10,14 @@ type Props = {
   offline: boolean;
 };
 
-function Picture({ page, post, offline, image, avatar }: Props & { image: string; avatar: boolean }) {
-  const slot = useRef<HTMLSpanElement>(null);
+/** 管理画面でも同じ登録の画像だけを Blob として渡す。 */
+export function Picture({ page, post, offline, image, avatar, inline }: Props & {
+  image: string;
+  avatar: boolean;
+  inline?: { className?: string; alt?: string };
+}) {
+  const slot = useRef<HTMLElement | null>(null);
+  const attach = (node: HTMLElement | null) => { slot.current = node; };
   const [src, setSrc] = useState('');
   useEffect(() => {
     const controller = new AbortController();
@@ -50,8 +56,15 @@ function Picture({ page, post, offline, image, avatar }: Props & { image: string
       setSrc('');
     };
   }, [page.binding, offline, image, post?.version?.generation, post?.version?.revision, post ? 0 : page]);
+  if (inline) return <img
+    ref={attach}
+    class={inline.className}
+    alt={inline.alt ?? ''}
+    src={src || undefined}
+    decoding="async"
+  />;
   const size = avatar ? 28 : 56;
-  return <span ref={slot} style={{ display: 'inline-flex', minWidth: 1, minHeight: 1, verticalAlign: 'middle' }}>
+  return <span ref={attach} style={{ display: 'inline-flex', minWidth: 1, minHeight: 1, verticalAlign: 'middle' }}>
     {src && <img
       src={src}
       alt=""

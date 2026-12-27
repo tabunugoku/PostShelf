@@ -15,13 +15,14 @@ import {
   type CollectCap, type CollectRun, type CollectSpeed,
 } from '../shared/settings';
 
-export function useCollectRun(): CollectRun | null {
+export function useCollectRun(enabled = true): CollectRun | null {
   const [run, setRun] = useState<CollectRun | null>(null);
   useEffect(() => {
+    if (!enabled) return;
     const load = () => void getCollectRun().then(setRun).catch(() => {});
     load();
     return onCollectRunChanged(load);
-  }, []);
+  }, [enabled]);
   return run;
 }
 

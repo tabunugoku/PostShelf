@@ -1,4 +1,19 @@
 {
+  "serverBatchLimit": {
+    "message": "Select up to 500 posts at a time."
+  },
+  "serverWaitUndo": {
+    "message": "You can undo after sync completes."
+  },
+  "serverRetained": {
+    "message": "Deleted text stays in operation records and backups until cleanup."
+  },
+  "serverNeedUpdate": {
+    "message": "Update the extension and server, then sync again."
+  },
+  "serverNeedGrant": {
+    "message": "Register again with the required permissions, then sync again."
+  },
   "serverPending": {
     "message": "Pending changes"
   },

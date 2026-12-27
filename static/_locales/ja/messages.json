@@ -1,4 +1,19 @@
 {
+  "serverBatchLimit": {
+    "message": "一度に選択できるのは500件までです。"
+  },
+  "serverWaitUndo": {
+    "message": "同期が完了するまで取り消せません。"
+  },
+  "serverRetained": {
+    "message": "削除後も本文は整理されるまで操作記録とバックアップに残ります。"
+  },
+  "serverNeedUpdate": {
+    "message": "拡張機能とサーバーを更新して再同期してください。"
+  },
+  "serverNeedGrant": {
+    "message": "必要な権限で再登録して再同期してください。"
+  },
   "serverPending": {
     "message": "未送信の操作"
   },

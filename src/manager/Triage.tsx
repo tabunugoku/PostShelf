@@ -1,10 +1,11 @@
+import { useBackend } from './backend';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { withAncestors, withoutDescendants } from '../shared/folderTree';
 import { FolderTreeList, useFolderTreeState } from './FolderTree';
 import { Icon } from '../shared/Icon';
 import { createFolderMenu } from '../shared/folderCreateMenu';
 import { INBOX_ID, displayName, type Bookmark, type Folder } from '../shared/models';
-import { addToFolders, removeFromFolders, setBookmarkFolders } from '../shared/storage';
+import * as local from '../shared/storage';
 import { getSettings, onSettingsChanged, updateRecentFolders, type Settings } from '../shared/settings';
 import { triageKeyTargets, TRIAGE_KEY_COUNT } from '../shared/triageKeys';
 import { TriageKeyTargets } from './TriageKeyTargets';
@@ -45,6 +46,9 @@ export function Triage(props: {
   onClose: () => void;
 }) {
   const { queue } = props;
+  const backend = useBackend();
+  const library = backend ?? local;
+  const failure = (err: unknown) => backend && err instanceof local.StorageError ? err.message : t('errorStorage');
   const tree = useFolderTreeState();
   const [keySettings,setKeySettings] = useState<Pick<Settings,'triageKeyMode'|'triageKeyFolders'>>({triageKeyMode:'auto'});
   const [keyDialog,setKeyDialog] = useState(false);
@@ -172,7 +176,7 @@ export function Triage(props: {
     const b = cur;
     const has = assignedOf(b.tweetId).includes(folderId);
     try {
-      const changed = await (has ? removeFromFolders : addToFolders)([b.tweetId], [folderId]);
+      const changed = await (has ? library.removeFromFolders : library.addToFolders)([b.tweetId], [folderId]);
       if (Object.keys(changed).length === 0) {
         void props.onChanged();
         return false;
@@ -186,8 +190,8 @@ export function Triage(props: {
       void props.onChanged();
       if (!stay && !has) next();
       return true;
-    } catch {
-      setError(t('errorStorage'));
+    } catch (err) {
+      setError(failure(err));
       return false;
     } finally {
       busy.current = false;
@@ -201,7 +205,7 @@ export function Triage(props: {
       const ids = [...marks];
       const before = savedIds(cur);
       if (ids.length !== before.length || ids.some(id => !before.includes(id))) {
-        const saved = await setBookmarkFolders(cur.tweetId, ids, cur.snapshot, before);
+        const saved = await library.setBookmarkFolders(cur.tweetId, ids, cur.snapshot, before);
         if (saved?.archived) {
           void props.onChanged();
           return;
@@ -214,8 +218,8 @@ export function Triage(props: {
       setError('');
       setMore(false);
       next();
-    } catch {
-      setError(t('errorStorage'));
+    } catch (err) {
+      setError(failure(err));
     } finally {
       busy.current = false;
     }
@@ -413,7 +417,7 @@ export function Triage(props: {
                               const before = assignedOf(cur.tweetId);
                               // 最後のチェックを外して戻る「未分類」は、新しい分類には数えない。
                               const added = ids.filter((id) => id !== INBOX_ID && !before.includes(id));
-                              const saved = await setBookmarkFolders(cur.tweetId, ids, cur.snapshot, before);
+                              const saved = await library.setBookmarkFolders(cur.tweetId, ids, cur.snapshot, before);
                               if (saved?.archived) {
                                 void props.onChanged();
                                 return;
@@ -426,8 +430,8 @@ export function Triage(props: {
                                 setMore(false);
                                 next();
                               }
-                            } catch {
-                              setError(t('errorStorage'));
+                            } catch (err) {
+                              setError(failure(err));
                             } finally {
                               busy.current = false;
                             }
@@ -501,8 +505,15 @@ function NewFolder(props: { existing: Folder[]; onCreated: (f: Folder) => void |
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
   latest.current = props;
+  const writer = useBackend();
   useEffect(() => {
-    const menu = createFolderMenu({ theme: THEME, existing: () => latest.current.existing, onCreated: (f) => latest.current.onCreated(f), onClose: () => latest.current.onClose() });
+    const menu = createFolderMenu({
+      writer,
+      theme: THEME,
+      existing: () => latest.current.existing,
+      onCreated: f => latest.current.onCreated(f),
+      onClose: () => latest.current.onClose(),
+    });
     host.current?.replaceChildren(menu.el);
     menu.focus();
   }, []);

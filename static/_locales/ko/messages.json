@@ -1,4 +1,19 @@
 {
+  "serverBatchLimit": {
+    "message": "한 번에 게시물 500개까지 선택하세요."
+  },
+  "serverWaitUndo": {
+    "message": "동기화가 끝나면 실행을 취소할 수 있습니다."
+  },
+  "serverRetained": {
+    "message": "삭제한 본문은 정리할 때까지 작업 기록과 백업에 남습니다."
+  },
+  "serverNeedUpdate": {
+    "message": "확장 프로그램과 서버를 업데이트한 후 다시 동기화하세요."
+  },
+  "serverNeedGrant": {
+    "message": "필요한 권한으로 다시 등록한 후 다시 동기화하세요."
+  },
   "serverPending": {
     "message": "전송 대기 중인 작업"
   },
