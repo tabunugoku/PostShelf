@@ -32,11 +32,137 @@ afterEach(() => {
 async function register() {
   const api = await import('../server/chrome/session');
   fetch.mockResolvedValueOnce(Response.json({ token, expires: Date.now() + 60000 }));
-  fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1 }));
+  fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1, handle: 'sample', scopes: ['read', 'classify'] }));
   await api.pair('sample', 'account', 'code', endpoint + '/');
   permissions.getAll.mockResolvedValue({ origins: [endpoint + '/*'] });
   return api;
 }
+
+async function twoAccounts() {
+  const api = await register();
+  local.get.mockResolvedValue({ serverMode: identity });
+  const first = (await api.current())!;
+  fetch.mockResolvedValueOnce(Response.json({ token: 'b'.repeat(43), expires: Date.now() + 60000 }));
+  fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1, handle: 'sample_b', scopes: ['read'] }));
+  await api.pair('other', 'account_b', 'code', endpoint, undefined, first);
+  const { choices } = await api.registrationOptions();
+  expect(choices.map(choice => choice.account)).toEqual(['account', 'account_b']);
+  expect(JSON.stringify(choices)).not.toContain(token);
+  expect(await api.current()).toEqual(first);
+  return { api, first, second: choices[1] };
+}
+
+it('A→B→A と選び直しても古い編集を拒否し、選択した登録の権限だけを使う', async () => {
+  const { api, first, second } = await twoAccounts();
+  fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1, handle: 'sample_b', scopes: ['read'] }));
+  await api.selectRegistration(second.binding, first);
+  vi.resetModules();
+  const reopened = await import('../server/chrome/session');
+  const next = (await reopened.current())!;
+  expect(next.account).toBe('account_b');
+  fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1, handle: 'sample_b', scopes: ['read'] }));
+  expect((await reopened.connection(next).list('', '', 0)).scopes).toEqual(['read']);
+  const request = fetch.mock.calls.at(-1)![1]!;
+  expect(request.headers).toMatchObject({ Authorization: 'Bearer ' + 'b'.repeat(43) });
+  expect(JSON.parse(String(request.body)).account).toBe('account_b');
+  await expect(api.disconnect(first)).rejects.toThrow('409');
+  fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1, handle: 'sample', scopes: ['read', 'classify'] }));
+  await reopened.selectRegistration(api.registrationBinding(first), next);
+  expect((await api.current())?.account).toBe('account');
+  await expect(api.connection(first).write('create', { name: '見本' })).rejects.toThrow('401');
+});
+
+it('選択中の登録を解除しても他方に自動で切り替えず、最後の解除で権限を返す', async () => {
+  const { api, first, second } = await twoAccounts();
+  await api.disconnect(first);
+  expect(await api.current()).toBeUndefined();
+  expect((await api.registrationOptions()).choices).toEqual([second]);
+  expect(permissions.remove).not.toHaveBeenCalled();
+  fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1, handle: 'sample_b', scopes: ['read'] }));
+  await api.selectRegistration(second.binding);
+  await api.disconnect(await api.current());
+  expect(await readRegistration()).toBeUndefined();
+  expect(permissions.remove).toHaveBeenCalledWith({ origins: [endpoint + '/*'] });
+});
+
+it.each([{ epoch: 'next' }, { serverId: 'other' }, { handle: 'sample' }, { handle: 'unknown' }])(
+  '追加先が異なるか対応を確認できなければ元の登録とホスト権限を保つ %o', async change => {
+    const api = await register();
+    local.get.mockResolvedValue({ serverMode: identity });
+    const first = (await api.current())!;
+    fetch.mockResolvedValueOnce(Response.json({ token: 'b'.repeat(43), expires: Date.now() + 60000 }));
+    fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1, handle: 'sample_b', scopes: ['read'], ...change }));
+    await expect(api.pair('other', 'account_b', 'code', endpoint, undefined, first)).rejects.toThrow('409');
+    expect(await api.current()).toEqual(first);
+    expect(permissions.remove).not.toHaveBeenCalled();
+  },
+);
+
+it('失効・改名した登録を選択せず、解除しても選択中の登録は変えない', async () => {
+  const { api, first, second } = await twoAccounts();
+  fetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  await expect(api.selectRegistration(second.binding, first)).rejects.toThrow('401');
+  fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1, handle: 'sample_renamed', scopes: ['read'] }));
+  await expect(api.selectRegistration(second.binding, first)).rejects.toThrow('409');
+  await api.forgetInactive(second.binding);
+  expect(await api.current()).toEqual(first);
+  expect((await api.registrationOptions()).choices).toHaveLength(1);
+  expect(permissions.remove).not.toHaveBeenCalled();
+});
+
+it('旧形式の登録を別の登録と併用する前にハンドルを登録先で照合する', async () => {
+  const api = await register();
+  local.get.mockResolvedValue({ serverMode: identity });
+  const legacy = { ...identity, account: 'account', token, expires: Date.now() + 60000 };
+  await saveRegistration(legacy);
+  fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1, handle: 'sample', scopes: ['read'] }));
+  fetch.mockResolvedValueOnce(Response.json({ token: 'b'.repeat(43), expires: Date.now() + 60000 }));
+  fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1, handle: 'sample_b', scopes: ['read'] }));
+  await api.pair('other', 'account_b', 'code', endpoint, undefined, legacy);
+  expect((await api.registrationOptions()).choices.map(choice => choice.handle)).toEqual(['sample', 'sample_b']);
+});
+
+it('破損して同じ固定 ID が重なった登録は選択せず、設定画面で解除できる', async () => {
+  const api = await register();
+  const device = await api.current();
+  await saveRegistration({ version: 2, selected: 'account', devices: [device, device] });
+  expect(await api.current()).toBeUndefined();
+  expect((await api.registrationOptions()).choices).toEqual([]);
+  expect(await readRegistration()).toBeUndefined();
+});
+
+it('読み取り専用で再登録した直後のオフライン表示や未送信操作に以前の分類権限を使わない', async () => {
+  const api = await register();
+  local.get.mockResolvedValue({ serverMode: identity });
+  const first = (await api.current())!;
+  const filters = { query: '', folder: '', offset: 0 };
+  fetch.mockResolvedValueOnce(Response.json({
+    ...identity, api: 1, handle: 'sample', account: 'account', scopes: ['read', 'classify'],
+    cursor: 1, key: null, more: false, posts: [], folders: [], removed: [],
+  }));
+  await api.connection(first).sync(filters);
+  await api.disconnect(first);
+  fetch.mockResolvedValueOnce(Response.json({ token: 'y'.repeat(43), expires: Date.now() + 60000 }));
+  fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1, handle: 'sample', scopes: ['read'] }));
+  await api.pair('sample', 'account', 'code', endpoint);
+  const client = api.connection((await api.current())!);
+  fetch.mockRejectedValue(new TypeError('offline'));
+  const add = { kind: 'create', operation: 'example', base: null, input: { name: '見本' } } as const;
+  await expect(client.sync(filters, { add })).rejects.toThrow('403');
+  const replica = await client.sync(filters);
+  expect(replica.offline).toBe(true);
+  expect(replica.page.scopes).toEqual(['read']);
+  expect(replica.pending).toEqual([]);
+});
+
+it('選択中の登録が失効しても別の登録は解除しない', async () => {
+  const { api, first, second } = await twoAccounts();
+  fetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  await expect(api.connection(first).sync({ query: '', folder: '', offset: 0 })).rejects.toThrow('401');
+  expect(await api.current()).toBeUndefined();
+  expect((await api.registrationOptions()).choices).toEqual([second]);
+  expect(permissions.remove).not.toHaveBeenCalled();
+});
 
 it('同じ接続先へ再登録しても以前の取り込みと接続を再利用しない', async () => {
   const api = await register();
@@ -72,9 +198,9 @@ it('登録時は選んだホストだけを要求し、再起動後にも同じ�
   vi.resetModules();
   const api = await import('../server/chrome/session');
   local.get.mockResolvedValue({ serverMode: identity });
-  const saved = await api.registrationForOptions();
+  const saved = (await api.registrationOptions()).active;
   expect(saved).toMatchObject({ ...identity, token });
-  fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1 }));
+  fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1, handle: 'sample', scopes: ['read', 'classify'] }));
   await api.connection(saved!).list('', '', 0);
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
     endpoint + '/v1/pair', endpoint + '/v1/library', endpoint + '/v1/library',
@@ -116,7 +242,7 @@ it('期限切れのトークンを送らずオプションで権限を解除す�
   const now = vi.spyOn(Date, 'now').mockReturnValue(saved!.expires!);
   try {
     await expect(api.connection(saved!).list('', '', 0)).rejects.toThrow('401');
-    expect(await api.registrationForOptions()).toBeUndefined();
+    expect((await api.registrationOptions()).active).toBeUndefined();
     expect(permissions.remove).toHaveBeenCalledOnce();
   } finally {
     now.mockRestore();
@@ -127,7 +253,7 @@ it('期限切れのトークンを送らずオプションで権限を解除す�
 it('ホスト権限を失った端末は再登録できる状態にする', async () => {
   const api = await register();
   permissions.contains.mockResolvedValue(false);
-  expect(await api.registrationForOptions()).toBeUndefined();
+  expect((await api.registrationOptions()).active).toBeUndefined();
   expect(await api.current()).toBeUndefined();
 });
 
@@ -148,7 +274,7 @@ it('登録情報がなくても旧版の一時登録とサーバー権限だけ�
   permissions.getAll.mockResolvedValue({
     origins: [...origins, 'https://x.com/*', 'https://twitter.com/*', 'https://pbs.twimg.com/*'],
   });
-  expect(await api.registrationForOptions()).toBeUndefined();
+  expect((await api.registrationOptions()).active).toBeUndefined();
   expect(session.remove).toHaveBeenCalledWith('device');
   expect(permissions.remove).toHaveBeenCalledWith({ origins });
 });
@@ -157,7 +283,7 @@ it('復号できないレコードも解除時に残さない', async () => {
   const api = await register();
   const decrypt = vi.spyOn(crypto.subtle, 'decrypt').mockRejectedValue(new Error('invalid'));
   try {
-    expect(await api.registrationForOptions()).toBeUndefined();
+    expect((await api.registrationOptions()).active).toBeUndefined();
   } finally {
     decrypt.mockRestore();
   }
@@ -171,7 +297,7 @@ it.each([{ endpoint: 'https://example.com' }, { epoch: 2 }, { serverId: {} }, { 
     const api = await register();
     await saveRegistration({ ...await api.current(), ...invalid });
     expect(await api.current()).toBeUndefined();
-    expect(await api.registrationForOptions()).toBeUndefined();
+    expect((await api.registrationOptions()).active).toBeUndefined();
     expect(await readRegistration()).toBeUndefined();
   },
 );
@@ -211,9 +337,9 @@ it('ホストの時計が2分進んでも90日登録を保持し、発行され�
   const api = await import('../server/chrome/session');
   const expires = Date.now() + 90 * 86400000 + 120000;
   fetch.mockResolvedValueOnce(Response.json({ token, expires }));
-  fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1 }));
+  fetch.mockResolvedValueOnce(Response.json({ ...identity, api: 1, handle: 'sample', scopes: ['read', 'classify'] }));
   await api.pair('sample', 'account', 'code', endpoint);
-  expect(await api.registrationForOptions()).toMatchObject({ expires });
+  expect((await api.registrationOptions()).active).toMatchObject({ expires });
 });
 
 it.each(['missing', 'corrupt'])('表示後に登録が壊れても解除できる %s', async state => {
@@ -234,7 +360,7 @@ it('包括権限の削除後に個別権限が残っていなければ接続済�
     permissions.getAll.mockResolvedValue({ origins: [] });
     return true;
   });
-  expect(await api.registrationForOptions()).toBeUndefined();
+  expect((await api.registrationOptions()).active).toBeUndefined();
   expect(await api.current()).toBeUndefined();
 });
 
@@ -266,13 +392,13 @@ it('権限要求中に別タブで設定を開いても登録完了まで権限�
     queue = result.catch(() => {});
     return result;
   } } });
-  let options: ReturnType<typeof api.registrationForOptions> | undefined;
+  let options: ReturnType<typeof api.registrationOptions> | undefined;
   permissions.request.mockImplementation(async () => {
     permissions.getAll.mockResolvedValue({ origins: [endpoint + '/*'] });
-    options = api.registrationForOptions();
+    options = api.registrationOptions();
     return true;
   });
   await register();
-  expect(await options).toMatchObject({ endpoint });
+  expect(await options).toMatchObject({ active: { endpoint } });
   expect(permissions.remove).not.toHaveBeenCalled();
 });

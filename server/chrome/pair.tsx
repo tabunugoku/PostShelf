@@ -2,12 +2,17 @@ import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { t } from '../../src/shared/strings';
 import { Compare, Prepare } from './switch';
-import { beta, mode, current, disconnect, defaultEndpoint, normalizeEndpoint, pair, registrationForOptions } from './session';
+import {
+  beta, mode, current, disconnect, defaultEndpoint, normalizeEndpoint, pair, registrationOptions,
+  selectRegistration, forgetInactive,
+} from './session';
 
 function Pair() {
   const [target, setTarget] = useState<Awaited<ReturnType<typeof mode>>>();
   const [session, setSession] = useState<Awaited<ReturnType<typeof current>>>();
   const active = !!session;
+  const [choices, setChoices] = useState<Awaited<ReturnType<typeof registrationOptions>>['choices']>([]);
+  const [adding, setAdding] = useState(false);
   const [address, setAddress] = useState(defaultEndpoint);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -28,19 +33,22 @@ function Pair() {
     };
   }, []);
   useEffect(() => {
-    if (!beta || !active) return;
+    if (!beta || !choices.length) return;
     const removed = (permissions: chrome.permissions.Permissions) => {
       if (permissions.origins?.length) setRevision(value => value + 1);
     };
     chrome.permissions.onRemoved.addListener(removed);
     return () => chrome.permissions.onRemoved.removeListener(removed);
-  }, [active]);
+  }, [choices.length]);
   useEffect(() => {
     let disposed = false;
     setLoading(true);
     setFailed(false);
-    void Promise.all([registrationForOptions(), beta ? mode() : undefined]).then(([session, selected]) => {
+    void Promise.all([registrationOptions(), beta ? mode() : undefined]).then(([options, selected]) => {
       if (disposed) return;
+      const session = options.active;
+      setChoices(options.choices);
+      setAdding(false);
       setTarget(selected);
       setSession(session);
       if (session?.endpoint) setAddress(session.endpoint);
@@ -58,6 +66,19 @@ function Pair() {
       disposed = true;
     };
   }, [revision]);
+  async function changeRegistration(change: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await change();
+      setSubmitError('');
+      setRevision(value => value + 1);
+    } catch (error) {
+      setSubmitError(t('mcpStatusError', String(error)));
+    } finally {
+      setBusy(false);
+    }
+  }
   if (loading) return null;
   if (failed) return <main class="pair">
     <output>{status}</output>
@@ -79,6 +100,37 @@ function Pair() {
       />
     </label> : <label>{t('serverEndpoint')}<code>{address}</code></label>}
     {beta && !target ? (!busy && <Prepare />) : <>
+    {beta && target && target !== 'pending' && choices.length > 0 && <>
+      <h2>{t('accountSwitchLabel')}</h2>
+      {choices.map(choice => {
+        const selected = session?.account === choice.account;
+        const label = (choice.handle ? '@' + choice.handle + ' · ' : '') + choice.account;
+        return <div class="registration" key={choice.account}>
+          <button
+            type="button"
+            aria-pressed={selected}
+            disabled={busy || adding || selected}
+            onClick={() => void changeRegistration(() => selectRegistration(choice.binding, session))}
+          >{label}</button>
+          {!selected && <button
+            type="button"
+            disabled={busy || adding}
+            onClick={() => {
+              if (confirm(t('serverForget') + '\n' + label)) {
+                void changeRegistration(() => forgetInactive(choice.binding));
+              }
+            }}
+          >{t('serverForget')}</button>}
+        </div>;
+      })}
+      <p>{t('accountSwitchNote')}</p>
+      {active && <button
+        type="button"
+        disabled={busy}
+        onClick={() => setAdding(!adding)}
+      >{adding ? t('cancel') : t('add')}</button>}
+    </>}
+    {(active || !choices.length) &&
     <form onSubmit={async event => {
       event.preventDefault();
       if (busy) return;
@@ -86,7 +138,8 @@ function Pair() {
       const data = new FormData(form);
       setBusy(true);
       try {
-        if (active) {
+        if (active && !adding) {
+          if (choices.length > 1 && !confirm(t('serverForget') + '\n' + session.account)) return;
           await disconnect(session);
           setSession(undefined);
         } else {
@@ -95,6 +148,7 @@ function Pair() {
             (before, after, count) => confirm([
               t('serverJoin'), t('serverSwitchInfo'), before + ' → ' + after, t('serverPending') + ' (' + count + ')',
             ].join('\n')),
+            adding ? session : undefined,
           );
           setAddress(endpoint);
           setSession(await current());
@@ -108,7 +162,7 @@ function Pair() {
       }
     }}>
       <fieldset disabled={busy}>
-        {active ? <p>{session?.expires
+        {active && !adding ? <p>{session?.expires
           ? t('serverValidUntil', new Date(session.expires).toLocaleString())
           : t('mcpStatusConnected')}</p> : <>
           {beta && <p>{t('serverRememberInfo')}</p>}
@@ -123,9 +177,10 @@ function Pair() {
             maxlength={43}
           /></label>
         </>}
-        {active ? <button>{beta ? t('serverForget') : '⏏'}</button> : <button class="primary">{t('save')}</button>}
+        {active && !adding ? <button>{beta ? t('serverForget') : '⏏'}</button> :
+          <button class="primary">{t('save')}</button>}
       </fieldset>
-    </form>
+    </form>}
     {target === 'pending' ? <Compare key={revision + String(active)} active={active} /> :
       active && <a href={beta ? 'server.html' : 'manager.html'}>{t('openManager')}</a>}
     </>}

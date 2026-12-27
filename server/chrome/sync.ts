@@ -50,6 +50,7 @@ export async function cached<T>(
 }
 
 type Transport = {
+  granted?: string[];
   identity: Identity;
   endpoint: string;
   check: () => Promise<void>;
@@ -142,6 +143,9 @@ export async function synchronize(
       const read = (store: string) => db.transaction(store).objectStore(store);
       const get = (id: string) => request<Post | undefined>(read('posts').get(id));
       let meta: Meta | undefined = await request(read('state').get('meta'));
+      // 同じ固定 ID に権限を狭めて再登録した直後は、旧キャッシュの権限を使わない。
+      const allowed = (scopes: string[]) => scopes.filter(scope => !api.granted || api.granted.includes(scope));
+      if (meta) meta.scopes = allowed(meta.scopes);
       let pending: Pending[] = await request(read('state').get('pending')) ?? [];
       // 登録の再確認から IDB の確定まで解除・再登録を待たせる。通信中は端末ロックを持たない。
       const guardedCommit = (changes: Parameters<typeof commit>[1]) => navigator.locks.request('device', async () => {
@@ -170,6 +174,8 @@ export async function synchronize(
           pending = pending.filter(item => item.operation !== change.remove);
         }
         if (change.add) {
+          const scope = browserScope(change.add.kind);
+          if (!scope || scope === 'read' || (api.granted && !api.granted.includes(scope))) throw new Error('403');
           const id = change.add.input.tweetId;
           if (id && pending.some(item => item.input.tweetId === id)) throw new Error('PENDING');
           let item = change.add;
@@ -205,7 +211,7 @@ export async function synchronize(
               batch.posts.some(post => post.accountId !== account) || folders?.some(f => f.accountId !== account)) {
             throw new Error('409');
           }
-          const next: Meta = { account, serverId, epoch, handle, cursor, key, scopes, api: version,
+          const next: Meta = { account, serverId, epoch, handle, cursor, key, scopes: allowed(scopes), api: version,
             folders: folders ?? meta!.folders };
           await guardedCommit((state, posts) => {
             if (!meta) posts.clear();

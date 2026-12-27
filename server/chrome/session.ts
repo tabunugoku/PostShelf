@@ -1,6 +1,6 @@
 import { cached, pendingCount, synchronize, type Change } from './sync';
 import { frozenLibrary } from '../../src/shared/storage';
-import { assertLibraryTarget, type LibraryMode } from '../../src/shared/libraryAccess';
+import { assertLibraryMode, assertLibraryTarget, type LibraryMode } from '../../src/shared/libraryAccess';
 import { libraryProof } from '../proof';
 import type { Bookmark, Folder } from '../../src/shared/libraryModels';
 import { destination } from '../src/destination.mjs';
@@ -28,6 +28,8 @@ function permissionFor(endpoint: string) {
 
 type Session = {
   binding?: string;
+  handle?: string;
+  scopes?: string[];
   endpoint?: string;
   account: string;
   token: string;
@@ -66,9 +68,11 @@ function nonEmpty(value: unknown): value is string {
 }
 
 function validDevice(saved: Session | null | undefined): saved is Session & { endpoint: string } {
+  if (saved?.handle !== undefined && !validHandle(saved.handle)) return false;
+  if (saved?.scopes !== undefined && !validScopes(saved.scopes)) return false;
   if (saved?.binding !== undefined && (typeof saved.binding !== 'string' ||
       !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(saved.binding))) return false;
-  if (!saved || !nonEmpty(saved.account) || !nonEmpty(saved.serverId) || !nonEmpty(saved.epoch) ||
+  if (!saved || !nonEmpty(saved.account) || saved.account === 'unknown' || !nonEmpty(saved.serverId) || !nonEmpty(saved.epoch) ||
       !nonEmpty(saved.token) || !/^[\w-]{43}$/.test(saved.token) || !validExpiry(saved.expires ?? 0) ||
       !nonEmpty(saved.endpoint)) return false;
   try {
@@ -78,11 +82,44 @@ function validDevice(saved: Session | null | undefined): saved is Session & { en
   }
 }
 
+function validHandle(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z0-9_]{1,15}$/.test(value) && value !== 'unknown';
+}
+
+function validScopes(value: unknown): value is string[] {
+  return Array.isArray(value) && value.includes('read') && value.every(scope => typeof scope === 'string');
+}
+
+type Device = Session & { endpoint: string };
+
+// 単一登録の旧データも読み込む。期限切れの選択を他の登録で自動的に補わない。
+async function registrations() {
+  const stored = await readRegistration();
+  const multiple = stored?.version === 2 && Array.isArray(stored.devices);
+  const rows: Session[] = multiple ? stored.devices : [stored];
+  const devices = rows.filter(validDevice);
+  const first = devices[0];
+  const ids = new Set(devices.map(device => device.account));
+  const bindings = new Set(devices.map(registrationBinding));
+  if (ids.size !== devices.length || bindings.size !== devices.length ||
+      devices.some(device => device.endpoint !== first.endpoint ||
+        device.serverId !== first.serverId || device.epoch !== first.epoch)) {
+    // 破損した組から任意の一件を選ばない。設定画面で旧形式の破損と同様に解除する。
+    return { devices: [], active: undefined, prune: true };
+  }
+  const selected = multiple ? stored.selected : first?.account;
+  return { devices, active: devices.find(device => device.account === selected), prune: rows.length !== devices.length };
+}
+
+// 選択と全登録を一つの暗号文に収め、途中で終了しても別の登録を選択しない。
+async function saveDevices(devices: Device[], active?: Device) {
+  await saveRegistration({ version: 2, selected: active?.account ?? null, devices });
+}
+
 /** 期限外の登録は再利用しない。従来の単独試験版は一時保存のままにする。 */
 export async function current(): Promise<Session | undefined> {
   if (!beta) return (await chrome.storage.session.get<{ device?: Session }>('device')).device;
-  const saved = await readRegistration();
-  return validDevice(saved) ? saved : undefined;
+  return (await registrations()).active;
 }
 
 async function checkTarget(endpoint: string) {
@@ -122,41 +159,67 @@ async function post(
   return response.json();
 }
 
-/** 管理用の登録画面からだけ呼ぶ。別端末への切り替えには明示的な解除を要求する。 */
+// 旧登録のハンドルは X のタブやキャッシュから推定せず、登録先に確認する。
+async function verifyGrant(device: Device) {
+  const { endpoint, token, account } = device;
+  const page = await post(endpoint, 'library', token, { account, query: '', folder: '', offset: 0 });
+  if (page.api !== 1 || page.serverId !== device.serverId || page.epoch !== device.epoch ||
+      !validHandle(page.handle) || !validScopes(page.scopes) || (device.handle && page.handle !== device.handle) ||
+      !validDevice(device)) throw new Error('409');
+  device.handle = page.handle;
+  device.scopes = page.scopes;
+}
+
+/** 初回の移行が完了してから、同じ保存先の別アカウントだけを追加できる。 */
 export async function pair(name: string, account: string, code: string, input = defaultEndpoint,
   acceptRestore?: (before: string, after: string, count: number) => boolean,
+  additionalTo?: Session,
 ) {
   const endpoint = normalizeEndpoint(input);
   const permission = permissionFor(endpoint);
   // 権限の付与直後に別タブが未登録と判断して解除しないよう、要求から保存まで直列化する。
   await navigator.locks.request('device', async () => {
+    if (!nonEmpty(account) || account === 'unknown') throw new Error('409');
     if (beta) await checkTarget(endpoint);
+    const group = beta ? await registrations() : undefined;
+    if (additionalTo) {
+      if (!group?.active || !sameDevice(group.active, additionalTo) ||
+          group.devices.some(device => device.account === account)) throw new Error('409');
+      assertLibraryMode(group.active, await mode());
+    } else if (group?.devices.length) throw new Error('409');
     if (!await chrome.permissions.request(permission)) throw new Error('403');
-    const existing = await current();
-    if (existing) {
-      if (beta && existing.endpoint !== endpoint) await chrome.permissions.remove(permission);
-      throw new Error('409');
-    }
+    if (!beta && await current()) throw new Error('409');
     let changed = false;
     try {
       if (beta) {
         await checkTarget(endpoint);
-        changed = await cleanupRegistration(endpoint);
+        if (!additionalTo) changed = await cleanupRegistration(endpoint);
+        else if (group?.active && !group.active.handle) await verifyGrant(group.active);
       }
       const { token, expires } = await post(endpoint, 'pair', code, { name, endpoint, account });
       if (typeof token !== 'string' || !/^[\w-]{43}$/.test(token)) throw new Error('401');
       if (beta && !validExpiry(expires)) throw new Error('401');
-      const { serverId, epoch, api } = await post(endpoint, 'library', token, {
+      const { serverId, epoch, api, handle, scopes } = await post(endpoint, 'library', token, {
         account, query: '', folder: '', offset: 0,
       });
       if (api !== 1 || !nonEmpty(serverId) || !nonEmpty(epoch)) throw new Error('409');
-      const device = { token, account, serverId, epoch, endpoint, binding: crypto.randomUUID() };
+      const device = { token, account, serverId, epoch, endpoint, binding: crypto.randomUUID(), handle, scopes };
       if (beta) {
+        if (!validHandle(handle) || !validScopes(scopes)) throw new Error('409');
         if (!validExpiry(expires)) throw new Error('401');
         const selected = await mode();
         if (!selected || (selected !== 'pending' &&
           (selected.serverId !== serverId || selected.endpoint !== endpoint))) {
           throw new Error('409');
+        }
+        if (additionalTo && group?.active) {
+          assertLibraryMode(group.active, selected);
+          assertLibraryMode(group.active, device);
+          if (!validDevice(group.active)) throw new Error('401');
+          if (group.devices.some(saved => saved.handle === handle)) throw new Error('409');
+          await saveDevices([...group.devices, { ...device, expires }], group.active);
+          changed = true;
+          return;
         }
         if (selected !== 'pending' && selected.epoch !== epoch) {
           const count = await pendingCount(endpoint, { serverId, epoch: selected.epoch, account });
@@ -176,7 +239,7 @@ export async function pair(name: string, account: string, code: string, input = 
         await chrome.storage.session.set({ device });
       }
     } catch (error) {
-      await chrome.permissions.remove(permission);
+      if (!additionalTo) await chrome.permissions.remove(permission);
       throw error;
     } finally {
       if (changed) await notifyChange();
@@ -208,6 +271,15 @@ async function cleanupRegistration(keep?: string) {
 
 async function forget() {
   if (beta) {
+    const { devices, active } = await registrations();
+    const remaining = devices.filter(device => device !== active);
+    if (remaining.length) {
+      if (active) {
+        await saveDevices(remaining);
+        await notifyChange();
+      }
+      return;
+    }
     if (await cleanupRegistration()) await notifyChange();
     return;
   }
@@ -215,19 +287,60 @@ async function forget() {
   await chrome.permissions.remove(permissionFor(loopback));
 }
 
-/** オプションを開いた際、期限や権限を失った登録を残さない。 */
-export async function registrationForOptions() {
-  if (!beta) return current();
+/** アカウント一覧には資格情報を載せない。期限切れやホスト権限を失った登録を整理する。 */
+export async function registrationOptions() {
+  const choices = (devices: Device[]) => devices.map(device => ({
+    account: device.account, handle: device.handle, binding: registrationBinding(device),
+  }));
+  if (!beta) return { active: await current(), choices: choices([]) };
   return navigator.locks.request('device', async () => {
-    const saved = await current();
-    if (saved?.endpoint) {
+    const { devices, active, prune } = await registrations();
+    const first = devices[0];
+    if (first) {
       await chrome.storage.session.remove('device');
-      await removeOtherOrigins(saved.endpoint);
+      await removeOtherOrigins(first.endpoint);
       // ワイルドカードだけで許可されていた場合、整理後は個別の権限がない。
-      if (await chrome.permissions.contains(permissionFor(saved.endpoint))) return saved;
+      if (await chrome.permissions.contains(permissionFor(first.endpoint))) {
+        if (prune) {
+          await saveDevices(devices, active);
+          await notifyChange();
+        }
+        return { active, choices: choices(devices) };
+      }
     }
-    await forget();
-    return undefined;
+    if (await cleanupRegistration()) await notifyChange();
+    return { active: undefined, choices: choices([]) };
+  });
+}
+
+/** 登録を選ぶ際にサーバーで対応を再確認する。別アカウントの権限は引き継がない。 */
+export async function selectRegistration(binding: string, expected?: Session) {
+  if (!beta) throw new Error('409');
+  await navigator.locks.request('device', async () => {
+    const { devices, active } = await registrations();
+    if (active ? !expected || !sameDevice(active, expected) : expected) throw new Error('409');
+    const next = devices.find(device => registrationBinding(device) === binding);
+    if (!next || next === active) throw new Error('409');
+    assertLibraryMode(next, await mode());
+    await verifyGrant(next);
+    // A → B → A の後でも、最初の A で開いた画面や取り込みを無効にする。
+    next.binding = crypto.randomUUID();
+    await saveDevices(devices, next);
+    await notifyChange();
+  });
+}
+
+/** 選択できなくなった失効済みの登録も、他の登録を残して個別に解除できる。 */
+export async function forgetInactive(binding: string) {
+  if (!beta) throw new Error('409');
+  await navigator.locks.request('device', async () => {
+    const { devices, active } = await registrations();
+    const target = devices.find(device => registrationBinding(device) === binding);
+    if (!target || target === active) throw new Error('409');
+    const remaining = devices.filter(device => device !== target);
+    if (remaining.length) await saveDevices(remaining, active);
+    else await cleanupRegistration();
+    await notifyChange();
   });
 }
 
@@ -265,7 +378,9 @@ export function connection(session: Session) {
   const identity = { account, serverId, epoch };
   async function send(path: 'operations' | 'changes', body: unknown) {
     try {
-      return await post(endpoint, path, token, body, check);
+      const result = await post(endpoint, path, token, body, check);
+      if (path === 'changes' && initial.handle && result.handle !== initial.handle) throw new Error('409');
+      return result;
     } catch (error) {
       if (error instanceof TypeError || error instanceof DOMException && error.name === 'TimeoutError') {
         throw new Error('OFFLINE');
@@ -285,7 +400,7 @@ export function connection(session: Session) {
       cached({ identity, endpoint, check }, posts => posts.get(tweetId)),
     sync(filters: { query: string; folder: string; offset: number }, change?: Change) {
       return synchronize({
-        identity, endpoint, check,
+        identity, endpoint, check, granted: initial.scopes,
         pull: (after, key) => send('changes', { ...identity, after, key }),
         push: ({ operation, kind, input, base }) =>
           send('operations', { ...identity, durable: true, operation, kind, input, base }),
@@ -295,6 +410,7 @@ export function connection(session: Session) {
       await check();
       const page = await post(endpoint, 'library', token, { account, query, folder, offset }, check);
       await check();
+      if (initial.handle && page.handle !== initial.handle) throw new Error('409');
       if (page.account !== undefined && page.account !== account) throw new Error('409');
       if (page.posts?.some((post: Bookmark) => post.accountId !== account) ||
           page.folders?.some((folder: Folder) => folder.accountId !== account)) throw new Error('409');
@@ -333,7 +449,7 @@ export async function totals() {
   const result = await post(endpoint, 'library', token, { account, totals: true });
   await checkDevice(device);
   if (result.api !== 1 || result.serverId !== serverId || result.epoch !== epoch ||
-      !/^[a-z0-9_]{1,15}$/.test(result.handle) ||
+      !validHandle(result.handle) || (device.handle && device.handle !== result.handle) ||
       ![result.posts, result.archived, result.folders].every(n => Number.isSafeInteger(n) && n >= 0)) {
     throw new Error('409');
   }

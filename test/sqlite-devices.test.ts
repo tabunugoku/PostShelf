@@ -8,6 +8,7 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { beforeEach, it, expect, vi } from 'vitest';
 import { Devices } from '../server/src/devices';
+import { confirmAccount, resolveHandle } from '../server/src/accounts';
 import { destination } from '../server/src/destination.mjs';
 import { listen } from '../server/src/listener';
 import { SCHEMA } from '../server/src/schema.mjs';
@@ -77,6 +78,19 @@ it('別のアカウント・権限・呼び出し元を拒否し、対応解除�
   db.exec('DELETE FROM account_links');
   expect((await check(token)).status).toBe(401);
   expect(() => issue()).toThrow('UNLINKED_ACCOUNT');
+});
+
+it('改名後に元のハンドルを別人が使っても、旧登録と旧コードを引き継げない', async () => {
+  const { token } = await (await pair(issue().code)).json();
+  const unused = issue();
+  confirmAccount(db, { kind: 'link', id: 'a', expected: 'sample_a', handle: 'sample_renamed' });
+  expect(resolveHandle(db, 'sample_a')).toBeUndefined();
+  expect(resolveHandle(db, 'sample_renamed')).toBe('a');
+  const other = confirmAccount(db, { kind: 'register', handle: 'sample_a' });
+  expect(other.id).not.toBe('a');
+  expect((await check(token)).status).toBe(401);
+  expect((await check(token, other.id)).status).toBe(401);
+  expect((await pair(unused.code)).status).toBe(401);
 });
 
 it('登録先、端末名、Origin、サイズ、URL の条件をすべて確認する', async () => {
