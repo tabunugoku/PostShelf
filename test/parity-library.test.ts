@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { activate, exportGeneration, preview, stage } from '../server/migration';
 import { copyDatabase } from '../server/src/recovery';
+import { indexImages } from '../server/images';
 import { SqliteLibrary } from '../server/src/sqlite';
 import { inspectBackup } from '../src/shared/backup';
 import { queryBookmarks } from '../src/shared/query';
@@ -52,6 +53,7 @@ it('SQLite 単体の復元先から全アカウントの投稿と所属順を旧
   onTestFinished(() => rmSync(parent, { recursive: true, force: true }));
   const { dir, confirmation } = await stage(file, parent);
   await activate(dir, confirmation);
+  await indexImages(dir);
   const saved = await copyDatabase('backup', join(dir, 'library.sqlite'), parent);
   const restored = await copyDatabase('restore', dirname(saved), parent);
   const output = join(parent, 'standalone.postshelf');

@@ -3,7 +3,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { confirmAccount } from '../server/src/accounts';
 import { existsSync, mkdirSync, mkdtempSync, openAsBlob, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { readdirSync } from 'node:fs';
+import { copyDatabase } from '../server/src/recovery';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { indexImages } from '../server/images';
 import { imageReady, imageRequest } from '../server/src/imageApi';
@@ -233,7 +235,7 @@ it('投稿と別アカウントの引用で実体を共有し、削除された�
   expect(imageRows(dir)).toMatchObject([{ account: mapping[1].id, hash }]);
 });
 
-it.each(['server', 'cli'])('画像索引の書き込み中に停止しても未確定の削除を巻き戻す（%s）', async route => {
+it.each(['server', 'cli', 'backup'])('画像索引の書き込み中に停止しても未確定の削除を巻き戻す（%s）', async route => {
   const { dir } = await indexedFixture();
   await indexImages(dir);
   const rows = imageRows(dir);
@@ -261,13 +263,22 @@ it.each(['server', 'cli'])('画像索引の書き込み中に停止しても未�
     read.close();
   }
   if (route === 'server') expect(imageReady(join(dir, 'library.sqlite'), meta.server, meta.epoch)).toBe(true);
-  else await indexImages(dir);
+  else if (route === 'backup') {
+    const saved = await copyDatabase('backup', join(dir, 'library.sqlite'), parent);
+    const restored = await copyDatabase('restore', dirname(saved), parent);
+    expect(imageRows(dirname(restored))).toEqual(rows);
+  } else await indexImages(dir);
   expect(imageRows(dir)).toEqual(rows);
 });
 
-it('移行画像を正規化したキーで取得し、原本のキーだけ残った場合も別内容を拒否する', async () => {
-  const { dir, mapping } = await indexedFixture('small');
-  await indexImages(dir);
+it.each(['移行先', '復元先'])('%s で新規登録して正規化したキーで画像を取得し、別内容を拒否する', async route => {
+  const { dir: original, mapping } = await indexedFixture('small');
+  await indexImages(original);
+  let dir = original;
+  if (route === '復元先') {
+    const saved = await copyDatabase('backup', join(original, 'library.sqlite'), parent);
+    dir = dirname(await copyDatabase('restore', dirname(saved), parent));
+  }
   const path = join(dir, 'library.sqlite');
   const library = new SqliteLibrary(path);
   const db = new DatabaseSync(path);
@@ -291,8 +302,11 @@ it('移行画像を正規化したキーで取得し、原本のキーだけ残�
     await imageTransfer(send, target, image)();
     const changed = new Blob([image, 'x']);
     await expect(imageTransfer(send, target, changed)()).rejects.toThrow('409');
-    index.prepare('DELETE FROM refs WHERE account = ?').run(account);
-    await expect(imageTransfer(send, target, changed)()).rejects.toThrow('409');
+    // 移行先では原本のキーだけ残った場合も別内容を拒否する。
+    if (route === '移行先') {
+      index.prepare('DELETE FROM refs WHERE account = ?').run(account);
+      await expect(imageTransfer(send, target, changed)()).rejects.toThrow('409');
+    }
   } finally {
     index.close();
     devices.close();
@@ -334,6 +348,107 @@ it('未収録画像は同じキーでも追加したアカウントだけに結�
   expect(await indexImages(dir, { ...add, account: mapping[1].id })).toMatchObject({
     images: 1, references: 2, addedBytes: 0,
   });
+});
+
+it('退避後に投稿を削除しても別環境で引用と共有画像を一つの新世代に戻せる', async () => {
+  const { dir, mapping } = await indexedFixture('sharedHash');
+  const file = join(dir, 'library.sqlite');
+  await expect(copyDatabase('backup', file, parent)).rejects.toThrow('IMAGE_INDEX_REQUIRED');
+  await indexImages(dir);
+  const rows = imageRows(dir);
+  const hash = await sha256(image);
+  const library = new SqliteLibrary(file);
+  const backup = () => copyDatabase('backup', file, parent).then(dirname);
+  const output = join(parent, 'other');
+  mkdirSync(output);
+  try {
+    const saved = await backup();
+    expect(readdirSync(saved).sort()).toEqual(['images', 'images.json', 'snapshot.sha256', 'snapshot.sqlite']);
+    expect(readdirSync(join(saved, 'images'))).toEqual([hash]);
+    const { id, handle } = mapping[0];
+    const base = library.detail(id, handle, '10').version!;
+    library.apply(id, 'delete-10', { kind: 'delete', input: { tweetId: '10' }, base });
+    const after = await backup();
+    const recent = dirname(await copyDatabase('restore', after, output));
+    expect(imageRows(recent)).toEqual(rows.filter(row => row.account !== id));
+    writeFileSync(join(dir, 'images', hash), 'broken');
+    const restored = await copyDatabase('restore', saved, output);
+    const root = dirname(restored);
+    expect(imageRows(root)).toEqual(rows);
+    expect(await sha256(await openAsBlob(join(root, 'images', hash)))).toBe(hash);
+    const db = new DatabaseSync(restored);
+    try {
+      const meta = db.prepare('SELECT server_id,epoch FROM metadata').get()!;
+      const catalog = JSON.parse(readFileSync(join(saved, 'images.json'), 'utf8'));
+      expect(meta.server_id).toBe(catalog.server);
+      expect(meta.epoch).not.toBe(catalog.epoch);
+      const index = new DatabaseSync(join(root, 'images.sqlite'));
+      try {
+        expect(index.prepare('SELECT * FROM generation').get()).toEqual({ server: meta.server_id, epoch: meta.epoch });
+      } finally {
+        index.close();
+      }
+    } finally {
+      db.close();
+    }
+    await expect(indexImages(root)).resolves.toMatchObject({ references: 2, images: 1 });
+  } finally {
+    library.close();
+  }
+});
+
+it('退避の確定中は別接続の書き込みを止め、完了後に解放する', async () => {
+  const { dir } = await indexedFixture('avatarOnly');
+  await indexImages(dir);
+  const file = join(dir, 'library.sqlite');
+  const writer = new DatabaseSync(file);
+  const counts = { images: 0, missing: null };
+  try {
+    writer.exec('PRAGMA busy_timeout=0');
+    const pending = copyDatabase('backup', file, parent, counts);
+    expect(() => writer.exec('BEGIN IMMEDIATE')).toThrow(/locked/);
+    await pending;
+    writer.exec('BEGIN IMMEDIATE; ROLLBACK');
+    expect(counts.images).toBe(1);
+    expect(counts.missing).toEqual(expect.any(Number));
+  } finally {
+    writer.close();
+  }
+});
+
+it.each(['missing', 'corrupt', 'capacity'])('画像の退避失敗を通知し、明示時だけ DB を救出する（%s）', async cause => {
+  const { dir } = await indexedFixture('avatarOnly');
+  await indexImages(dir);
+  const file = join(dir, 'library.sqlite');
+  const hash = await sha256(image);
+  const object = join(dir, 'images', hash);
+  const before = readdirSync(parent);
+  if (cause === 'missing') rmSync(object);
+  if (cause === 'corrupt') writeFileSync(object, Buffer.alloc(image.size));
+  if (cause === 'capacity') vi.mocked(statfsSync).mockReturnValueOnce({ ...statfsSync(dir, { bigint: true }), bavail: 0n });
+  await expect(copyDatabase('backup', file, parent)).rejects.toThrow(cause === 'capacity' ? 'INSUFFICIENT_SPACE' : hash);
+  expect(readdirSync(parent)).toEqual(before);
+  const saved = dirname(await copyDatabase('backup-db', file, parent));
+  expect(existsSync(join(saved, 'images.json'))).toBe(false);
+  const restored = await copyDatabase('restore', saved, parent);
+  expect(existsSync(restored)).toBe(true);
+});
+
+it.each(['catalog', 'missing', 'corrupt', 'capacity'])('画像付き退避の復元失敗で出力を残さない（%s）', async cause => {
+  const { dir } = await indexedFixture('avatarOnly');
+  await indexImages(dir);
+  const saved = dirname(await copyDatabase('backup', join(dir, 'library.sqlite'), parent));
+  const file = join(saved, 'images', await sha256(image));
+  const before = readdirSync(parent);
+  if (cause === 'catalog') writeFileSync(join(saved, 'images.json'), '{}');
+  if (cause === 'missing') rmSync(file);
+  if (cause === 'corrupt') writeFileSync(file, Buffer.alloc(image.size));
+  if (cause === 'capacity') vi.mocked(statfsSync).mockReturnValueOnce({ ...statfsSync(dir, { bigint: true }), bavail: 0n });
+  const errors = { catalog: 'CHECKSUM_MISMATCH', missing: 'MISSING_IMAGE', corrupt: 'INVALID_IMAGE',
+    capacity: 'INSUFFICIENT_SPACE' };
+  await expect(copyDatabase('restore', saved, parent)).rejects.toThrow(errors[cause as keyof typeof errors]);
+  expect(readdirSync(parent)).toEqual(before);
+  expect(imageRows(dir)).toHaveLength(1);
 });
 
 it('新規実体の容量不足や索引の公開失敗で新しいファイルを残さない', async () => {
@@ -392,10 +507,17 @@ it('移行原本のない新規 DB で画像を追加し、他の復元世代の
   writeFileSync(gif, new Uint8Array(await image.arrayBuffer()));
   const incoming = { account, key: imageKey(media), file: gif, hash: await sha256(image) };
   expect(await indexImages(dir, incoming)).toMatchObject({ references: 1, images: 1 });
+  const saved = dirname(await copyDatabase('backup', path, parent));
+  const target = dirname(await copyDatabase('restore', saved, parent));
+  expect(imageRows(target)).toEqual(imageRows(dir));
+  expect(readdirSync(target).sort()).toEqual(['images', 'images.sqlite', 'library.sqlite']);
+  expect(execFileSync(process.execPath, ['server/cli.mjs', 'init', target], { encoding: 'utf8' })).toContain('endpoint');
+  expect(JSON.parse(execFileSync(process.execPath, ['server/cli.mjs', 'devices', target], { encoding: 'utf8' }))).toEqual([]);
   const other = new DatabaseSync(path);
   other.prepare('UPDATE metadata SET epoch = ?').run(crypto.randomUUID());
   other.close();
   await expect(indexImages(dir)).rejects.toThrow('GENERATION_CHANGED');
+  await expect(copyDatabase('backup', path, parent)).rejects.toThrow('GENERATION_CHANGED');
 });
 
 it('別の処理の作業領域が残っているときは上書きしない', async () => {

@@ -7,12 +7,16 @@ const [mode, source, ...args] = process.argv.slice(2);
 
 async function main() {
   if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('NODE_24_REQUIRED');
-  if (source && ['backup', 'restore', 'migrate'].includes(mode) && args.length === 1 && args[0]) {
+  const report = mode === 'backup' && args.length === 2 && args[1] === '--report';
+  const modes = ['backup', 'backup-db', 'restore', 'migrate'];
+  if (source && modes.includes(mode) && (args.length === 1 || report) && args[0]) {
     const { copyDatabase, migrateDatabase } = await import('./src/recovery.ts');
     if (mode === 'migrate') {
       console.log(await migrateDatabase(source, args[0]) ?? 'ALREADY_CURRENT');
     } else {
-      console.log(await copyDatabase(mode, source, args[0]));
+      const counts = report ? {} : undefined;
+      const path = await copyDatabase(mode, source, args[0], counts);
+      console.log(report ? JSON.stringify({ path, ...counts }) : path);
     }
     return;
   }
@@ -22,7 +26,8 @@ async function main() {
   const link = mode === 'link' && args.length === 4 && args[3] === '--confirm';
   if (!source || !(list || register || link)) {
     throw new Error([
-      'node server/db.mjs backup|migrate <database> <output-directory>',
+      'node server/db.mjs backup <database> <output-directory> [--report]',
+      'node server/db.mjs backup-db|migrate <database> <output-directory>',
       'node server/db.mjs restore <backup-directory> <output-directory>',
       'node server/db.mjs accounts <database>',
       'node server/db.mjs register <database> <handle> --confirm',

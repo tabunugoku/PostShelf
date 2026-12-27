@@ -3,7 +3,8 @@ import {
   chmodSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdtempSync,
   readFileSync, renameSync, rmdirSync, rmSync, writeFileSync,
 } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { captureCatalog, restoreCatalog, saveCatalog, selectLive } from './imageRecovery.ts';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import { temporaryDatabaseCleanup, withCleanup } from '../cleanup.mjs';
@@ -107,56 +108,88 @@ function verifyMemberships(db: DatabaseSync) {
   `).get()) throw new Error('INVALID_MEMBERSHIP');
 }
 
-async function snapshot(input: string, stage: string) {
+async function snapshot(input: string, stage: string, includeImages: boolean) {
   if (!lstatSync(input).isFile()) throw new Error('INVALID_SOURCE');
   const source = new DatabaseSync(input, { readOnly: true });
+  let catalog: ReturnType<typeof captureCatalog>;
   await withCleanup(async () => {
     source.exec('PRAGMA busy_timeout = 3000');
-    checkVersion(source);
-    // WAL に確定済みのページも含め、SQLite 自身に一貫したコピーを作らせる。
-    await backup(source, stage);
+    if (checkVersion(source) === 2 || !includeImages) {
+      // 旧版の移行中は呼び出し側がすでに書き込みを止めている。
+      await backup(source, stage);
+      return;
+    }
+    // 画像 API も library.sqlite の書き込みロックを先に取る。バックアップ自体は別接続で行う。
+    const lock = new DatabaseSync(input);
+    try {
+      lock.exec('PRAGMA busy_timeout = 3000; PRAGMA trusted_schema = OFF; BEGIN IMMEDIATE');
+      await backup(source, stage);
+      catalog = captureCatalog(dirname(input));
+    } finally {
+      lock.close();
+    }
   }, () => source.close());
+  return catalog;
 }
 
 async function copyForRestore(input: string, stage: string) {
   const file = join(input, SNAPSHOT);
   const checksum = join(input, CHECKSUM);
   const info = lstatSync(checksum);
-  if (!info.isFile() || info.size !== 64 || !lstatSync(file).isFile()) throw new Error('INVALID_BACKUP');
+  if (!info.isFile() || info.size > 160 || !lstatSync(file).isFile()) throw new Error('INVALID_BACKUP');
   if (['-wal', '-shm', '-journal'].some((suffix) => existsSync(file + suffix))) {
     throw new Error('BACKUP_IN_USE');
   }
   // 読み取り専用媒体の属性を復元先に引き継がない。
   await pipeline(createReadStream(file), createWriteStream(stage, { flags: 'wx', mode: 0o600, flush: true }));
   // 検査したファイルをそのまま復元し、検査後に入力を開き直さない。
-  if (await digest(stage) !== readFileSync(checksum, 'utf8')) throw new Error('CHECKSUM_MISMATCH');
+  const sum = readFileSync(checksum, 'utf8');
+  const catalog = /^images-v1:([a-f0-9]{64}):([a-f0-9]{64})$/.exec(sum);
+  if (await digest(stage) !== (catalog?.[1] ?? sum)) throw new Error('CHECKSUM_MISMATCH');
+  if (!catalog && (existsSync(join(input, 'images.json')) || existsSync(join(input, 'images')))) {
+    throw new Error('INVALID_BACKUP');
+  }
+  return catalog?.[2];
 }
 
 /** 所有者の試作 DB を新規ディレクトリに退避、または別世代として復旧する。 */
-export async function copyDatabase(mode: 'backup' | 'restore', source: string, parent: string): Promise<string> {
+export async function copyDatabase(
+  mode: 'backup' | 'backup-db' | 'restore',
+  source: string,
+  parent: string,
+  report?: { images: number; missing: number | null },
+): Promise<string> {
   if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('NODE_24_REQUIRED');
-  if (mode !== 'backup' && mode !== 'restore') throw new Error('INVALID_MODE');
+  if (!['backup', 'backup-db', 'restore'].includes(mode)) throw new Error('INVALID_MODE');
   const input = resolve(source);
   const dir = mkdtempSync(join(resolve(parent), 'postshelf-' + mode + '-'));
   const stage = join(dir, 'pending.sqlite');
   const checksum = join(dir, CHECKSUM);
-  const output = join(dir, mode === 'backup' ? SNAPSHOT : 'library.sqlite');
+  const output = join(dir, mode === 'restore' ? 'library.sqlite' : SNAPSHOT);
   try {
-    if (mode === 'backup') await snapshot(input, stage);
-    else await copyForRestore(input, stage);
+    const catalog = mode === 'restore' ? undefined : await snapshot(input, stage, mode === 'backup');
+    const expected = mode === 'restore' ? await copyForRestore(input, stage) : undefined;
     chmodSync(stage, 0o600);
 
     const db = new DatabaseSync(stage);
     await withCleanup(() => {
       verifyDatabase(db);
+      const counts = catalog ? selectLive(db, catalog) : { images: 0, missing: null };
+      if (report) Object.assign(report, counts);
       // 単一ファイルとして移動できる状態にしてから、復旧時だけ世代を更新する。
       if (db.prepare('PRAGMA journal_mode = DELETE').get()?.journal_mode !== 'delete') {
         throw new Error('JOURNAL_MODE_FAILED');
       }
-      if (mode === 'restore') db.prepare('UPDATE metadata SET epoch = ?').run(randomUUID());
+      if (mode === 'restore') {
+        const epoch = randomUUID();
+        if (expected) restoreCatalog(input, dir, db, expected, epoch);
+        db.prepare('UPDATE metadata SET epoch = ?').run(epoch);
+      }
     }, () => db.close());
-    if (mode === 'backup') {
-      writeFileSync(checksum, await digest(stage), { flag: 'wx', mode: 0o600, flush: true });
+    if (mode !== 'restore') {
+      const hash = await digest(stage);
+      const sum = catalog ? 'images-v1:' + hash + ':' + saveCatalog(dirname(input), dir, catalog) : hash;
+      writeFileSync(checksum, sum, { flag: 'wx', mode: 0o600, flush: true });
     }
     renameSync(stage, output);
     return output;
@@ -164,6 +197,9 @@ export async function copyDatabase(mode: 'backup' | 'restore', source: string, p
     await withCleanup(
       () => Promise.reject(error),
       ...temporaryDatabaseCleanup(stage),
+      ...temporaryDatabaseCleanup(join(dir, 'images.sqlite')),
+      () => rmSync(join(dir, 'images.json'), { force: true }),
+      () => rmSync(join(dir, 'images'), { recursive: true, force: true }),
       () => rmSync(checksum, { force: true }),
       () => rmdirSync(dir),
     );
