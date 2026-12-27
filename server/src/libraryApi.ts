@@ -112,10 +112,20 @@ function operation(fields: Fields, extended: boolean) {
     const parentId = input.parentId === null ? undefined : text(input.parentId, 128);
     return { kind, input: { name, parentId } } as const;
   }
+  if (kind === 'order') {
+    shape(input, 'tweetId handle below belowGeneration collectedAt');
+    const tweetId = text(input.tweetId, 20);
+    const below = text(input.below, 20);
+    valid(extended && /^[1-9][0-9]*$/.test(tweetId) && /^[1-9][0-9]*$/.test(below) && tweetId !== below);
+    const belowGeneration = text(input.belowGeneration, 128);
+    const collectedAt = collectionTime(input.collectedAt);
+    return { kind, input: { tweetId, below, belowGeneration, collectedAt }, base: version(base) } as const;
+  }
   valid(kind === 'save' || kind === 'restore' || kind === 'classify' || kind === 'enrich' || kind === 'delete');
+  const timed = extended && kind === 'save' && !!input && Object.hasOwn(input, 'collectedAt');
   if (kind === 'delete') shape(input, 'tweetId');
   else if (kind === 'classify') shape(input, 'tweetId folderIds');
-  else shape(input, 'tweetId snapshot handle');
+  else shape(input, timed ? 'tweetId snapshot handle collectedAt' : 'tweetId snapshot handle');
   const tweetId = text(input.tweetId, 20);
   valid(/^[1-9][0-9]*$/.test(tweetId));
   if (kind === 'save' || kind === 'restore' || kind === 'enrich') {
@@ -128,13 +138,19 @@ function operation(fields: Fields, extended: boolean) {
       return { kind, input: post, base: null, deletion: base } as const;
     }
     valid(base === null);
-    return { kind, input: post, base } as const;
+    return { kind, input: post, base, ...(timed && { collectedAt: collectionTime(input.collectedAt) }) } as const;
   }
   if (kind === 'delete') return { kind, input: { tweetId }, base: version(base) } as const;
   valid(Array.isArray(input.folderIds) && input.folderIds.length <= 256);
   const folderIds = input.folderIds.map(id => text(id, 128));
   valid(new Set(folderIds).size === folderIds.length && !folderIds.includes('inbox'));
   return { kind, input: { tweetId, folderIds }, base: version(base) } as const;
+}
+
+function collectionTime(value: unknown) {
+  // 隣り合う保存日時の間には小数ミリ秒も入る。Date の範囲外は保存しない。
+  valid(typeof value === 'number' && Math.abs(value) <= 8.64e15);
+  return value;
 }
 
 function version(base: unknown) {

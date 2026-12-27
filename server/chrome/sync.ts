@@ -2,6 +2,7 @@ import type { Page } from './session';
 import { browserScope, browserWrites, supportsWrite, type BrowserChange } from '../../src/shared/libraryAccess';
 import { leafMemberFolders } from '../../src/shared/folderRules';
 import { INBOX_ID } from '../../src/shared/libraryModels';
+import { collectionOrder } from '../../src/shared/ordering';
 
 type Post = Page['posts'][number] & { position: number };
 type Identity = Pick<Page, 'account' | 'serverId' | 'epoch'>;
@@ -13,7 +14,10 @@ type Batch = Meta & { removed: string[]; posts: Post[]; more: boolean };
 export type Pending = {
   operation: string;
   kind: BrowserChange;
-  input: { tweetId?: string; folderIds?: string[]; name?: string; snapshot?: { text: string } };
+  input: {
+    tweetId?: string; handle?: string; folderIds?: string[]; name?: string; snapshot?: { text: string };
+    collectedAt?: number; below?: string; belowGeneration?: string;
+  };
   base: Post['version'] | number | null;
   original?: string[];
   conflict?: boolean;
@@ -25,7 +29,12 @@ export type Pending = {
 export type Change = {
   add?: Pending;
   remove?: string;
-  collect?: { handle: string; posts: Pending['input'][]; repair: boolean };
+  collect?: {
+    handle: string;
+    posts: (Pending['input'] & { tweetId: string; listIndex?: number })[];
+    startedAt?: number;
+    repair: boolean;
+  };
 };
 
 const prefix = 'postshelf:sync:';
@@ -186,20 +195,49 @@ export async function synchronize(
       const persist = () => guardedCommit(state => state.put(pending, 'pending'));
       if (change) {
         if (change.collect) {
-          const { handle, posts, repair } = change.collect;
+          const { handle, posts, repair, startedAt } = change.collect;
           if (!meta || meta.handle !== handle || !meta.scopes.includes('save')) throw new Error('403');
-          const queued = new Set(pending.map(item => item.input.tweetId));
-          for (const input of posts) {
-            if (!input.tweetId || queued.has(input.tweetId)) continue;
-            const prior = await get(input.tweetId);
-            if (prior?.archived || (repair && !prior)) continue;
-            const kind = prior ? 'enrich' : 'save';
-            if (!supportsWrite(meta.writes, kind, input)) throw new Error('409');
-            pending.push({
-              operation: crypto.randomUUID(), kind,
-              input, base: prior?.version ?? null, automatic: true,
+          const queued = new Map(pending.map(item => [item.input.tweetId, item]));
+          const saved = new Map<string, Post>();
+          for (const id of new Set(posts.map(p => p.tweetId))) {
+            const post = await get(id);
+            if (post) saved.set(id, post);
+          }
+          const enqueue = (kind: BrowserChange, input: Pending['input'], base: Pending['base']) => {
+            if (!supportsWrite(meta?.writes, kind, input)) throw new Error('409');
+            const item = { operation: crypto.randomUUID(), kind, input, base, automatic: true };
+            pending.push(item);
+            queued.set(input.tweetId, item);
+          };
+          if (repair) {
+            for (const { tweetId, snapshot } of posts) {
+              const prior = saved.get(tweetId);
+              if (snapshot && prior && !prior.archived && !queued.has(tweetId)) {
+                enqueue('enrich', { handle, tweetId, snapshot }, prior.version);
+              }
+            }
+          } else {
+            if (typeof startedAt !== 'number' || !Number.isSafeInteger(startedAt)) throw new Error('400');
+            const { order, corrections } = collectionOrder(posts, startedAt, id => {
+              // 切断中の前回末尾は日時の基準にだけ使い、未確定の投稿を補正しない。
+              const item = queued.get(id);
+              if (!item) return saved.get(id);
+              const savedAt = item.input.collectedAt ?? saved.get(id)?.savedAt;
+              if (savedAt !== undefined) return { savedAt, folderIds: [] };
             });
-            queued.add(input.tweetId);
+            for (const { tweetId, below, savedAt } of corrections) {
+              const lower = saved.get(below);
+              if (!lower || queued.has(tweetId)) continue;
+              enqueue('order', {
+                handle, tweetId, below, belowGeneration: lower.version.generation, collectedAt: savedAt,
+              }, saved.get(tweetId)!.version);
+            }
+            for (const { tweetId, snapshot } of posts) {
+              const collectedAt = order.get(tweetId);
+              if (snapshot && collectedAt !== undefined && !queued.has(tweetId)) {
+                enqueue('save', { handle, tweetId, snapshot, collectedAt }, null);
+              }
+            }
           }
         }
         if (change.remove) {
@@ -349,7 +387,7 @@ export async function synchronize(
         const haystack = [text, handle, author, quote?.text, quote?.author, quote?.handle]
           .join(' ').normalize('NFKC').toLowerCase();
         return terms.every(term => haystack.includes(term));
-      }).sort((a, b) => b.savedAt - a.savedAt || b.position - a.position);
+      }).sort((a, b) => b.savedAt - a.savedAt || a.position - b.position);
       await api.check();
       return { page: { ...meta, posts: posts.slice(offset, offset + 25), more: posts.length > offset + 25 },
         pending, remote, offline };

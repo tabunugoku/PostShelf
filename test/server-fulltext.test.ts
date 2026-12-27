@@ -6,7 +6,9 @@ import { handleCollect } from '../server/chrome/collectWorker';
 const state = vi.hoisted(() => ({} as { deps: FullTextDeps }));
 let binding = 'a';
 const queue: FullTextItem[] = [];
+const pending: { conflict: boolean; input: { tweetId: string } }[] = [];
 const sync = vi.fn(async () => ({
+  pending,
   page: { writes: browserWrites, scopes: ['save'], handle: 'sample_' + binding }, offline: true,
 }));
 const saved = vi.fn(async () => ({
@@ -41,9 +43,24 @@ async function enqueue(account: string) {
 }
 
 afterEach(() => {
+  pending.length = 0;
   queue.length = 0;
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it('日時の基準行だけに競合がある場合は新規分の取り込みが成功する', async () => {
+  binding = 'a';
+  vi.stubGlobal('chrome', { runtime: { id: 'test' } });
+  const sender = { id: 'test', frameId: 0, url: 'https://x.com/i/bookmarks', tab: {} as chrome.tabs.Tab };
+  const handle = 'sample_a';
+  const posts = [{ handle, tweetId: '100' }, { handle, tweetId: '200', snapshot: { text: '見本' } }];
+  const message = { type: 'serverCollect', binding, handle, posts, startedAt: 9000 };
+  const send = () => new Promise(resolve => handleCollect(message, sender, resolve));
+  pending.push({ conflict: true, input: { tweetId: '100' } });
+  expect(await send()).toEqual({ ok: true });
+  pending.push({ conflict: true, input: { tweetId: '200' } });
+  expect(await send()).toEqual({ ok: false });
 });
 
 it('切替前の要求だけを飛ばし、次の登録の同じ投稿を取得する', async () => {

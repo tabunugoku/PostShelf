@@ -88,10 +88,11 @@ function create(db: DatabaseSync, account: string, input: NewFolder): Folder {
   return folder;
 }
 
-function save(db: DatabaseSync, account: string, input: SavePost): Bookmark {
+function save(db: DatabaseSync, account: string, input: SavePost, collectedAt?: number): Bookmark {
   const prev = readPost(db, account, input.tweetId);
   const folders = readFolders(db, account);
   const post = preparePost(account, folders, prev, input);
+  if (!prev && collectedAt !== undefined) post.savedAt = collectedAt;
   if (post.archived) return post;
   return storePost(db, account, post, folders);
 }
@@ -121,7 +122,9 @@ type Operation =
   | { kind: 'restore'; input: SavePost; base: null; deletion: number }
   | { kind: 'enrich'; input: SavePost; base: Version }
   | { kind: 'create'; input: NewFolder }
-  | { kind: 'save'; input: SavePost; base?: Version | null }
+  | { kind: 'save'; input: SavePost; base?: Version | null; collectedAt?: number }
+  | { kind: 'order'; base: Version;
+      input: { tweetId: string; below: string; belowGeneration: string; collectedAt: number } }
   | { kind: 'classify'; input: Pick<SavePost, 'tweetId' | 'folderIds'>; base: Version };
 
 function editPost(db: DatabaseSync, account: string, command: Extract<Operation, { kind: 'add' | 'remove' | 'archive' | 'unarchive' }>) {
@@ -210,7 +213,7 @@ export class SqliteLibrary {
         AND coalesce(json_extract(p.data, '$.archived'), 0) = ?
         AND (? = '' OR EXISTS (
           SELECT 1 FROM memberships f WHERE f.account = p.account AND f.tweet = p.tweet AND f.folder = ?
-        )) ORDER BY json_extract(p.data, '$.savedAt') DESC, p.rowid DESC
+        )) ORDER BY json_extract(p.data, '$.savedAt') DESC, p.rowid ASC
       `;
       for (const row of this.db.prepare(sql).iterate(account, Number(archived), folder, folder)) {
         const post = toPost(row);
@@ -276,6 +279,15 @@ export class SqliteLibrary {
         db.prepare('DELETE FROM memberships WHERE account = ? AND tweet = ?').run(account, tweetId);
         db.prepare('DELETE FROM posts WHERE account = ? AND tweet = ?').run(account, tweetId);
         recordChange(db, account, 'delete', tweetId);
+      } else if (command.kind === 'order') {
+        const { tweetId, below, belowGeneration, collectedAt } = command.input;
+        const upper = readPost(db, account, tweetId)!;
+        const lower = readPost(db, account, below);
+        // 先に直下の投稿が補正された場合も、同じ世代・計算どおりの日時なら続ける。
+        if (upper.archived || upper.folderIds.length !== 1 || upper.folderIds[0] !== INBOX_ID ||
+            !lower || lower.archived || this.version(account, below)?.generation !== belowGeneration ||
+            upper.savedAt > lower.savedAt || collectedAt !== lower.savedAt + 1) throw new Error('STALE_POST');
+        result = storePost(db, account, { ...upper, savedAt: collectedAt });
       } else if (command.kind === 'enrich') {
         const prev = readPost(db, account, command.input.tweetId)!;
         const next = command.input.snapshot;
@@ -310,7 +322,7 @@ export class SqliteLibrary {
             throw new Error('STALE_POST');
           }
         }
-        result = save(db, account, command.input);
+        result = save(db, account, command.input, command.kind === 'save' ? command.collectedAt : undefined);
       } else if (command.kind === 'add' || command.kind === 'remove' ||
           command.kind === 'archive' || command.kind === 'unarchive') {
         result = editPost(db, account, command);

@@ -72,7 +72,13 @@ type Request = {
   handle: string;
   ids?: boolean;
   full?: string[];
-  posts?: ReturnType<typeof capturePost>[];
+  startedAt?: number;
+  posts?: {
+    tweetId: string;
+    handle: string;
+    snapshot?: ReturnType<typeof capturePost>['snapshot'];
+    listIndex?: number;
+  }[];
   repair?: boolean;
 };
 
@@ -92,8 +98,12 @@ async function collect(message: Request) {
     return { ok: true };
   }
   if (!Array.isArray(posts) || posts.some(p => p.handle !== handle || !/^[1-9]\d{0,19}$/.test(p.tweetId))) return;
-  const result = await client.sync(filters, { collect: { posts, handle, repair: !!message.repair } });
-  return { ok: !result.pending.some(item => item.conflict && posts.some(p => p.tweetId === item.input.tweetId)) };
+  const result = await client.sync(filters, {
+    collect: { posts, handle, startedAt: message.startedAt, repair: !!message.repair },
+  });
+  // 日時の基準にしただけの行の既存の競合で、新規分まで失敗扱いにしない。
+  const targets = new Set(posts.filter(p => p.snapshot).map(p => p.tweetId));
+  return { ok: !result.pending.some(item => item.conflict && item.input.tweetId && targets.has(item.input.tweetId)) };
 }
 
 /** 登録を確定済みの試用版で、ブックマーク一覧からの要求だけを受ける。 */

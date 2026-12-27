@@ -17,6 +17,9 @@ import { verifyDatabase } from '../server/src/recovery';
 import { Devices } from '../server/src/devices';
 import { listen } from '../server/src/listener';
 import { SqliteLibrary } from '../server/src/sqlite';
+import { addCollected, listBookmarksOf } from '../src/shared/storage';
+import { installChromeMock } from './chrome-mock';
+import { seedBookmarks } from './stored-bookmarks';
 
 const origin = 'chrome-extension://' + 'a'.repeat(32);
 const snapshot = { author: '見本', handle: '@sample_post', text: '春のＡＢＣと桜', media: [] };
@@ -161,8 +164,8 @@ it('保存日時が同じでもページの重複を避け、アーカイブを�
   const second = await (await post('library', { ...list, offset: 25 })).json();
   expect(first.posts).toHaveLength(25);
   expect(first.more).toBe(true);
-  expect(first.posts[0].tweetId).toBe('26');
-  expect(second.posts.map((p: { tweetId: string }) => p.tweetId)).toEqual(['1']);
+  expect(first.posts[0].tweetId).toBe('1');
+  expect(second.posts.map((p: { tweetId: string }) => p.tweetId)).toEqual(['26']);
   expect(second.more).toBe(false);
 });
 
@@ -586,7 +589,9 @@ it('取得した本文と引用の全項目が同期、全文補完、通常版�
   const client = syncClient(new IDBFactory());
   await client.run();
   const before = { ...rich, truncated: true as const };
-  const collect = { handle: input.handle, repair: false, posts: [capturePost(input.handle, '100', before)] };
+  const collect = {
+    handle: input.handle, repair: false, startedAt: 9000, posts: [capturePost(input.handle, '100', before)],
+  };
   expect((await client.run({ collect })).page.posts[0]?.snapshot).toEqual(before);
   const full = {
     ...rich, text: rich.text + 'の続き', segments: [...rich.segments!, { t: 'text' as const, v: 'の続き' }],
@@ -597,6 +602,7 @@ it('取得した本文と引用の全項目が同期、全文補完、通常版�
   await exportGeneration(dir, output, 'export-db');
   try {
     const { data } = await inspectBackup(await openAsBlob(output));
+    expect(data.bookmarks[0].savedAt).toBe(9000);
     expect(data.bookmarks[0].snapshot).toEqual(full);
   } finally {
     unlinkSync(output);
@@ -678,10 +684,158 @@ it.each([
   expect(await library.account('a').get('100')).toBeFalsy();
 });
 
+function batch(startedAt: number, ...ids: string[]) {
+  const posts = ids.map(id => id.startsWith('#')
+    ? { tweetId: id.slice(1) }
+    : { ...input, tweetId: id });
+  return { handle: input.handle, repair: false, startedAt, posts };
+}
+
+it('通常版と同じ20件の区切り・同時刻・再取り込みで全投稿の順序と日時が一致する', async () => {
+  vi.stubGlobal('chrome', undefined);
+  seedBookmarks(installChromeMock(), []);
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  const ids = Array.from({ length: 22 }, (_, index) => String(200 - index));
+  const startedAt = 1_800_000_000_000;
+  for (const collect of [
+    batch(startedAt, ...ids.slice(0, 20)),
+    batch(startedAt, '#' + ids[19], ...ids.slice(20)),
+    batch(startedAt, '300'),
+    batch(startedAt + 5000, ids[0], ids[1]),
+  ]) {
+    const items = collect.posts.map(p => 'snapshot' in p
+      ? { tweetId: p.tweetId, snapshot: { ...snapshot, url: 'https://x.com/sample_post/status/' + p.tweetId } }
+      : { tweetId: p.tweetId });
+    await addCollected(items, collect.startedAt, 'sample_a');
+    const local = (await listBookmarksOf('sample_a')).sort((a, b) => b.savedAt - a.savedAt);
+    const remote = (await client.run({ collect })).page.posts;
+    expect(remote.map(p => [p.tweetId, p.savedAt])).toEqual(local.map(p => [p.tweetId, p.savedAt]));
+  }
+});
+
+it('通信断をまたぐ一括保存で前回末尾を基準にし、再送しても日時を変えない', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  client.offline(true);
+  await client.run({ collect: batch(9000, '200', '100') });
+  const next = batch(9000, '#100', '300', '400');
+  await client.run({ collect: next });
+  client.offline(false);
+  client.dropResponse();
+  await client.run();
+  const result = await client.run();
+  expect(result.page.posts.map(p => [p.tweetId, p.savedAt])).toEqual([
+    ['200', 9000], ['100', 8000], ['300', 7000], ['400', 6000],
+  ]);
+  expect(client.sent[1]).toEqual(client.sent[0]);
+  await client.run({ collect: { ...next, startedAt: 99000 } });
+  expect(client.sent).toHaveLength(5);
+});
+
+it('保存済みの間は小数ミリ秒を維持し、同時刻は元の順で別端末にも表示する', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  await client.run({ collect: batch(9001, '200') });
+  await client.run({ collect: batch(9000, '100') });
+  await client.run({ collect: batch(9000, '50') });
+  await client.run({ collect: batch(9999, '#200', '300', '#100') });
+  const other = await syncClient(new IDBFactory()).run();
+  expect(other.page.posts.map(p => [p.tweetId, p.savedAt])).toEqual([
+    ['200', 9001], ['300', 9000.5], ['100', 9000], ['50', 9000],
+  ]);
+  const page = library.page('a', input.handle, '', '', 0);
+  expect(page.posts.map(p => p.tweetId)).toEqual(other.page.posts.map(p => p.tweetId));
+});
+
+it('先頭の連続した未分類だけを下から補正する', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  await client.run({ collect: batch(9000, '100', '200', '300') });
+  const head = batch(10000, '#300', '#200', '#100');
+  const posts = head.posts.map((p, listIndex) => ({ ...p, listIndex }));
+  const result = await client.run({ collect: { ...head, posts } });
+  expect(result.page.posts.map(p => [p.tweetId, p.savedAt])).toEqual([
+    ['300', 9002], ['200', 9001], ['100', 9000],
+  ]);
+});
+
+it('日時指定は対応版の新規保存だけに限り、同じ操作 ID の日時変更を拒否する', async () => {
+  const timed = { ...input, collectedAt: 9000 };
+  const request = operation('save', timed);
+  expect((await post('operations', request)).status).toBe(400);
+  for (const collectedAt of ['9000', null, 1e20]) {
+    const bad = { ...request, writeApi: 1, input: { ...input, collectedAt } };
+    expect((await post('operations', bad)).status).toBe(400);
+  }
+  expect((await post('operations', { ...request, writeApi: 1 })).status).toBe(200);
+  const changed = { ...request, writeApi: 1, input: { ...input, collectedAt: 9999 } };
+  expect((await post('operations', changed)).status).toBe(409);
+  const update = operation('enrich', timed, library.version('a', '100'));
+  expect((await post('operations', { ...update, writeApi: 1 })).status).toBe(400);
+  expect(library.detail('a', input.handle, '100').savedAt).toBe(9000);
+});
+
+it('取り込み待ちの間に別端末が削除した投稿は復活させず、競合にも残さない', async () => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  client.offline(true);
+  await client.run({ collect: batch(9000, '100') });
+  await post('operations', operation('save', input));
+  const authorized = await register('read,delete');
+  const remove = operation('delete', { tweetId: '100' }, library.version('a', '100'));
+  expect((await post('operations', remove, authorized.token)).status).toBe(200);
+  client.offline(false);
+  expect(await client.run()).toMatchObject({ pending: [], page: { posts: [] } });
+  expect(client.sent).toMatchObject([{ kind: 'save', input: { collectedAt: 9000 } }]);
+});
+
+it('片側更新中は順序情報を捨てず、対応後に取り込み開始時の日時を送る', async () => {
+  const storage = new IDBFactory();
+  const client = syncClient(storage);
+  await client.run();
+  client.offline(true);
+  const held = await client.run({ collect: batch(9000, '100') });
+  const old = syncClient(storage, token, page => ({
+    ...page, writes: { version: 1, operations: ['save'], snapshot: 2 },
+  }));
+  expect((await old.run()).pending).toEqual(held.pending);
+  expect(old.sent).toEqual([]);
+  await expect(old.run({ collect: batch(8000, '200') })).rejects.toThrow('409');
+  client.offline(false);
+  expect((await client.run()).page.posts).toMatchObject([{ tweetId: '100', savedAt: 9000 }]);
+});
+
+it.each(['classify', 'archive'] as const)('補正の送信前に別端末が %s した投稿を変更しない', async kind => {
+  const client = syncClient(new IDBFactory());
+  await client.run();
+  const first = await client.run({ collect: batch(9000, '100', '200') });
+  client.offline(true);
+  const head = batch(10000, '#200', '#100');
+  const posts = head.posts.map((p, listIndex) => ({ ...p, listIndex }));
+  const held = await client.run({ collect: { ...head, posts } });
+  expect(held.pending).toMatchObject([{ kind: 'order' }]);
+  const base = first.page.posts[1].version;
+  const tweetId = '200';
+  if (kind === 'classify') {
+    const folder = await library.account('a').createFolder({ name: '見本' });
+    library.apply('a', randomUUID(), { kind, input: { tweetId, folderIds: [folder.id] }, base });
+  } else {
+    library.apply('a', randomUUID(), { kind, input: { tweetId }, base });
+  }
+  const current = library.version('a', tweetId);
+  client.offline(false);
+  expect((await client.run()).pending).toEqual([]);
+  const retry = operation('order', held.pending[0].input, current);
+  expect((await post('operations', { ...retry, writeApi: 1 })).status).toBe(409);
+  expect(library.version('a', tweetId)).toEqual(current);
+  expect(library.detail('a', input.handle, tweetId).savedAt).toBe(8000);
+});
+
 it('自動取り込みの重複を抑え、保存済みの短い本文だけを補完する', async () => {
   const client = syncClient(new IDBFactory());
   await client.run();
-  const collect = { handle: input.handle, repair: false, posts: [input, input] };
+  const collect = { handle: input.handle, repair: false, startedAt: 9000, posts: [input, input] };
   const first = await client.run({ collect });
   expect(first.page.posts).toHaveLength(1);
   const full = { ...input, snapshot: { ...snapshot, text: snapshot.text + 'の続き' } };
@@ -802,7 +956,7 @@ it.each([400, 403, 404])('送信拒否 %i でも次の保存を妨げず、失�
   await client.run();
   client.rejectNext(status);
   const posts = [input, { ...input, tweetId: '101' }];
-  const result = await client.run({ collect: { handle: input.handle, posts, repair: false } });
+  const result = await client.run({ collect: { handle: input.handle, posts, repair: false, startedAt: 9000 } });
   expect(result.pending).toMatchObject([{ conflict: true, input: { tweetId: '100' } }]);
   expect(result.page.posts.map(p => p.tweetId)).toEqual(['101']);
   expect((await client.run({ remove: result.pending[0].operation })).pending).toEqual([]);

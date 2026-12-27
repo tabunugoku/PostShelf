@@ -48,7 +48,7 @@ import { keepFullText, preparePost, withInboxFolder } from './library';
 import { assertLibraryMode, type LibraryMode } from './libraryAccess';
 export { keepFullText } from './library';
 import { isXImageUrl } from './media';
-import { assignOrder, COLLECT_BATCH_SIZE } from './ordering';
+import { collectionOrder } from './ordering';
 import { sanitizeSegments, type Segment } from './segments';
 import { MCP_WRITE_MAX_POSTS, isValidMcpId } from './mcpprotocol';
 
@@ -2029,33 +2029,6 @@ export function repairCollected(
 
 type CollectedItem = { tweetId: string; snapshot?: Bookmark['snapshot']; listIndex?: number };
 
-/** X の先頭から位置を照合できた最初の一括保存分で、逆転した未分類の保存順だけを直す。 */
-function repairInboxOrder(items: CollectedItem[], map: BookmarkMap, accountId: string): boolean {
-  const head: string[] = [];
-  const seen = new Set<string>();
-  for (const item of items) {
-    if (head.length >= COLLECT_BATCH_SIZE || item.listIndex !== seen.size) break;
-    const key = bookmarkKey(accountId, item.tweetId);
-    if (seen.has(key) || map[key]?.archived) break;
-    seen.add(key);
-    // 先頭の新規分は補正後に日時を割り当てる。欠番や保存済みの間の新規行はまたがない。
-    if (!map[key] && !head.length && item.snapshot) continue;
-    if (!map[key]) break;
-    head.push(key);
-  }
-  let changed = false;
-  for (let i = head.length - 2; i >= 0; i--) {
-    const upper = map[head[i]];
-    const lower = map[head[i + 1]];
-    if (upper.folderIds.length !== 1 || upper.folderIds[0] !== INBOX_ID) continue;
-    if (upper.savedAt > lower.savedAt) continue;
-    // 再取り込み日時にリセットせず、直下の投稿より 1 ミリ秒だけ新しくする。
-    map[head[i]] = { ...upper, savedAt: lower.savedAt + 1 };
-    changed = true;
-  }
-  return changed;
-}
-
 /**
  * フォルダ未所属で取り込む (ページ収集用)。既存分は X の先頭で確認した未分類の順序だけ補正する。
  * 取り込んだポストは専用の「未分類」フォルダへ入れる。
@@ -2075,22 +2048,17 @@ export function addCollected(
   // 取り込み中にアカウントが切り替わっても、保存先は開始時のアカウントのまま (v26)。モジュールの scope には頼らない
   const keyOf = (tweetId: string) => bookmarkKey(accountId, tweetId);
   return serial(async () => {
-    // snapshot の無い項目は並び順の基準 (保存済みのもの) としてだけ使う。保存データに無ければ、基準にもしない
-    const plan = (m: BookmarkMap) => {
-      const usable = items.filter((it) => it.snapshot || m[keyOf(it.tweetId)]);
-      const order = assignOrder(
-        usable.map((it) => ({ id: it.tweetId, savedAt: m[keyOf(it.tweetId)]?.savedAt })),
-        startedAt,
-      );
-      return { order, fresh: usable.filter((it) => !m[keyOf(it.tweetId)] && order.has(it.tweetId)) };
-    };
     const folders = await readAllFolders();
-    const map = await readMany(items.map((item) => keyOf(item.tweetId)));
+    const map = await readMany(items.map(item => keyOf(item.tweetId)));
     const before = { ...map };
-    const reordered = repairInboxOrder(items, map, accountId);
-    const { order, fresh } = plan(map);
+    const { order, corrections } = collectionOrder(items, startedAt, id => map[keyOf(id)]);
+    for (const { tweetId, savedAt } of corrections) {
+      const key = keyOf(tweetId);
+      map[key] = { ...map[key], savedAt };
+    }
+    const fresh = items.filter(it => it.snapshot && order.has(it.tweetId));
     if (fresh.length === 0) {
-      if (reordered) await writeBookmarkChanges(before, map);
+      if (corrections.length) await writeBookmarkChanges(before, map);
       return 0;
     }
     let added = 0;

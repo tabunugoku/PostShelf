@@ -20,7 +20,7 @@ export function assertLibraryMode(before: LibraryMode, after: LibraryMode) {
 
 // ブラウザ API と MCP は同じ権限名でも公開する操作が異なる。
 const browserScopes = {
-  list: 'read', save: 'save', enrich: 'save', restore: 'save',
+  list: 'read', save: 'save', enrich: 'save', restore: 'save', order: 'save',
   classify: 'classify', create: 'classify', delete: 'delete',
 } as const;
 
@@ -31,7 +31,9 @@ export type BrowserChange = Exclude<keyof typeof browserScopes, 'list'>;
 const legacyOperations: readonly BrowserChange[] = ['save', 'enrich', 'restore', 'classify', 'create', 'delete'];
 
 /** ブラウザ API の書込形式。端末ごとの許可は別に検査する。 */
-export const browserWrites = { version: 1, operations: legacyOperations, snapshot: 2 } as const;
+export const browserWrites = {
+  version: 1, operations: [...legacyOperations, 'order'], snapshot: 2, collection: 1,
+} as const;
 
 /** 旧端末からの版なし要求と、現行形式で明示した要求だけを受ける。 */
 export function acceptsWrite(version: unknown, action: string) {
@@ -46,6 +48,11 @@ export function supportsSnapshot(writes: unknown): boolean {
 
 /** 宣言の欠落だけを旧版とみなし、壊れた宣言や未対応の版では読み取りに限る。 */
 export function supportsWrite(writes: unknown, kind: BrowserChange, input?: unknown) {
+  if (input && typeof input === 'object' && 'collectedAt' in input && kind !== 'save' && kind !== 'order') return false;
+  if (kind === 'order' || (input && typeof input === 'object' && 'collectedAt' in input)) {
+    if (!writes || typeof writes !== 'object' || !('collection' in writes) ||
+        writes.collection !== browserWrites.collection) return false;
+  }
   const post = input && typeof input === 'object' && 'snapshot' in input && input.snapshot;
   if (post && typeof post === 'object' && !supportsSnapshot(writes)) {
     const extended = Object.keys(post).some(key =>
