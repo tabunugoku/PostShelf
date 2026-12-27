@@ -511,6 +511,41 @@ it('自動取り込みの重複を抑え、保存済みの短い本文だけを�
   await expect(client.run({ collect: { ...collect, handle: 'sample_b' } })).rejects.toThrow('403');
 });
 
+it('補完で本文が変わらない場合は保存済みのリンクを保つ', async () => {
+  const segments = [{ t: 'link' as const, v: snapshot.text, href: 'https://example.invalid/star' }];
+  await library.account('a').save({
+    tweetId: '100', folderIds: [],
+    snapshot: { ...snapshot, url: 'https://x.com/sample_post/status/100', truncated: true, segments },
+  });
+  const base = library.version('a', '100');
+  const shorter = { ...input, snapshot: { ...snapshot, text: '春' } };
+  expect((await post('operations', operation('enrich', shorter, base))).status).toBe(200);
+  expect(library.detail('a', 'sample_a', '100')).toMatchObject({
+    version: base, snapshot: { text: snapshot.text, truncated: true, segments },
+  });
+  const same = operation('enrich', { ...input, snapshot }, base);
+  expect((await post('operations', same)).status).toBe(200);
+  const result = library.detail('a', 'sample_a', '100');
+  expect(result.snapshot.segments).toEqual(segments);
+  expect(result.snapshot.truncated).toBeUndefined();
+});
+
+it('全文に対応する新しいリンク断片を本文と一緒に確定する', async () => {
+  await post('operations', operation('save', input));
+  const segments = [
+    { t: 'text' as const, v: snapshot.text },
+    { t: 'link' as const, v: '続き', href: 'https://example.invalid/more' },
+  ];
+  const full = { ...snapshot, url: 'https://x.com/sample_post/status/100', text: snapshot.text + '続き', segments };
+  library.apply('a', randomUUID(), {
+    kind: 'enrich', base: library.version('a', '100')!,
+    input: { tweetId: '100', folderIds: [], snapshot: full },
+  });
+  expect(library.detail('a', 'sample_a', '100')).toMatchObject({
+    version: { revision: 2 }, snapshot: { text: full.text, segments, quote: input.snapshot.quote },
+  });
+});
+
 it('失効後はキャッシュを返さず、読み取り専用で再登録しても未送信の保存を実行しない', async () => {
   const storage = new IDBFactory();
   const device = await register('read,save');

@@ -281,6 +281,10 @@ export class SqliteLibrary {
         }
         const snapshot = { ...prev.snapshot };
         if ((!snapshot.text || snapshot.truncated) && !next.truncated && next.text.length >= snapshot.text.length) {
+          // カードは本文より断片を優先する。全文と一致する断片がなければ本文から表示する。
+          const segments = next.segments ?? snapshot.segments;
+          if (segments?.map(part => part.v).join('') === next.text) snapshot.segments = segments;
+          else delete snapshot.segments;
           snapshot.text = next.text;
           delete snapshot.truncated;
         }
