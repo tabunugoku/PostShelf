@@ -19,7 +19,7 @@ function initialize(db: DatabaseSync) {
     const id = db.prepare('PRAGMA application_id').get()?.application_id;
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
     if (id === APPLICATION_ID && version === VERSION) return;
-    if (id === APPLICATION_ID && version === 2) throw new Error('MIGRATION_REQUIRED');
+    if (id === APPLICATION_ID && (version === 2 || version === 3)) throw new Error('MIGRATION_REQUIRED');
     // 移行手順がない版や他のアプリの DB を初期化しない。
     if (id !== 0 || version !== 0 || db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get()) {
       throw new Error('UNSUPPORTED_DATABASE');
@@ -402,7 +402,9 @@ export class SqliteLibrary {
       const batch = rows.slice(0, 25);
       const posts = [];
       const removed = [];
-      for (const id of new Set(batch.filter(row => row.kind !== 'create').map(row => String(row.target)))) {
+      // フォルダと投稿は ID の名前空間が異なる。初回の行には kind がない。
+      const postRows = initial ? batch : batch.filter(row => row.kind === 'save' || row.kind === 'delete');
+      for (const id of new Set(postRows.map(row => String(row.target)))) {
         const post = readPost(db, account, id);
         if (post) posts.push({
           ...post, version: this.version(account, id),
@@ -416,7 +418,7 @@ export class SqliteLibrary {
         api: 1, serverId: meta.server_id, epoch: meta.epoch, account, handle, cursor,
         key: initial && more ? String(batch.at(-1)!.target) : null,
         more: more || cursor < end, posts, removed,
-        folders: after === null || batch.some(row => row.kind === 'create') ? readFolders(db, account) : undefined,
+        folders: after === null || postRows.length !== batch.length ? readFolders(db, account) : undefined,
       };
     });
   }

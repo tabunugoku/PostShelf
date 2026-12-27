@@ -1347,6 +1347,68 @@ it('退避と同じ書き込みロックで待ち時間を超えた保存は解�
   expect(client.sent).toEqual([expect.objectContaining({ operation: add.operation }), client.sent[0]]);
 }, 20000);
 
+it('フォルダの更新・移動・削除をページ境界越しに反映し、全再取得と一致する', async () => {
+  const account = library.account('a');
+  const root = await account.createFolder({ name: '親' });
+  const child = await account.createFolder({ name: '子', parentId: root.id });
+  const post = { tweetId: input.tweetId, snapshot: { ...snapshot, url: '' } };
+  await account.save({ ...post, folderIds: [child.id] });
+  const client = syncClient(new IDBFactory());
+  const initial = await client.run();
+  expect(initial.page.posts[0].folderIds).toContain(root.id);
+  const update = db.prepare("UPDATE folders SET data=json_set(data,'$.name',?) WHERE account='a' AND id=?");
+  for (let i = 0; i < 26; i++) update.run('変更' + i, child.id);
+  expect((await client.run()).page.folders.find(f => f.id === child.id)?.name).toBe('変更25');
+  db.prepare("UPDATE folders SET parent=NULL,data=json_remove(data,'$.parentId') WHERE account='a' AND id=?")
+    .run(child.id);
+  await account.save({ ...post, folderIds: [child.id] });
+  const moved = (await client.run()).page;
+  expect(moved.folders.find(f => f.id === child.id)?.parentId).toBeUndefined();
+  expect(moved.posts[0].folderIds).toEqual([child.id]);
+  await account.save({ ...post, folderIds: [] });
+  db.exec("DELETE FROM folders WHERE account='a' AND id<>'inbox'");
+  const delta = (await client.run()).page;
+  expect(delta.folders.map(f => f.id)).toEqual(['inbox']);
+  expect(delta.posts[0].folderIds).toEqual(['inbox']);
+  expect(delta).toEqual((await syncClient(new IDBFactory()).run()).page);
+  expect(verifyDatabase(db)).toBe(4);
+});
+
+it('最後のフォルダを削除すると空の一覧を反映する', async () => {
+  db.exec(`INSERT INTO folders VALUES ('a','100',NULL,'{"accountId":"a","id":"100"}')`);
+  const client = syncClient(new IDBFactory());
+  expect((await client.run()).page.folders).toHaveLength(1);
+  db.exec("DELETE FROM folders WHERE account='a'");
+  const batch = library.sync('a', 'sample_a', 0, null);
+  expect(batch).toMatchObject({ folders: [], removed: [], posts: [] });
+  expect((await client.run()).page.folders).toEqual([]);
+});
+
+it('投稿と同じ ID のフォルダを更新・削除しても投稿の版や差分を変えない', async () => {
+  await library.account('a').save({ tweetId: '100', folderIds: [], snapshot: { ...snapshot, url: '' } });
+  db.exec(`INSERT INTO folders VALUES ('a','100',NULL,'{"accountId":"a","id":"100"}')`);
+  const before = library.sync('a', 'sample_a', null, null);
+  const version = library.version('a', '100');
+  expect(version).not.toBeNull();
+  db.exec(`UPDATE folders SET data=json_set(data,'$.name','改名') WHERE id='100';
+    DELETE FROM folders WHERE id='100'`);
+  expect(library.version('a', '100')).toEqual(version);
+  expect(library.sync('a', 'sample_a', before.cursor, null)).toMatchObject({ posts: [], removed: [] });
+  expect(library.sync('a', 'sample_a', null, null).posts).toEqual(before.posts);
+});
+
+it.each(['missing', 'self', 'inbox'])('不正な親を含むツリーで端末の同期位置を進めない（%s）', async parentId => {
+  const storage = new IDBFactory();
+  const client = syncClient(storage);
+  await client.run();
+  const folder = await library.account('a').createFolder({ name: '見本' });
+  const invalid = syncClient(storage, token, page => ({
+    ...page, folders: [{ ...folder, parentId: parentId === 'self' ? folder.id : parentId }],
+  }));
+  await expect(invalid.run()).rejects.toThrow('409');
+  expect((await client.run()).page.folders).toEqual([folder]);
+});
+
 it('一時的なサーバーエラーは同じ操作で再送し、繰り返し失敗した場合だけ競合にする', async () => {
   const client = syncClient(new IDBFactory());
   await client.run();

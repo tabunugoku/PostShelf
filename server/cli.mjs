@@ -91,7 +91,8 @@ async function main() {
   const library = new DatabaseSync(file, { readOnly: true });
   await withCleanup(async () => {
     library.exec('PRAGMA busy_timeout = 3000');
-    if (verifyDatabase(library) === 2) throw new Error('MIGRATION_REQUIRED');
+    const { VERSION } = await import('./src/schema.mjs');
+    if (verifyDatabase(library) !== VERSION) throw new Error('MIGRATION_REQUIRED');
     if (action === 'init') {
       writeFileSync(config, JSON.stringify(settings), { flag: 'wx', mode: 0o600 });
       console.log(JSON.stringify({ dir, endpoint }));

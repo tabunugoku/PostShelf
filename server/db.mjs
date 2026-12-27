@@ -40,9 +40,10 @@ async function main() {
   const path = resolve(source);
   if (!lstatSync(path).isFile()) throw new Error('INVALID_SOURCE');
   const inspection = new DatabaseSync(path, { readOnly: true });
+  const { VERSION } = await import('./src/schema.mjs');
   await withCleanup(() => {
     inspection.exec('PRAGMA busy_timeout = 3000');
-    if (verifyDatabase(inspection) === 2) throw new Error('MIGRATION_REQUIRED');
+    if (verifyDatabase(inspection) !== VERSION) throw new Error('MIGRATION_REQUIRED');
     if (list) console.log(JSON.stringify(listAccounts(inspection)));
   }, () => inspection.close());
   if (list) return;

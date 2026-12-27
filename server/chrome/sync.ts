@@ -1,6 +1,6 @@
 import type { Page } from './session';
 import { browserScope, browserWrites, supportsWrite, type BrowserChange } from '../../src/shared/libraryAccess';
-import { leafMemberFolders } from '../../src/shared/folderRules';
+import { leafMemberFolders, MAX_FOLDER_DEPTH } from '../../src/shared/folderRules';
 import { INBOX_ID } from '../../src/shared/libraryModels';
 import { collectionOrder } from '../../src/shared/ordering';
 
@@ -9,6 +9,26 @@ type Identity = Pick<Page, 'account' | 'serverId' | 'epoch'>;
 type Cursor = { cursor: number; key: string | null };
 type Meta = Cursor & Omit<Page, 'posts' | 'more'>;
 type Batch = Meta & { removed: string[]; posts: Post[]; more: boolean };
+
+// フォルダ変更時の応答はツリー全体。空配列も削除結果として反映する。
+function validTree(folders: Page['folders'], account: string) {
+  const parents = new Map<string, string | undefined>();
+  for (const folder of folders) {
+    if (!folder || folder.accountId !== account || typeof folder.id !== 'string' || !folder.id ||
+        folder.id === 'all' || parents.has(folder.id)) return false;
+    if (folder.id === INBOX_ID && folder.parentId != null) return false;
+    parents.set(folder.id, folder.parentId);
+  }
+  for (const folder of folders) {
+    let parent = folder.parentId;
+    let depth = 1;
+    while (parent != null) {
+      if (++depth > MAX_FOLDER_DEPTH || parent === INBOX_ID || !parents.has(parent)) return false;
+      parent = parents.get(parent);
+    }
+  }
+  return true;
+}
 
 /** 再送のたびに ID や基準版を作り直さない。認証情報は保存しない。 */
 export type Pending = {
@@ -288,7 +308,8 @@ export async function synchronize(
           if (batch.account !== account || batch.serverId !== serverId || batch.epoch !== epoch || version !== 1 ||
               !Number.isSafeInteger(cursor) || cursor < (meta?.cursor ?? 0) ||
               (batch.more && meta && cursor === meta.cursor && key === meta.key) ||
-              batch.posts.some(post => post.accountId !== account) || folders?.some(f => f.accountId !== account)) {
+              batch.posts.some(post => post.accountId !== account) ||
+              (folders === undefined ? !meta : !Array.isArray(folders) || !validTree(folders, account))) {
             throw new Error('409');
           }
           const next: Meta = { account, serverId, epoch, handle, cursor, key, scopes: allowed(scopes), api: version,
