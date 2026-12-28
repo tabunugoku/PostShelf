@@ -65,6 +65,18 @@ it.each(['idb', 'dir'] as const)('無効時も収録済み画像を再表示し�
   expect(root.children.has('images')).toBe(false);
 });
 
+it.each([
+  'https://pbs.twimg.com.example.org/media/sample',
+  'http://pbs.twimg.com/media/sample',
+  'https://sample.demo.ts.net/media/sample',
+])('未収録でも許可外の画像 %s は取得しない', async key => {
+  const client = connection();
+  client.image.mockImplementation(() => async () => { throw new Error('404'); });
+  client.missing.mockResolvedValue(true);
+  await readImage(client, null, { ...target, key }, cfg, false, true, signal, 1);
+  expect(fetchImage).not.toHaveBeenCalled();
+});
+
 it('サーバーが未収録を明示した画像だけを指定画質で取得し追加する', async () => {
   const client = connection();
   const load = () => readImage(client, null, target, cfg, false, true, signal, 1);

@@ -1,10 +1,13 @@
 import { cpSync, readFileSync, realpathSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { BETA_VERSION } from './src/version.mjs';
+import { ALLOWED_NATIVE_HOST, readProtocolHostName } from '../scripts/checks.mjs';
 import { build } from 'esbuild';
 import { destination } from './src/destination.mjs';
 
 // 既存の固定 ID で保存先を切り替える試験用パッケージ。通常の dist には混ぜない。
+const host = readProtocolHostName('src');
+if (host !== ALLOWED_NATIVE_HOST) throw new Error('INVALID_NATIVE_HOST');
 const outdir = 'reports/server-beta';
 const endpoint = destination(17323, process.argv[2]);
 const file = join(outdir, 'manifest.json');
@@ -22,7 +25,10 @@ cpSync(join(outdir, 'manager.html'), join(outdir, manifest.options_page));
 // 宣言は候補の範囲。実際の許可は登録時に選んだホストだけに求める。
 manifest.optional_host_permissions.push('http://127.0.0.1/*', 'https://*.ts.net/*');
 manifest.content_security_policy = {
-  extension_pages: "script-src 'self'; object-src 'none'; form-action 'none'",
+  extension_pages: [
+    "script-src 'self'", "object-src 'none'", "form-action 'none'",
+    "connect-src 'self' http://127.0.0.1:17323 https://*.ts.net https://pbs.twimg.com https://api.github.com",
+  ].join('; '),
 };
 writeFileSync(file, JSON.stringify(manifest, null, 2));
 cpSync('server/chrome/library.css', join(outdir, 'library.css'));
@@ -47,6 +53,18 @@ await build({
   outdir,
   loader: { '.css': 'text', '.png': 'dataurl' },
   bundle: true,
+  // 遅延 import で定数が後から代入される形になるため、検査済みのホスト名を呼び出しに埋め込む。
+  plugins: [{
+    name: 'native-host',
+    setup(builder) {
+      builder.onLoad({ filter: /[\\/]background[\\/]mcpbridge\.ts$/ }, ({ path }) => {
+        const source = readFileSync(path, 'utf8');
+        const contents = source.replace(/(\.connectNative(?:\?\.)?\()MCP_HOST_NAME\)/g,
+          (_, prefix) => prefix + JSON.stringify(host) + ')');
+        return { contents, loader: 'ts' };
+      });
+    },
+  }],
   format: 'iife',
   jsx: 'automatic',
   jsxImportSource: 'preact',

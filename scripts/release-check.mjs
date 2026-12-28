@@ -11,9 +11,9 @@ const run = (cmd, cwd = '.') => {
   console.log(`\n$ (${cwd}) ${cmd}`);
   execSync(cmd, { stdio: 'inherit', cwd });
 };
-for (const cmd of ['npm run typecheck', 'npm test', 'npm run build', 'npm run package']) run(cmd);
-// check:notices は、GitHub Release と npm に出す mcp/dist/postshelf-mcp.mjs そのものの通知を確かめる
-for (const cmd of ['npm run typecheck', 'npm test', 'npm run build', 'npm run check:notices']) run(cmd, 'mcp');
+// 通常版と Server 候補版を同じ実行で検証し、検査後に拡張を再ビルドしない。
+run('npm run verify');
+run('npm run package');
 
 const pkg = readJson('package.json');
 const manifest = readJson('static/manifest.json');

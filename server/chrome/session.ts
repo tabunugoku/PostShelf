@@ -140,6 +140,9 @@ async function post(
   endpoint: string, path: 'pair' | 'library' | 'operations' | 'changes' | 'images', credential: string, body: unknown,
   check?: () => Promise<void>,
 ) {
+  // 許可を照合した文字列と、実際に送信する文字列を一致させる。
+  if (normalizeEndpoint(endpoint) !== endpoint) throw new Error('403');
+  if (!['pair', 'library', 'operations', 'changes', 'images'].includes(path)) throw new Error('403');
   if (!await chrome.permissions.contains(permissionFor(endpoint))) throw new Error('403');
   const start = () => fetch(endpoint + '/v1/' + path, {
     method: 'POST',

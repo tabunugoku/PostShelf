@@ -21,36 +21,13 @@ jobs:
             package-lock.json
             mcp/package-lock.json
       - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm test
-      - name: PostShelf Server SQLite restart check
-        run: node server/check.mjs
-      - name: Build PostShelf Server Chrome test extension
-        run: node server/build-chrome.mjs
-      - run: node server/build-migration.mjs
-      - run: npm run build
-      - run: node server/build-beta.mjs
-      - name: Check built dist/ and src/
-        run: npm run check:dist
-      # AI エージェント連携 (v86) の Native Messaging ホスト。拡張機能とは別の npm の依存を持つ
       - name: Install mcp/ dependencies
         working-directory: mcp
         run: npm ci
-      - name: mcp/ typecheck
-        working-directory: mcp
-        run: npm run typecheck
-      - name: mcp/ test
-        working-directory: mcp
-        run: npm test
-      - name: PostShelf Server MCP SDK
-        run: node mcp/check-server.mjs
-      - name: mcp/ build
-        working-directory: mcp
-        run: npm run build
-      - name: mcp/ third-party notices in the built host
-        working-directory: mcp
-        run: npm run check:notices
+      - name: PostShelf Server SQLite restart check
+        run: node server/check.mjs
+      # 通常版と Server 候補版を検査する。公開する成果物は従来の通常版だけ。
+      - run: npm run release:check
       # zip の直下に manifest.json が来るよう dist/ の中身を固める (展開してそのまま chrome://extensions に読み込める)
       - name: Zip dist
         run: cd dist && zip -r ../postshelf-dist.zip .

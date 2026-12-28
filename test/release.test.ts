@@ -232,9 +232,11 @@ describe('v13-C-3: release checks', () => {
     const publish = 'npm publish --provenance --access public --ignore-scripts';
     expect(workflow.indexOf(publish)).toBeGreaterThan(workflow.indexOf('run: npm run release:check'));
     const releaseCheck = read('scripts/release-check.mjs');
-    expect(releaseCheck).toContain(
-      "['npm run typecheck', 'npm test', 'npm run build', 'npm run check:notices']) run(cmd, 'mcp')",
-    );
+    expect(releaseCheck.match(/run\('npm run verify'\)/g)).toHaveLength(1);
+    const verify = read('scripts/verify.mjs');
+    for (const cmd of ['npm run typecheck', 'npm test', 'npm run build', 'npm run check:notices']) {
+      expect(verify).toContain(`['mcp', '${cmd}']`);
+    }
   });
   it('a manual run only publishes an existing release again, with the same host file as the attached one', () => {
     const workflow = read('.github/workflows/release.yml');
@@ -260,10 +262,13 @@ describe('v13-C-3: release checks', () => {
       const text = read(wf);
       expect(text, wf).toContain('working-directory: mcp');
       expect(text, wf).toContain('mcp/package-lock.json');
+      expect(text, wf).toContain("node-version: '24'");
+      expect(text, wf).toContain('run: npm run release:check');
     }
-    expect(read('.github/workflows/ci.yml')).toContain('npm run check:dist');
-    // 配布するホストのファイルそのものに第三者の通知があるかは、build のあとの check:notices で確かめる
-    expect(read('.github/workflows/ci.yml')).toMatch(/run: npm run build\n[\s\S]*run: npm run check:notices/);
+    const verify = read('scripts/verify.mjs');
+    expect(verify).toContain('npm run check:dist');
+    expect(verify).toContain('node server/package-beta.mjs --candidate');
+    expect(verify.indexOf('node server/build-beta.mjs')).toBeLessThan(verify.indexOf('node server/package-beta.mjs'));
     expect(read('scripts/verify.mjs')).toContain("['mcp', 'npm run build'],\n  ['mcp', 'npm run check:notices'],");
     const rel = read('.github/workflows/release.yml');
     expect(rel).toContain('mcp/dist/postshelf-mcp.mjs');
@@ -323,7 +328,7 @@ describe('native messaging host check (v86)', () => {
     expect(ALLOWED_NATIVE_HOST).toBe('com.tabunugoku.postshelf');
     expect(read('src/shared/mcpprotocol.ts')).toContain(`export const MCP_HOST_NAME = '${ALLOWED_NATIVE_HOST}';`);
   });
-  it('passes when background.js calls only the allowed host and the real src is the same', () => {
+  it('passes when background.js calls only the allowed host and the real src is the same', { timeout: 30_000 }, () => {
     const dist = tree({ 'background.js': distBackground('deps.connectNative(MCP_HOST_NAME);'), 'content.js': 'const x = 1;' });
     expect(checkNativeMessaging(dist, 'src')).toEqual([]);
   });

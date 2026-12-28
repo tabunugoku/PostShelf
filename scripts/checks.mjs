@@ -2,6 +2,7 @@
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import ts from 'typescript';
+import { isDeepStrictEqual } from 'node:util';
 import { extensionIdFromKey, idFromDoc, listZip } from './lib.mjs';
 
 /** 必須の権限。増やすときは、利用者への影響を確認してから、ここと test を一緒に直す */
@@ -646,7 +647,7 @@ function inspectNativeAst(sf, label, { allowed, resolveArg }) {
 }
 
 /** src/shared/mcpprotocol.ts の AST から `export const MCP_HOST_NAME = '...'` の値を取り出す */
-function readProtocolHostName(srcDir) {
+export function readProtocolHostName(srcDir) {
   const protocolPath = join(srcDir, 'shared', 'mcpprotocol.ts');
   if (!existsSync(protocolPath)) return undefined;
   const sf = parseSource(protocolPath, readFileSync(protocolPath, 'utf8'));
@@ -779,3 +780,84 @@ export function distNames(distDir) {
   return walk(distDir).map((f) => relative(distDir, f).split(sep).join('/'));
 }
 export { existsSync, listZip };
+
+/** 通常版の基準は変えず、候補版に明示した差分だけを許す。 */
+export function checkServerManifest(manifest, version, baseline = readJson('test/fixtures/parity-update.json')) {
+  const errors = [];
+  if (!manifest.key || extensionIdFromKey(manifest.key) !== baseline.id) errors.push('拡張 ID');
+  const expected = {
+    ...baseline.manifest,
+    version: version.split('-')[0],
+    version_name: version,
+    options_page: 'settings.html',
+    optional_host_permissions: ['https://pbs.twimg.com/*', 'http://127.0.0.1/*', 'https://*.ts.net/*'],
+    content_security_policy: {
+      extension_pages: "script-src 'self'; object-src 'none'; form-action 'none'; " +
+        "connect-src 'self' http://127.0.0.1:17323 https://*.ts.net https://pbs.twimg.com https://api.github.com",
+    },
+  };
+  for (const key of new Set([...Object.keys(expected), ...Object.keys(manifest)])) {
+    if (key !== 'key' && !isDeepStrictEqual(expected[key], manifest[key])) errors.push(key);
+  }
+  return errors;
+}
+
+/** 動的な通信先は URL の文字列検査だけでは判別できない。ビルド後の通信と権限要求を入口ごとに照合する。 */
+export function serverNetworkSurface(file, source) {
+  const sf = parseSource(file, source);
+  const entries = [];
+  const bindings = new Set([
+    'TWIMG_URL', 'isTwimgUrl', 'permission', 'loopback', 'defaultEndpoint', 'IMAGE_ORIGINS', 'NATIVE_MESSAGING_PERMISSIONS', 'RELEASES_API_URL',
+  ]);
+  const record = node => entries.push(node.getText(sf).replace(/\r\n/g, '\n'));
+  const visit = node => {
+    if (ts.isFunctionDeclaration(node) && /^(destination|normalizeEndpoint|permissionFor)$/.test(node.name?.text)) {
+      record(node);
+    }
+    if (ts.isCallExpression(node)) {
+      const name = node.expression.getText(sf);
+      if (/^(fetch|isTwimgUrl|fetchImageBlob|.*\.fetch|.*permissions\??\.request|destination|permissionFor)$/.test(name)) record(node);
+    }
+    if (ts.isIdentifier(node) && /^(WebSocket|XMLHttpRequest|EventSource|sendBeacon|WebTransport)$/.test(node.text)) {
+      record(node);
+    }
+    // 関数を別名で保持してから呼ぶ形、分割代入、call・bind 経由も入口の追加として扱う。
+    if (ts.isIdentifier(node) && ['fetch', 'permissions'].includes(node.text)) {
+      const parent = node.parent;
+      const ref = ts.isPropertyAccessExpression(parent) && parent.name === node ? parent : node;
+      if (ts.isCallExpression(ref.parent) && ref.parent.expression === ref) {
+        // 直接の呼び出しは引数ごと上で記録する。
+      } else if (ts.isPropertyAccessExpression(ref.parent) && ref.parent.expression === ref) {
+        record(ref.parent);
+      } else if (ts.isVariableDeclaration(parent) || ts.isBindingElement(parent)) {
+        record(parent);
+      } else {
+        record(ref);
+      }
+    }
+    if (ts.isStringLiteralLike(node) && /^(fetch|permissions|request|WebSocket|sendBeacon|XMLHttpRequest)$/.test(node.text) &&
+        ts.isElementAccessExpression(node.parent)) record(node.parent);
+    if (ts.isVariableDeclaration(node) && bindings.has(node.name.getText(sf))) record(node);
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        bindings.has(node.left.getText(sf))) record(node);
+    if (ts.isIfStatement(node) && /^(normalizeEndpoint\(endpoint\)|!\["pair"|!await chrome\.permissions\.contains\(permissionFor)/.test(
+      node.expression.getText(sf))) record(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return entries.sort();
+}
+
+/** 再審査した通信箇所だけを許す。通常版・候補版のビルドで基準を書き換えない。 */
+export function checkServerNetwork(file, source, baseline = readJson('test/fixtures/server-network.json')) {
+  const expected = baseline.files[file]?.map(index => baseline.entries[index]).sort();
+  const actual = serverNetworkSurface(file, source);
+  if (isDeepStrictEqual(actual, expected)) return [];
+  const before = expected ?? [];
+  const changes = [];
+  for (const entry of new Set([...before, ...actual])) {
+    const delta = actual.filter(item => item === entry).length - before.filter(item => item === entry).length;
+    if (delta) changes.push((delta > 0 ? '+' : '') + delta + ' ' + entry.slice(0, 160));
+  }
+  return [file + ': 通信・権限要求が基準と不一致', ...changes];
+}

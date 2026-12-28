@@ -10,6 +10,7 @@ const steps = [
   ['.', 'npm run build'],
   ['.', 'node server/build-beta.mjs'],
   ['.', 'npm run check:dist'],
+  ['.', 'node server/package-beta.mjs --candidate'],
   ['mcp', 'npm run typecheck'],
   ['mcp', 'npm test'],
   ['.', 'node mcp/check-server.mjs'],
