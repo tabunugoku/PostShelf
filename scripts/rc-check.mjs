@@ -1,19 +1,22 @@
 // 自分で生成した架空データだけを使う。中断した場合も測定用のディレクトリを残す。
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, statfsSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, statfsSync, unlinkSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { archiveFile } from '../server/archiveFile.ts';
+import { readPortableZip } from '../src/shared/portableZip.ts';
 import { SqliteLibrary } from '../server/src/sqlite.ts';
 
 const mode = process.argv[2];
-assert(process.argv.length === 3 && ['--small', '--full'].includes(mode));
-const scale = mode === '--full' ? 1000 : 2;
+assert(process.argv.length === 3 && ['--small', '--zip64', '--full'].includes(mode));
+const scale = { '--small': 2, '--zip64': 10, '--full': 1000 }[mode];
 const cwd = mkdtempSync(resolve('reports/rc-'));
 console.log(cwd);
 const { bavail, bsize } = statfsSync(cwd);
-assert(bavail * bsize > scale * 60_000_000, '空き容量不足');
+const required = mode === '--zip64' ? 10_000_000_000 : scale * 60_000_000;
+assert(bavail * bsize > required, '空き容量不足');
 
 function run(script, ...args) {
   const start = performance.now();
@@ -32,20 +35,54 @@ assert.equal(stage.uniqueImages, 39 * scale);
 assert.equal(stage.missing, 0);
 assert.equal(stage.verified.reduce((n, row) => n + row.posts, 0), 27 * scale);
 migrate('activate', stage.dir, stage.confirmation, '--confirm');
-const index = migrate('images', stage.dir, '--confirm');
-assert.equal(index.images, stage.uniqueImages);
-assert.equal(index.missing, 0);
-console.log(index);
+if (mode === '--zip64') {
+  // stage が検証済みのコピーを残す。CI で入力と出力の計 2 ファイル分の容量に収める。
+  unlinkSync(join(cwd, 'input.postshelf'));
+  const exported = migrate('export', stage.dir, 'output.postshelf', '--settings', 'none');
+  assert.equal(exported.missing, 0);
+  assert.equal(exported.images, stage.images);
+  const before = await contents(join(stage.dir, 'source.postshelf'));
+  const after = await contents(join(cwd, 'output.postshelf'));
+  assert.deepEqual(after, before);
+  console.log('ZIP64 OK', after.posts.bookmarks.length, after.images.size);
+} else {
+  checkRecovery();
+}
 
-const db = join(stage.dir, 'library.sqlite');
-const backup = JSON.parse(run('server/db.mjs', 'backup', db, '.', '--report'));
-assert.equal(backup.images, index.images);
-assert.equal(backup.missing, 0);
-mkdirSync(join(cwd, 'restored'));
-const restored = run('server/db.mjs', 'restore', dirname(backup.path), 'restored');
-compare(db, restored, ['accounts', 'folders', 'posts', 'memberships', 'changes']);
-compare(join(stage.dir, 'images.sqlite'), join(dirname(restored), 'images.sqlite'), ['refs']);
-probe(restored, stage);
+// 再出力は日時と項目順が変わり得る。投稿・所属は内容で、画像は URL と実体のハッシュで比較する。
+async function contents(path) {
+  const file = archiveFile(path);
+  assert(file.size > 2 ** 32);
+  const files = await readPortableZip(file);
+  const posts = JSON.parse(await files.get('bookmarks.json').text());
+  delete posts.exportedAt;
+  const manifest = JSON.parse(await files.get('manifest.json').text());
+  const images = new Map(manifest.images);
+  assert.equal(images.size, stage.uniqueImages);
+  assert.equal(files.size, images.size + 2);
+  for (const digest of images.values()) {
+    const bytes = await files.get('images/' + digest).arrayBuffer();
+    assert.equal(createHash('sha256').update(new Uint8Array(bytes)).digest('hex'), digest);
+  }
+  return { posts, images };
+}
+
+function checkRecovery() {
+  const index = migrate('images', stage.dir, '--confirm');
+  assert.equal(index.images, stage.uniqueImages);
+  assert.equal(index.missing, 0);
+  console.log(index);
+
+  const db = join(stage.dir, 'library.sqlite');
+  const backup = JSON.parse(run('server/db.mjs', 'backup', db, '.', '--report'));
+  assert.equal(backup.images, index.images);
+  assert.equal(backup.missing, 0);
+  mkdirSync(join(cwd, 'restored'));
+  const restored = run('server/db.mjs', 'restore', dirname(backup.path), 'restored');
+  compare(db, restored, ['accounts', 'folders', 'posts', 'memberships', 'changes']);
+  compare(join(stage.dir, 'images.sqlite'), join(dirname(restored), 'images.sqlite'), ['refs']);
+  probe(restored, stage);
+}
 
 function compare(source, target, tables) {
   const conn = new DatabaseSync(source, { readOnly: true });

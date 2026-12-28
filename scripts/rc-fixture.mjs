@@ -4,9 +4,13 @@ import { open } from 'node:fs/promises';
 import { crc32, deflateSync } from 'node:zlib';
 import { PortableZip } from '../src/shared/portableZip.ts';
 
-const small = process.argv[2] === '--small';
-if (process.argv.length !== 3 || (!small && process.argv[2] !== '--full')) throw new Error('--small | --full');
-const count = small ? 54 : 27000;
+const mode = process.argv[2];
+if (process.argv.length !== 3 || !['--small', '--zip64', '--full'].includes(mode)) {
+  throw new Error('--small | --zip64 | --full');
+}
+// CI では少数の大きな画像で 4 GiB の前後に項目を置く。
+const count = { '--small': 54, '--zip64': 270, '--full': 27000 }[mode];
+const [width, height] = mode === '--zip64' ? [4000, 2800] : [800, 320];
 const now = Date.UTC(2026, 0, 1);
 const hash = data => createHash('sha256').update(data).digest('hex');
 const json = value => Buffer.from(JSON.stringify(value));
@@ -23,8 +27,8 @@ function chunk(type, data) {
 }
 
 // 各行の先頭はフィルターなし。先頭画素の色を変え、重複排除で負荷が減るのを防ぐ。
-const pixels = Buffer.alloc(801 * 320);
-const header = chunk('IHDR', Buffer.concat([integer(800), integer(320), Buffer.from([8, 0, 0, 0, 0])]));
+const pixels = Buffer.alloc((width + 1) * height);
+const header = chunk('IHDR', Buffer.concat([integer(width), integer(height), Buffer.from([8, 0, 0, 0, 0])]));
 function picture(index) {
   pixels.writeUInt32BE(index, 1);
   return Buffer.concat([

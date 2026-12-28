@@ -28,6 +28,9 @@ jobs:
       - run: node server/check.mjs
       - run: node server/build-migration.mjs
       - run: node scripts/rc-check.mjs --small
+      - name: ZIP64 migration and re-export
+        if: runner.os == 'Linux'
+        run: node scripts/rc-check.mjs --zip64
 
   build:
     runs-on: ubuntu-latest
