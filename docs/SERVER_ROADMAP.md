@@ -33,7 +33,7 @@ P は互換性の基盤、R は先に直す不具合と制約。4 と 6 は P04b
 | R01 | P02 | server/migration.ts の出力参照・画像を現在のデータから再計算 | 画像の最終参照削除後も再出力でき、別ポストが参照中なら保つ。元アーカイブは変更しない | 完了（[自動試験](../test/parity-library.test.ts)・[共有時の検査](../test/server-migration.test.ts)）。実機未確認 |
 | R02 | P02 | server/src/sqlite.ts の全文補完と表示断片の更新を一体化 | text と segments が補完後に整合し、検索・カード・復元後の表示が一致 | 完了（[再出力と復元](../test/parity-library.test.ts)・[リンクの保持](../test/sqlite-chrome.test.ts)）。実機未確認 |
 | R03 | P02 | 原本がない init 起点・復元先からの出力経路を用意 | source.postshelf と mapping.json がない新規環境でも、アカウント・保存内容を旧版へ戻せる | 完了（[新規 DB](../test/server-migration.test.ts)・[復元先](../test/parity-library.test.ts)）。実機未確認 |
-| P03 | P02 | 同一 ID の更新と通常版の回帰試験を先に固定 | 保存形式・設定・画像・権限・ネットワークの差を検出できる | 完了（[通常版の更新](../test/local-update.test.ts)・[配布検査](../scripts/dist-check.mjs)）。実機未確認 |
+| P03 | P02 | 同一 ID の更新と通常版の回帰試験を先に固定 | 保存形式・設定・画像・権限・ネットワークの差を検出できる | 完了（[通常版の更新](../test/local-update.test.ts)・[配布検査](../scripts/dist-check.mjs)）。[上書き更新](MANUAL_TEST.md#chrome-v222-update)・[再起動](MANUAL_TEST.md#chrome-restart)を一部実測 |
 | P04 | P03 | 保存先の共通契約と機能別の認可表を定義 | 端末・アカウント・世代・保存先の変更中に旧応答を書き込まない | 完了（[契約と認可表](SERVER_SYNC.md)・[切替試験](../test/server-switch.test.ts)）。実機未確認 |
 | P04a | P04 | 登録単位、アカウント選択、固定 ID とハンドルの対応、権限の見直し | 1登録1アカウントを保つ場合は複数登録を選択。改名・再利用・未割当は本人の確認前に紐付けない | 完了（[複数登録](SERVER_SYNC.md)・[選択試験](../test/server-registration.test.ts)・[対応変更](../test/sqlite-devices.test.ts)）。実機未確認 |
 | P04b | P04a | 旧クライアントと新サーバー、逆の組合せの読み書き可否を定義 | 未対応操作は書込前に拒否。古いクライアントの更新で未知のフィールドが消えない | 完了（[片側更新](SERVER_SYNC.md)・[同期と保存](../test/sqlite-chrome.test.ts)・[端末](../test/server-chrome-session.test.ts)）。実機未確認 |
@@ -78,7 +78,7 @@ P は互換性の基盤、R は先に直す不具合と制約。4 と 6 は P04b
 |---|---|---|---|---|
 | 6D-0 | P04b | 所有者の承認を得て CLAUDE.md と constraints-reviewer に Server 通信の許可範囲を明記し、popup の説明も現行に合わせる。 通信先、任意権限、CSP、拡張 ID、Server 配布物を scripts/checks.mjs とリリース CI で検査 | 権限を一括許可せず、接続先を限定。対応ランタイムで npm run verify と npm run release:check を候補成果物にも適用 | [許可範囲承認済み・検査実装](PUBLISH.md)。実機未確認 |
 | 6D-1 | 6D-0 | 同一 PC と Tailscale Serve HTTPS に限定。代替 VPN は今回の公開条件から除外 | 所有者による[公開条件の変更](POSTSHELF_SERVER.md)の承認。未登録・失効・遠隔無効の拒否を検査 | 承認済み・自動試験済み。実機未確認 |
-| 6D | 6D-1、P03、6B-3、6C-1b、6C-2 | 統合前に未選択時の popup・管理画面・設定・X の通信と権限要求を自動試験。非公開の候補ビルドで通常版に選択式の保存先を統合、配布検査 | 同一 ID の更新で意図しない権限追加・Server 接続なし。未登録・登録途中・失効・接続断も検証 | [候補版に統合](SERVER_SYNC.md)・実機未確認 |
+| 6D | 6D-1、P03、6B-3、6C-1b、6C-2 | 統合前に未選択時の popup・管理画面・設定・X の通信と権限要求を自動試験。非公開の候補ビルドで通常版に選択式の保存先を統合、配布検査 | 同一 ID の更新で意図しない権限追加・Server 接続なし。未登録・登録途中・失効・接続断も検証 | [候補版に統合](SERVER_SYNC.md)。[更新と失効後の再登録](MANUAL_TEST.md#chrome-rc-update)を一部実測 |
 | 6E-1 | R03、P05、6C-1、4C-1 | 可搬設定をどの時点・端末から出すか定義し、移行元の設定と区別 | 設定なし・変更済み・削除したフォルダ参照を試験。端末固有設定・認証は移送しない | [設定選択を実装](SERVER_MIGRATION.md)・実機未確認 |
 | 6E | 6D、4C-2、4D-1、6E-1 | バージョン混在、移行・切り戻し、JSON と .postshelf の統合・置換 | 新旧組合せで未対応操作を確定前に拒否。旧版の単純上書きを避け、新規書込停止→全端末の未送信・競合を照合し解消（未確認・未解消なら中断）→退避→最新データの出力→隔離した旧版への復元で画像を含む再読込、件数、空欄を含む仕分けキーの順序を照合 | [確認票と再出力を実装](SERVER_MIGRATION.md)。旧版コードで照合・実機未確認 |
 | 6F | 6E | 設定・CLI で接続、失効、再登録、診断、更新、撤去を案内 | 日英の手順だけで別環境に復旧。macOS・Windows で異常終了後の自動再起動を実装・検証。診断結果に本文・トークンを含めない | [実装済み](SERVER_SERVICE.md)。[Windows・macOS 復帰確認](MANUAL_TEST.md#service-recovery)、[別 PC 復旧](MANUAL_TEST.md#cross-pc-recovery)は Windows・macOS 間で同期 API を確認し、[Mac 復旧先への Chrome 合流](MANUAL_TEST.md#chrome-restore-join)も確認した。[Chrome で旧試験版からの更新と再登録](MANUAL_TEST.md#chrome-rc-update)を確認済み |

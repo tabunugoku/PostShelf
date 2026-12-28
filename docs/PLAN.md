@@ -8,7 +8,7 @@ v2.2.2 の操作とデータを維持し、自分の PC やサーバーに保存
 v2.2.2 の[共通試験データと期待値](SERVER_PARITY.md#reference-data)を採取した。
 R01 で投稿削除後の画像の再出力を、R02 で全文補完後のカード表示を修正した。
 R03 で[新規 DB・SQLite 復元先からの出力](SERVER_MIGRATION.md#export-db)を追加した。
-P03 で通常版の更新時の回帰試験を追加した。Chrome での上書き更新は実機未確認。
+P03 で通常版の更新時の回帰試験を追加した。Windows の Chrome で[同一 ID の上書き更新](MANUAL_TEST.md#chrome-v222-update)と[再起動後の保持](MANUAL_TEST.md#chrome-restart)を一部確認した。
 P04 で[保存先と認可の契約](SERVER_SYNC.md)を定義し、切替前の応答の反映を防ぐ試験を追加した。
 P04a で試用版の設定画面から同一サーバーの複数登録を選べるようにした。登録ごとに固定 ID と権限を分ける。
 P04b で[片側更新時の読み書き](SERVER_SYNC.md)を定義し、未対応の送信を保留するようにした。
