@@ -54,7 +54,7 @@ function Copies({ device }: { device?: Device }) {
         <strong>{row.handle ? '@' + row.handle : account}</strong>
         <p class="muted">{endpoint} · {serverId} · {epoch} · {account}</p>
         <p>{waiting}</p>
-        {row.registered && <a href="pair.html">{t('serverForget')}</a>}
+        {row.registered && <a href="settings.html?registration">{t('serverForget')}</a>}
         {(['idb', 'dir'] as const).map(backend => {
           const { bytes, files } = row.usage[backend];
           const total = rows.reduce((sum, item) => sum + item.usage[backend].bytes, 0);
@@ -158,7 +158,7 @@ function Options({ local }: { local: boolean }) {
     <fieldset class="setting-group">
       <legend>{serverName}</legend>
       <div class="io">
-        <a href="pair.html">{t('serverEndpoint')} · {t('settings')}</a>
+        <a href="settings.html?registration">{t('serverEndpoint')} · {t('settings')}</a>
         <a href="manager.html">{t('openManager')}</a>
       </div>
       {page && <p>@{page.handle} · {page.scopes?.join(', ')}</p>}

@@ -1669,9 +1669,14 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
     <>
       {notices}
       {chrome.runtime.getManifest?.()?.options_page === 'settings.html' &&
-        <button onClick={() => void chrome.tabs.create({ url: 'settings.html#device' })}>
-          {t('serverLocalData')}
-        </button>}
+        <div class="io">
+          <button onClick={() => void chrome.tabs.create({ url: 'settings.html?registration' })}>
+            {t('serverEndpoint')}
+          </button>
+          <button onClick={() => void chrome.tabs.create({ url: 'settings.html#device' })}>
+            {t('serverLocalData')}
+          </button>
+        </div>}
       <SettingsPage
         surface={surface}
         onChanged={() => void reload()}

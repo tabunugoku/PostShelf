@@ -60,8 +60,8 @@ function Library({ replica, binding, update, surface }: Snapshot & { surface: Su
     <a
       class="fr-name"
       style={{ color: 'inherit', textDecoration: 'none' }}
-      href="server.html"
-      target={surface.onOverlayClose ? '_blank' : undefined}
+      href="settings.html?registration"
+      target="_blank"
       rel="noopener"
       title={serverName}
     >@{page.handle}</a>

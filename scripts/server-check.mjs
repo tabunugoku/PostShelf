@@ -22,7 +22,7 @@ const server = [
   ...['CLI', 'DB', 'SERVICE', 'CHROME', 'MIGRATION', 'IMAGES', 'MCP', 'SYNC'].map(name => 'docs/SERVER_' + name + '.md'),
 ];
 
-const extra = ['pair.html', 'pair.js', 'server.html', 'server.js', 'library.css', 'settings.html'];
+const extra = ['library.css', 'settings.html', 'settings.js'];
 const replaced = new Set(['manifest.json', 'background.js', 'content.js', 'manager.js', 'popup.js']);
 const version = BETA_VERSION;
 const dir = 'reports/server-beta';
@@ -48,18 +48,11 @@ export function chromeEntries() {
   const entries = names.map(name => {
     const data = readFileSync(join(dir, name));
     if (name.endsWith('.js')) errors.push(...checkServerNetwork(name, data.toString()));
-    if (name === 'server.html' || name === 'pair.html') {
-      const page = name.slice(0, -5);
-      const html = `<!doctype html>
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="connect-src 'self' http://127.0.0.1:17323 https://*.ts.net">
-<title>PostShelf Server</title>
-<link rel="stylesheet" href="library.css">
-<body><script defer src="${page}.js"></script></body>`;
-      if (data.toString() !== html) errors.push(name);
+    if (name === 'settings.html') {
+      const html = readFileSync('dist/manager.html', 'utf8').replace('src="manager.js"', 'src="settings.js"');
+      if (!html.includes('src="settings.js"') || html !== data.toString()) errors.push(name);
     } else if (!replaced.has(name) && !name.endsWith('.js')) {
       let source = join('dist', name);
-      if (name === 'settings.html') source = 'dist/manager.html';
       if (name === 'library.css') source = 'server/chrome/library.css';
       if (!readFileSync(source).equals(data)) errors.push(name);
     }

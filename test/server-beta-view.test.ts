@@ -26,9 +26,8 @@ it.each(['/popup.html', '/sidepanel.html'])('%s も Server の複製を開く', 
 
 it.each([
   [undefined, false, 'local'],
-  ['pending', false, 'pair.html'],
+  ['pending', false, 'settings.html?registration'],
   [{ account: 'a' }, false, 'overview'],
-  [{ account: 'a' }, true, 'server.html'],
 ] as const)('管理画面の保存先 %j と埋め込み %s で入口を選ぶ', async (selected, embedded, expected) => {
   const window = {};
   vi.stubGlobal('window', window);
@@ -38,4 +37,14 @@ it.each([
   await import('../server/chrome/beta-view');
   await vi.waitFor(() => expect(opened).toHaveBeenCalledWith(expected));
   expect(opened).toHaveBeenCalledTimes(1);
+});
+
+it('許可のない埋め込みでは登録画面にも管理画面にも進まない', async () => {
+  vi.stubGlobal('window', {});
+  vi.stubGlobal('parent', {});
+  vi.stubGlobal('location', { pathname: '/manager.html', replace: opened });
+  mode.mockClear();
+  await import('../server/chrome/beta-view');
+  expect(mode).not.toHaveBeenCalled();
+  expect(opened).not.toHaveBeenCalled();
 });

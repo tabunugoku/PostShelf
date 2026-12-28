@@ -167,14 +167,4 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (!matches()) return reply(wait);
     return handleMessage(message, result => reply(matches() ? result : wait));
   }
-  if (message?.type !== 'serverDialog' || sender.url !== chrome.runtime.getURL('server.html')) return;
-  void getSettings().then(async settings => {
-    if (!settings.autoCollect.enabled || !isBookmarksPath(location.pathname) || account() !== message.handle) {
-      return reply(false);
-    }
-    if (!await authorize(message.binding, message.handle)) return reply(false);
-    await openAutoCollectDialog(() => authorize(message.binding, message.handle));
-    reply(true);
-  }).catch(() => reply(false));
-  return true;
 });

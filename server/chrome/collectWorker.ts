@@ -178,7 +178,7 @@ export const handleCollect: Parameters<typeof chrome.runtime.onMessage.addListen
     return true;
   }
   if (message?.type === 'serverManager') {
-    void chrome.tabs.create({ url: chrome.runtime.getURL('server.html') });
+    void chrome.tabs.create({ url: chrome.runtime.getURL('manager.html') });
     return;
   }
   if (message?.type !== 'serverCollect' || !isBookmarksPath(url.pathname)) return;

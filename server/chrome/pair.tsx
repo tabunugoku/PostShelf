@@ -184,7 +184,7 @@ function Pair() {
       </fieldset>
     </form>}
     {target === 'pending' ? <Compare key={revision + String(active)} active={active} /> :
-      active && <a href={beta ? 'server.html' : 'manager.html'}>{t('openManager')}</a>}
+      active && <a href="manager.html">{t('openManager')}</a>}
     </>}
   </main>;
 }

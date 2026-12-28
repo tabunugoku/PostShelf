@@ -9,6 +9,7 @@ const steps = [
   ['.', 'node server/build-migration.mjs'],
   ['.', 'npm run build'],
   ['.', 'node server/build-beta.mjs'],
+  ['.', 'node scripts/check-local-entries.mjs'],
   ['.', 'npm run check:dist'],
   ['.', 'node server/package-beta.mjs --candidate'],
   ['mcp', 'npm run typecheck'],

@@ -21,7 +21,8 @@ const manifest = JSON.parse(readFileSync(file, 'utf8'));
 manifest.version = BETA_VERSION.split('-')[0];
 manifest.version_name = BETA_VERSION;
 manifest.options_page = 'settings.html';
-cpSync(join(outdir, 'manager.html'), join(outdir, manifest.options_page));
+const settings = readFileSync(join(outdir, 'manager.html'), 'utf8').replace('src="manager.js"', 'src="settings.js"');
+writeFileSync(join(outdir, manifest.options_page), settings);
 // 宣言は候補の範囲。実際の許可は登録時に選んだホストだけに求める。
 manifest.optional_host_permissions.push('http://127.0.0.1/*', 'https://*.ts.net/*');
 manifest.content_security_policy = {
@@ -32,22 +33,13 @@ manifest.content_security_policy = {
 };
 writeFileSync(file, JSON.stringify(manifest, null, 2));
 cpSync('server/chrome/library.css', join(outdir, 'library.css'));
-for (const name of ['server', 'pair']) {
-  writeFileSync(join(outdir, name + '.html'), `<!doctype html>
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="connect-src 'self' http://127.0.0.1:17323 https://*.ts.net">
-<title>PostShelf Server</title>
-<link rel="stylesheet" href="library.css">
-<body><script defer src="${name}.js"></script></body>`);
-}
 await build({
   entryPoints: {
     manager: 'server/chrome/beta-view.ts',
+    settings: 'server/chrome/beta-settings.ts',
     popup: 'server/chrome/beta-view.ts',
     background: 'server/chrome/beta-background.ts',
     content: 'server/chrome/beta-content.ts',
-    server: 'server/chrome/manager.tsx',
-    pair: 'server/chrome/pair.tsx',
   },
   define: { __SERVER_BETA__: 'true', __SERVER_ENDPOINT__: JSON.stringify(endpoint) },
   outdir,

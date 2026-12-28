@@ -3,7 +3,10 @@
 配布は Chrome Web Store ではなく、デベロッパーモードでの手動インストールです。利用者向けの手順は [INSTALL.md](INSTALL.md) ([English](INSTALL.en.md))。
 このページは、リリースする人 (開発者) 向けです。ストア公開のための項目は、末尾に「いまは行わない (参考)」として残しています。
 
-## Server 候補版の検査（6D-0）
+## Server 候補版の検査（6D-0・6D）
+
+`scripts/check-local-entries.mjs` はビルド済みの画面と X のスクリプトを jsdom で起動し、未選択時の通信と権限要求、登録途中・未登録時の各入口を検査する。
+実際の Chrome での更新と切替は [実機確認](MANUAL_TEST.md#server-tests) に残す。
 
 ### 脅威モデル
 
