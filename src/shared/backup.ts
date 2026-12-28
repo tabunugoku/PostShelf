@@ -2,7 +2,7 @@ import { openStore } from './cacheops';
 import type { ImageStore } from './imagecache';
 import { isTwimgUrl, isXImageUrl, rasterType, visitPostImages, withImageSize } from './media';
 import { hasImagePermission } from './permissions';
-import { PortableZip, readPortableZip } from './portableZip';
+import { PortableZip, readPortableZip, type ZipPart } from './portableZip';
 import {
   imageKey, pruneImages, readRestored, restoredIndex, stageImage, stageIndex, withRestoreLock,
 } from './restoredImages';
@@ -35,7 +35,7 @@ function check(ok: unknown): asserts ok {
 }
 
 /** バックアップ内の各ファイルを照合する。 */
-export async function sha256(blob: Blob): Promise<string> {
+export async function sha256(blob: ZipPart): Promise<string> {
   const bytes = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
   return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('');
 }
@@ -300,7 +300,7 @@ export async function writeBackup(
 }
 
 /** 復元前の確認用。画像の本体はその場で読み込まず、元ファイル上の範囲だけを保持する。 */
-export async function inspectBackup(file: Blob, checkpoint?: () => Promise<void>, strict = false) {
+export async function inspectBackup(file: ZipPart, checkpoint?: () => Promise<void>, strict = false) {
   const files = await readPortableZip(file, checkpoint, strict);
   const manifest = files.get('manifest.json');
   const posts = files.get('bookmarks.json');
@@ -319,7 +319,7 @@ export async function inspectBackup(file: Blob, checkpoint?: () => Promise<void>
   } else check(meta.settings === null);
   const allowed = sources(data, { media: true, avatars: true });
   const refs = new Map<string, string>();
-  const blobs = new Map<string, Blob>();
+  const blobs = new Map<string, ZipPart>();
   for (const entry of meta.images) {
     check(Array.isArray(entry) && entry.length === 2);
     const [url, hash] = entry;

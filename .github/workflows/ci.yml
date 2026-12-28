@@ -9,6 +9,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # RC の縮小試験。架空の保存先はランナー内だけで使い、配布物に含めない。
+  server-rc:
+    if: github.event_name == 'pull_request' && github.base_ref == 'beta/3.0.0'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: node server/check.mjs
+      - run: node server/build-migration.mjs
+      - run: node scripts/rc-check.mjs --small
+      - name: ZIP64 migration and re-export
+        if: runner.os == 'Linux'
+        run: node scripts/rc-check.mjs --zip64
+
   build:
     runs-on: ubuntu-latest
     steps:
