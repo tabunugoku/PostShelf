@@ -1,7 +1,8 @@
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { clearStorageError, reportStorageError, useStorageError } from '../../src/manager/errorBus';
-import { SettingsPage } from '../../src/manager/Settings';
+import { capturePreferences } from '../preferences';
+import { downloadJson, SettingsPage } from '../../src/manager/Settings';
 import { FullTextSection } from '../../src/manager/FullText';
 import { formatBytes } from '../../src/manager/ImageCache';
 import { getSettings, onSettingsChanged } from '../../src/shared/settings';
@@ -165,6 +166,9 @@ function Options({ local }: { local: boolean }) {
       {error && <p role="alert">{error}</p>}
       {page?.backupWarning && <p role="alert">{t('serverBackupWarning')}</p>}
       <p class="muted">{t('serverSharedSettings')}</p>
+      {!local && <button onClick={() => void downloadJson(capturePreferences, 'postshelf-preferences')}>
+        {t('serverExportPreferences')}
+      </button>}
       {!local && <p>{t('serverOwnerData')} <code>node server/db.mjs account-data</code></p>}
     </fieldset>
     {storageError && <div role="alert">

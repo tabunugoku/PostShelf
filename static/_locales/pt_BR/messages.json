@@ -1994,5 +1994,8 @@
   },
   "serverOwnerData": {
     "message": "Para mover dados entre contas, apagar os dados de uma conta ou redefinir todos os dados, o proprietário do servidor cria uma nova biblioteca a partir de um backup. A biblioteca original e as cópias nos dispositivos são mantidas."
+  },
+  "serverExportPreferences": {
+    "message": "Exportar as configurações atuais deste dispositivo (apenas as transferíveis)"
   }
 }

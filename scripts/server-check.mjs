@@ -132,7 +132,27 @@ export function smokeServer(entries) {
         store.close();
       }
     `], { cwd, timeout: 30000 });
-    execFileSync(process.execPath, ['reports/migrate.mjs', 'export-db', data, join(cwd, 'check.postshelf')], { cwd });
+    const command = ['reports/migrate.mjs', 'export-db', data, join(cwd, 'check.postshelf')];
+    for (const args of [['--settings'], ['--settings', 'unknown'], ['--settings-file']]) {
+      try {
+        execFileSync(process.execPath, [...command, ...args], { cwd, stdio: 'pipe' });
+      } catch (error) {
+        if (String(error.stderr).includes('INVALID_ARGUMENTS')) continue;
+        throw error;
+      }
+      throw new Error('INVALID_SETTINGS_ACCEPTED');
+    }
+    execFileSync(process.execPath, [...command, '--settings', 'none'], { cwd });
+    // ブラウザで書き出した形式を、展開した CLI だけで読めることも確認する。
+    const prefs = join(cwd, 'preferences.json');
+    writeFileSync(prefs, readFileSync('test/fixtures/server-preferences.json'));
+    const args = [
+      'reports/migrate.mjs', 'export-db', data, join(cwd, 'device.postshelf'), '--settings-file', prefs,
+    ];
+    const result = JSON.parse(execFileSync(process.execPath, args, { cwd, encoding: 'utf8' }));
+    if (result.settingsSource !== 'device' || !result.settings || result.removedFolderReferences !== 2) {
+      throw new Error('INVALID_SETTINGS_EXPORT');
+    }
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

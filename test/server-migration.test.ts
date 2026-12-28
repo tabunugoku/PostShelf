@@ -14,6 +14,10 @@ import { imageReady, imageRequest } from '../server/src/imageApi';
 import { Devices } from '../server/src/devices';
 import { imageTransfer } from '../server/chrome/imageTransfer';
 import { renameSync, statfsSync, unlinkSync } from 'node:fs';
+import { installChromeMock } from './chrome-mock';
+import { capturePreferences } from '../server/preferences';
+import { getSettings } from '../src/shared/settings';
+import { restorePortableData } from '../src/shared/storage';
 import { activate, exportGeneration, preview, stage } from '../server/migration';
 import { SqliteLibrary } from '../server/src/sqlite';
 import { inspectBackup, sha256 } from '../src/shared/backup';
@@ -67,17 +71,20 @@ async function fixture(mode = '') {
     app: 'PostShelf', version: 2, exportedAt: 1, folders, bookmarks,
     accounts,
   });
-  const settings = json({ language: 'ja' });
+  const settings = json(mode === 'stale-settings'
+    ? { language: 'ja', lastFolderId: 'deleted', triageKeyFolders: ['gone', 'deleted'] }
+    : { language: 'ja' });
   const hash = mode === 'hash' ? '0'.repeat(64) : await sha256(image);
   const blobs: Blob[] = [];
   const zip = new PortableZip(async chunk => { blobs.push(chunk); });
   await zip.add('bookmarks.json', posts);
-  await zip.add('settings.json', settings);
+  if (mode !== 'no-settings') await zip.add('settings.json', settings);
   if (mode !== 'missing') await zip.add('images/' + hash, image);
   const images = mode === 'missing' ? [] : [[imageKey(url), hash]];
   if (mode === 'sharedHash') images.push([imageKey(quotedMedia), hash]);
   await zip.add('manifest.json', json({
-    app: 'PostShelf', version: 1, bookmarks: await sha256(posts), settings: await sha256(settings),
+    app: 'PostShelf', version: 1, bookmarks: await sha256(posts),
+    settings: mode === 'no-settings' ? null : await sha256(settings),
     images, failed: 0,
   }));
   await zip.finish();
@@ -113,7 +120,18 @@ it('init した DB から現在のハンドルと保存内容を出力し、固�
   await expect(exportGeneration(parent, file)).rejects.toMatchObject({ code: 'ENOENT' });
   expect(existsSync(file)).toBe(false);
   await exportGeneration(parent, file, 'export-db');
-  const { data, missing } = await inspectBackup(await openAsBlob(file));
+  const { data, missing, prefs } = await inspectBackup(await openAsBlob(file));
+  expect(prefs).toBeUndefined();
+  const output = join(dirname(file), 'with-settings.postshelf');
+  await expect(exportGeneration(parent, output, 'export-db', 'source')).rejects.toThrow('NO_SOURCE_SETTINGS');
+  const local = installChromeMock();
+  local.settings = { language: 'es', lastFolderId: '@archive' };
+  const pathToSettings = join(dirname(file), 'settings.json');
+  writeFileSync(pathToSettings, JSON.stringify(await capturePreferences()));
+  await exportGeneration(parent, output, 'export-db', { file: pathToSettings });
+  expect((await inspectBackup(await openAsBlob(output))).prefs).toMatchObject({
+    language: 'es', lastFolderId: '@archive',
+  });
   expect(data.accounts.map(a => a.id)).toEqual(['sample_new', 'sample_empty']);
   expect(data.folders).toMatchObject([{ accountId: 'sample_new', name: '星図' }]);
   expect(data.bookmarks).toMatchObject([{ accountId: 'sample_new', folderIds: [data.folders[0].id] }]);
@@ -149,6 +167,78 @@ it('未割当の固定 ID が複数あるときは旧版の未設定に統合し
   }
   await expect(exportGeneration(parent, file, 'export-db')).rejects.toThrow('AMBIGUOUS_ACCOUNT');
   expect(existsSync(file)).toBe(false);
+});
+
+it('移行原本に設定がない場合は省略できるが明示的な原本指定は拒否する', async () => {
+  await fixture('no-settings');
+  const { dir, confirmation } = await stage(file, parent);
+  await activate(dir, confirmation);
+  const output = join(parent, 'output.postshelf');
+  await expect(exportGeneration(dir, output, 'export', 'source')).rejects.toThrow('NO_SOURCE_SETTINGS');
+  expect(await exportGeneration(dir, output)).toMatchObject({ settingsSource: 'none', settings: false });
+  expect((await inspectBackup(await openAsBlob(output))).prefs).toBeUndefined();
+});
+
+it('移行原本の仕分け先がすべて削除済みでも空き番号を保って読み戻せる', async () => {
+  await fixture('stale-settings');
+  const { dir, confirmation } = await stage(file, parent);
+  await activate(dir, confirmation);
+  const output = join(parent, 'output.postshelf');
+  const result = await exportGeneration(dir, output, 'export', 'source');
+  expect(result.removedFolderReferences).toBe(3);
+  expect((await inspectBackup(await openAsBlob(output))).prefs).toMatchObject({
+    triageKeyFolders: ['', ''], lastFolderId: 'all',
+  });
+});
+
+it('取り出した時点の設定を移行原本と区別し、消えたフォルダの数字キーだけを空ける', async () => {
+  await fixture();
+  const { dir, confirmation } = await stage(file, parent);
+  await activate(dir, confirmation);
+  const local = installChromeMock();
+  local.settings = {
+    language: 'fr', lastFolderId: 'deleted', folderTreeCollapsed: ['a', 'deleted'],
+    triageKeyMode: 'manual', triageKeyFolders: ['deleted', 'c'], viewAccount: 'sample_a',
+    imageCache: { enabled: true }, mcpBridge: true, syncNative: true, updateCheck: true,
+  };
+  local.serverMode = { endpoint: 'https://sample.demo.ts.net' };
+  local.device = { token: 'private' };
+  const snapshot = await capturePreferences();
+  const path = join(parent, 'preferences.json');
+  writeFileSync(path, JSON.stringify(snapshot));
+  expect(readFileSync(path, 'utf8')).not.toMatch(/private|ts.net|sample_a|imageCache|mcp|syncNative|updateCheck/i);
+  local.settings = { language: 'en', fullText: false };
+  const out = join(parent, 'current.postshelf');
+  const result = await exportGeneration(dir, out, 'export', { file: path });
+  expect(result).toMatchObject({
+    settingsSource: 'device', settingsCapturedAt: snapshot.capturedAt, removedFolderReferences: 3,
+  });
+  const { data, prefs } = await inspectBackup(await openAsBlob(out));
+  expect(prefs).toMatchObject({
+    language: 'fr', lastFolderId: 'all', folderTreeCollapsed: ['a'], triageKeyFolders: ['', 'c'],
+  });
+  const target = installChromeMock();
+  target.settings = { fullText: false };
+  await restorePortableData(data, true, prefs);
+  expect(await getSettings()).toMatchObject({ language: 'fr', fullText: false, triageKeyFolders: ['', 'c'] });
+  const original = join(parent, 'original.postshelf');
+  expect(await exportGeneration(dir, original)).toMatchObject({ settingsSource: 'source', removedFolderReferences: 0 });
+  expect((await inspectBackup(await openAsBlob(original))).prefs?.language).toBe('ja');
+});
+
+it('設定の省略を選べる。端末用の項目が混じれば出力せず、原本に戻さない', async () => {
+  await fixture();
+  const { dir, confirmation } = await stage(file, parent);
+  await activate(dir, confirmation);
+  const output = join(parent, 'none.postshelf');
+  installChromeMock();
+  const snapshot = await capturePreferences();
+  const path = join(parent, 'settings.json');
+  writeFileSync(path, JSON.stringify({ ...snapshot, settings: { ...snapshot.settings, token: 'private' } }));
+  await expect(exportGeneration(dir, output, 'export', { file: path })).rejects.toThrow('INVALID_SETTINGS_FILE');
+  expect(existsSync(output)).toBe(false);
+  expect(await exportGeneration(dir, output, 'export', 'none')).toMatchObject({ settingsSource: 'none' });
+  expect((await inspectBackup(await openAsBlob(output))).prefs).toBeUndefined();
 });
 
 it('確認後に有効化し、追加したフォルダと全アカウントの画像・引用・所属を再出力する', async () => {

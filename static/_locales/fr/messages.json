@@ -1994,5 +1994,8 @@
   },
   "serverOwnerData": {
     "message": "Pour déplacer des données entre comptes, effacer celles d’un compte ou réinitialiser toutes les données, le propriétaire du serveur crée une nouvelle bibliothèque à partir d’une sauvegarde. La bibliothèque d’origine et les copies sur les appareils sont conservées."
+  },
+  "serverExportPreferences": {
+    "message": "Exporter les paramètres actuels de cet appareil (paramètres transférables uniquement)"
   }
 }

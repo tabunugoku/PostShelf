@@ -11,7 +11,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { inspectBackup, raster, referencedImages, sha256 } from '../src/shared/backup';
 import { PortableZip } from '../src/shared/portableZip';
 import { validatePortableData, type ExportData } from '../src/shared/storage';
-import { accountIdOf, UNKNOWN_ACCOUNT_ID } from '../src/shared/libraryModels';
+import { portableSettings } from '../src/shared/settings';
+import { ARCHIVE_ID, RECENT_ID } from '../src/shared/query';
+import { preferencesFormat } from './preferences';
+import { accountIdOf, ALL_FOLDER_ID, INBOX_ID, UNKNOWN_ACCOUNT_ID } from '../src/shared/libraryModels';
 import { verifyDatabase } from './src/recovery';
 import { SCHEMA } from './src/schema.mjs';
 import { libraryProof } from './proof';
@@ -343,8 +346,50 @@ export async function activate(dir: string, confirmation: string) {
 
 const json = (value: unknown) => new Blob([JSON.stringify(value)]);
 
+type Preferences = ReturnType<typeof portableSettings>;
+type Selection = 'none' | 'source' | { file: string };
+
+function selectPreferences(choice: Selection, original?: Preferences) {
+  if (choice === 'none') return { origin: 'none' };
+  if (choice === 'source') {
+    check(original, 'NO_SOURCE_SETTINGS');
+    return { origin: 'source', prefs: original };
+  }
+  // 設定ファイルを丸ごと転記しない。通常版で復元できる項目と値だけを受け付ける。
+  const stat = lstatSync(choice.file);
+  check(stat.isFile() && stat.size <= 4 * 1024 * 1024, 'INVALID_SETTINGS_FILE');
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(choice.file, 'utf8'));
+  } catch {
+    throw new Error('INVALID_SETTINGS_FILE');
+  }
+  check(raw?.format === preferencesFormat && Number.isSafeInteger(raw.capturedAt) &&
+    raw.capturedAt > 0 && raw.capturedAt <= 8.64e15, 'INVALID_SETTINGS_FILE');
+  const prefs = portableSettings(raw.settings);
+  const capturedAt = raw.capturedAt;
+  check(isDeepStrictEqual(raw, { format: preferencesFormat, capturedAt, settings: prefs }), 'INVALID_SETTINGS_FILE');
+  return { origin: 'device', prefs, capturedAt };
+}
+
+function currentFolders(prefs: Preferences, data: ExportData) {
+  const ids = new Set(data.folders.map(folder => folder.id));
+  const views = [ALL_FOLDER_ID, INBOX_ID, RECENT_ID, ARCHIVE_ID];
+  const last = prefs.lastFolderId;
+  const available = (id: string) => ids.has(id) && !views.includes(id);
+  return {
+    ...prefs,
+    lastFolderId: views.includes(last) || ids.has(last) ? last : ALL_FOLDER_ID,
+    folderTreeCollapsed: (prefs.folderTreeCollapsed ?? []).filter(available),
+    // 数字キーの途中に空きがあっても後続の割り当てを詰めない。
+    triageKeyFolders: (prefs.triageKeyFolders ?? []).map(id => available(id) ? id : ''),
+  };
+}
+
 /** 現在の保存内容を Chrome 復元形式で書き出す。DB 単体の出力は明示した場合だけ許可する。 */
-export async function exportGeneration(dir: string, output: string, mode: ExportMode = 'export') {
+export async function exportGeneration(
+  dir: string, output: string, mode: ExportMode = 'export', choice?: Selection,
+) {
   check(!lstatSync(output, { throwIfNoEntry: false }), 'OUTPUT_EXISTS');
   const { data, backup } = await readGeneration(dir, mode);
   if (mode === 'export-db') {
@@ -355,7 +400,15 @@ export async function exportGeneration(dir: string, output: string, mode: Export
   const verifiedCounts = counts(data);
   data.exportedAt = Date.now();
   const posts = json(data);
-  const settings = backup?.prefs && json(backup.prefs);
+  const selected = selectPreferences(choice ?? (backup?.prefs ? 'source' : 'none'), backup?.prefs);
+  const prefs = selected.prefs && currentFolders(selected.prefs, data);
+  const original = selected.prefs;
+  const removedFolderReferences = original && prefs
+    ? Number(original.lastFolderId !== prefs.lastFolderId) +
+      (original.folderTreeCollapsed?.length ?? 0) - prefs.folderTreeCollapsed.length +
+      (original.triageKeyFolders ?? []).filter((id, index) => id && !prefs.triageKeyFolders[index]).length
+    : 0;
+  const settings = prefs && json(prefs);
   const refs = backup ? referencedImages(data, backup.refs) : new Map<string, string>();
   // 異なる画像キーで同じ実体を共有することがある。容量と出力はハッシュ単位で数える。
   const hashes = new Set(refs.values());
@@ -383,9 +436,12 @@ export async function exportGeneration(dir: string, output: string, mode: Export
     await file.close();
     const verified = await inspect(temp);
     check(isDeepStrictEqual(verified.data, data) &&
-      isDeepStrictEqual(verified.refs, refs), 'READBACK_MISMATCH');
+      isDeepStrictEqual(verified.prefs, prefs) && isDeepStrictEqual(verified.refs, refs), 'READBACK_MISMATCH');
     linkSync(temp, output);
-    return { verified: verifiedCounts, images: verified.refs.size, missing: verified.missing, settings: !!verified.prefs };
+    return {
+      verified: verifiedCounts, images: verified.refs.size, missing: verified.missing, settings: !!verified.prefs,
+      settingsSource: selected.origin, settingsCapturedAt: selected.capturedAt ?? null, removedFolderReferences,
+    };
   } finally {
     await file.close();
     rmSync(temp, { force: true });

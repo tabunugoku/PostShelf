@@ -10,6 +10,13 @@ async function run() {
   if (action === 'add-image' && path && value && confirm && extra.length === 3 && extra[2] === '--confirm') {
     return indexImages(path, { account: value, key: confirm, file: extra[0], hash: extra[1] });
   }
+  if ((action === 'export' || action === 'export-db') && path && value && extra.length === 1) {
+    const [option] = extra;
+    if (confirm === '--settings' && ['source', 'none'].includes(option)) {
+      return exportGeneration(path, value, action, option);
+    }
+    if (confirm === '--settings-file' && option) return exportGeneration(path, value, action, { file: option });
+  }
   if (path && value && !extra.length) {
     if (action === 'activate' && confirm === '--confirm') return activate(path, value);
     if (confirm === undefined) {

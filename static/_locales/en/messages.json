@@ -1994,5 +1994,8 @@
   },
   "serverOwnerData": {
     "message": "To move data between accounts, erase one account’s data or reset all data, the server owner creates a new library from a backup. The original library and device copies are kept."
+  },
+  "serverExportPreferences": {
+    "message": "Export current settings from this device (transferable settings only)"
   }
 }

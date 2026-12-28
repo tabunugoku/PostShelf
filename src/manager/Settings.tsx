@@ -714,7 +714,7 @@ export function filterSettings(root: HTMLElement, raw: string): number {
 }
 
 /** 書き出しに失敗したときはファイルを保存せず、保存のエラーを出す (全削除の前のバックアップとして押されることがある) */
-async function downloadJson(make: typeof exportData): Promise<void> {
+export async function downloadJson(make: () => Promise<unknown>, prefix = 'postshelf'): Promise<void> {
   let data;
   try {
     data = await make();
@@ -725,7 +725,7 @@ async function downloadJson(make: typeof exportData): Promise<void> {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `postshelf-${new Date().toISOString().slice(0, 10)}.json`;
+  a.download = `${prefix}-${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   // 同期で解放すると、大きなバックアップはダウンロードの読み込み前に URL が消えて欠けることがある。しばらく待ってから解放する
   const href = a.href;

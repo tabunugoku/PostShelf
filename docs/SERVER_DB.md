@@ -93,7 +93,7 @@ node server/db.mjs restore ./backups/postshelf-backup-XXXXXX ./restored
    `node server/cli.mjs init DIR`、`node server/cli.mjs serve DIR` の順で起動する。
    別の端末画面で[端末の登録コード](SERVER_CLI.md)と必要な [MCP トークン](SERVER_MCP.md)を再発行する。
    再登録時は復元世代と未送信件数を確認する。ブラウザへ戻すだけなら、起動や再登録の前に
-   [DB 単体の出力](SERVER_MIGRATION.md#export-db)を使える。画像の実体と可搬設定は含まれない。
+   [DB 単体の出力](SERVER_MIGRATION.md#export-db)を使える。画像の実体は含まれない。可搬設定は `--settings-file FILE` で指定したときだけ含める。
 
 ## 日次退避（任意）
 

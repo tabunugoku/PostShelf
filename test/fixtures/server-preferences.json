@@ -1,0 +1,22 @@
+{
+  "format": "postshelf-preferences-1",
+  "capturedAt": 1700000000000,
+  "settings": {
+    "showXSidebar": false,
+    "language": "ja",
+    "buttonMode": "separate",
+    "actionMode": "popup",
+    "managerMode": "tab",
+    "viewMode": "post",
+    "sortKey": "savedDesc",
+    "lastFolderId": "deleted",
+    "showInAncestors": true,
+    "sidebarWidth": 240,
+    "folderTreeCollapsed": [],
+    "triageMulti": false,
+    "triageKeyMode": "auto",
+    "triageKeyFolders": [
+      "deleted"
+    ]
+  }
+}
