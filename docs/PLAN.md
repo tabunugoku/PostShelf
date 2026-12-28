@@ -33,7 +33,7 @@ P06 で管理タブに Server の一覧・件数・更新通知を接続した�
 6D-0 で所有者承認済みの通信範囲と[候補版の検査](PUBLISH.md)を反映した。遠隔 IP 直結は対象外。
 6D-1 で所有者が代替 VPN を今回の公開条件から外すことを承認した。
 [6D](SERVER_SYNC.md) で保存先の選択を非公開の候補版に統合した。
-[6E-1](SERVER_MIGRATION.md) で可搬設定の出所を選べるようにした。6E で全端末の確認票と旧版への切り戻しを実装した。[6F](SERVER_SERVICE.md) で日英の運用手順と自動再起動を実装。[macOS の異常終了復帰](MANUAL_TEST.md#service-recovery)を確認した。[別 PC 復旧](MANUAL_TEST.md#cross-pc-recovery)は Windows・macOS 間で同期 API まで確認済み。拡張での再登録と更新は未確認。
+[6E-1](SERVER_MIGRATION.md) で可搬設定の出所を選べるようにした。6E で全端末の確認票と旧版への切り戻しを実装した。[6F](SERVER_SERVICE.md) で日英の運用手順と自動再起動を実装。[macOS の異常終了復帰](MANUAL_TEST.md#service-recovery)を確認した。[別 PC 復旧](MANUAL_TEST.md#cross-pc-recovery)は Windows・macOS 間で同期 API まで確認済み。[Chrome で旧試験版からの更新と再登録](MANUAL_TEST.md#chrome-rc-update)を確認済み。
 [RC 検証](SERVER_RC.md)を開始した。実機と互換表の判定が残るため一般配布は保留。
 [設計と公開条件](POSTSHELF_SERVER.md)を参照。以下の旧版の計画はブラウザ内保存の経緯として残す。
 
