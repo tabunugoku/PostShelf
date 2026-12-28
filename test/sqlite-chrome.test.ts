@@ -4,7 +4,7 @@ import { request } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
-import { statfsSync } from 'node:fs';
+import { statfsSync, utimesSync } from 'node:fs';
 import { existsSync, mkdtempSync, openAsBlob, readdirSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { imageTransfer } from '../server/chrome/imageTransfer';
 import { sha256 } from '../src/shared/backup';
@@ -81,6 +81,7 @@ beforeEach(async ({ onTestFinished }) => {
     server.close();
     await once(server, 'close');
     await withCleanup(() => devices.close(), () => db.close(), () => library.close(),
+      () => rmSync(join(dir, 'backup.json'), { force: true }),
       ...temporaryDatabaseCleanup(join(dir, 'image-guard.sqlite')),
       ...temporaryDatabaseCleanup(file), ...temporaryDatabaseCleanup(join(dir, 'images.sqlite')),
       () => rmSync(join(dir, 'images'), { recursive: true, force: true }), () => rmdirSync(dir));
@@ -2231,4 +2232,19 @@ it('一時的なサーバーエラーは同じ操作で再送し、繰り返し�
     await client.run(i ? undefined : { add: next });
   }
   expect((await client.run()).pending).toMatchObject([{ operation: next.operation, conflict: true }]);
+});
+
+it('ブラウザ同期は日次退避の警告だけを通知し、退避先や障害の詳細を渡さない', async () => {
+  const status = join(dir, 'backup.json');
+  const fields = { ...meta, account: 'a', after: null, key: null };
+  const sync = async () => (await post('changes', fields)).json();
+  expect((await sync()).backupWarning).toBe(false);
+  writeFileSync(status, JSON.stringify({ enabled: true, alert: 'FAILED:secret', target: 'secret' }));
+  const failed = await sync();
+  expect(failed.backupWarning).toBe(true);
+  expect(JSON.stringify(failed)).not.toContain('secret');
+  writeFileSync(status, JSON.stringify({ enabled: true, alert: 'RUNNING' }));
+  expect((await sync()).backupWarning).toBe(false);
+  utimesSync(status, 1, 1);
+  expect((await sync()).backupWarning).toBe(true);
 });

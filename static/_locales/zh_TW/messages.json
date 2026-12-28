@@ -1973,5 +1973,23 @@
   "mcpTokenRotate": {"message":"重新產生權杖"},
   "mcpTokenRotateConfirm": {"message":"要重新產生驗證權杖嗎？已設定的 AI 代理在更新為新權杖之前將無法連線。"},
   "mcpReconnect": {"message":"重新連線"},
-  "serverFolderBlocked": {"message":"資料夾操作待處理，儲存與匯入已暫停。請在管理頁面查看未傳送的操作。"}
+  "serverFolderBlocked": {"message":"資料夾操作待處理，儲存與匯入已暫停。請在管理頁面查看未傳送的操作。"},
+  "serverLocalData": {
+    "message": "這部裝置上的同步資料"
+  },
+  "serverForgetHint": {
+    "message": "移除註冊後，同步資料和圖片仍會保留在這部裝置上。"
+  },
+  "serverErase": {
+    "message": "刪除本機副本"
+  },
+  "serverEraseConfirm": {
+    "message": "要從這部裝置刪除此註冊的同步資料和快取圖片嗎？未傳送的操作將遺失。伺服器資料會保留。"
+  },
+  "serverBackupWarning": {
+    "message": "每日備份發生問題。請在伺服器上檢查 backup-status。"
+  },
+  "serverSharedSettings": {
+    "message": "這個 Chrome 設定檔的所有帳號共用語言和匯入設定。"
+  }
 }

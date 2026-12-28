@@ -50,6 +50,7 @@ export function registrationBinding(device: Session) {
 
 /** 所属の編集時に照合する版を含む一覧。 */
 export type Page = {
+  backupWarning?: boolean;
   cursor?: number;
   overviewCursor?: number;
   account: string;
@@ -294,6 +295,13 @@ async function forget() {
   }
   await chrome.storage.session.remove('device');
   await chrome.permissions.remove(permissionFor(loopback));
+}
+
+/** device ロック内で非選択の登録も含めて端末コピーの使用中判定を行う。 */
+export async function isRegistered(target: Pick<Page, 'serverId' | 'epoch' | 'account'> & { endpoint: string }) {
+  const { devices } = await registrations();
+  return devices.some(device => device.account === target.account && device.endpoint === target.endpoint &&
+    device.epoch === target.epoch && device.serverId === target.serverId);
 }
 
 /** アカウント一覧には資格情報を載せない。期限切れやホスト権限を失った登録を整理する。 */

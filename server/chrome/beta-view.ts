@@ -9,6 +9,8 @@ if (location.pathname === '/overlay.html') {
     if (selected) (await import('./overview')).mount({ onOverlayClose, onOverlayReady });
     else (await import('../../src/manager/start')).start(onOverlayClose, onOverlayReady);
   });
+} else if (location.pathname === '/settings.html' && parent === window) {
+  void import('./settings').then(view => view.mount());
 } else void mode().then(selected => {
   if (selected && selected !== 'pending' && parent === window &&
       ['/manager.html', '/sidepanel.html', '/popup.html'].includes(location.pathname)) {

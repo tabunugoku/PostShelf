@@ -149,6 +149,51 @@ async function open(name: string) {
   return request(req);
 }
 
+/** 端末の複製だけを列挙する。不正な名前や別形式のデータベースには触れない。 */
+export async function replicaTargets() {
+  const targets = [];
+  for (const { name } of await indexedDB.databases()) {
+    if (!name?.startsWith(prefix)) continue;
+    try {
+      const key = JSON.parse(name.slice(prefix.length));
+      if (!Array.isArray(key) || key.length !== 4 || key.some(v => typeof v !== 'string' || !v)) continue;
+      const [endpoint, serverId, epoch, account] = key as string[];
+      const identity = { serverId, epoch, account };
+      if (databaseName({ endpoint, identity }) === name) targets.push({ endpoint, ...identity });
+    } catch {
+      continue;
+    }
+  }
+  return targets;
+}
+
+/** 確認後の新しい操作を巻き込まないよう、同期と同じロックで再読込と消去を行う。 */
+export async function withReplica<T>(target: Identity & { endpoint: string }, run: (
+  snapshot: { pending: string[]; cursor?: number; handle?: string; posts: number }, erase: () => Promise<void>,
+) => Promise<T>) {
+  const name = databaseName({ endpoint: target.endpoint, identity: target });
+  return navigator.locks.request(name, async () => {
+    if (!(await indexedDB.databases()).some(db => db.name === name)) throw new Error('409');
+    const db = await open(name);
+    try {
+      const tx = db.transaction(['state', 'posts']);
+      const state = tx.objectStore('state');
+      const [pending, meta, posts] = await Promise.all([
+        request<Pending[] | undefined>(state.get('pending')),
+        request<Meta | undefined>(state.get('meta')),
+        request(tx.objectStore('posts').count()),
+      ]);
+      const snapshot = { pending: (pending ?? []).map(p => p.operation), cursor: meta?.cursor, handle: meta?.handle, posts };
+      return await run(snapshot, async () => {
+        db.close();
+        await request(indexedDB.deleteDatabase(name));
+      });
+    } finally {
+      db.close();
+    }
+  });
+}
+
 /** 復元後に自動再送できなくなる操作を切り替え前に知らせる。 */
 export async function pendingCount(endpoint: string, identity: Identity) {
   const db = await open(databaseName({ endpoint, identity }));
@@ -466,6 +511,7 @@ export async function synchronize(
             throw new Error('409');
           }
           const next: Meta = { account, serverId, epoch, handle, cursor, key, scopes: allowed(scopes), api: version,
+            backupWarning: batch.backupWarning === true,
             incomplete: batch.more, writes: batch.writes, folders: folders ?? meta!.folders };
           await guardedCommit((state, posts) => {
             if (!meta) posts.clear();
@@ -604,7 +650,7 @@ export async function synchronize(
         // 通常のページには overviewCursor がない。全件を取得済みの同じ複製だけを再利用する。
         if (last !== true && last.overviewCursor === meta.cursor && last.account === account &&
             last.serverId === serverId && last.epoch === epoch && last.handle === meta.handle) {
-          return { page: filters.manager ? { ...last, scopes: meta.scopes, writes: meta.writes } : last, ...details };
+          return { page: filters.manager ? { ...last, scopes: meta.scopes, writes: meta.writes, backupWarning: meta.backupWarning } : last, ...details };
         }
         // 25 件のページをつなぐ間に版が混ざらないよう、同じロック内で一覧と集計の元を一度に読む。
         const posts: Post[] = await request(read('posts').getAll());

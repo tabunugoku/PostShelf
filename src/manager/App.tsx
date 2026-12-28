@@ -158,6 +158,8 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
     if (ready) onOverlayReady?.();
   }, [ready, onOverlayReady]);
   const server = useBackend();
+  const noClassify = server?.scopes && !server.scopes.includes('classify');
+  const noFolders = server?.scopes && !server.scopes.includes('folders');
   const [localFolders, setFolders] = useState<Folder[]>([]);
   const [localPosts, setBookmarks] = useState<Bookmark[]>([]);
   const [dataReadVersion, setDataReadVersion] = useState(0);
@@ -844,6 +846,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
       e.preventDefault();
       toggleSelect(curId, false);
     } else if (e.key === 'Delete' && el.hasAttribute('data-row')) {
+      if (server?.scopes && !server.scopes.includes('delete')) return;
       const ids = targetIds();
       if (ids.length) setConfirmState({ kind: 'posts', archived: inArchive, ids });
     } else if (e.key === 'Escape' && selected.size) {
@@ -859,6 +862,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
     clearDrag();
     const posts = e.dataTransfer?.getData(MIME_POSTS);
     const dragged = e.dataTransfer?.getData(MIME_FOLDER);
+    if (posts ? noClassify : noFolders) return;
     if (posts && !inArchive && !virtual(target.id)) {
       const ids = parsePostIds(posts);
       if (!ids) return; // 他のアプリや壊れたデータのドロップは無視する
@@ -925,7 +929,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   };
 
   const viewRow = (f: Folder, opts: { smart?: boolean; depth?:number; hasChildren?:boolean } = {}) => {
-    const reorderable = !opts.smart;
+    const reorderable = !opts.smart && !noFolders;
     const n = count(f.id);
     const label = f.id === RECENT_ID ? f.name : displayName(f);
     const depth = opts.depth ?? 1;
@@ -1007,6 +1011,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
           <span class="menu-anchor more" onClick={(e) => e.stopPropagation()}>
             <button
               class="icon-btn more-btn"
+              disabled={noFolders}
               aria-label={`${t('folderMore')}: ${label}`}
               title={t('folderMore')}
               aria-expanded={editing === f.id}
@@ -1026,6 +1031,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   };
 
   const newFolder = () => {
+    if (noFolders) return;
     setEditing(null);
     setMenu(null);
     setCreatingFolder(true);
@@ -1228,6 +1234,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   const searching = search.trim() !== '' || hasActiveFilters(filters);
   /** 始めた時点の未分類を、いまの並び順で固定した列にして、仕分けモードを始める。0 件なら完了のダイアログを出す */
   const startTriage = async () => {
+    if (noClassify) return;
     try {
       // 取り込み完了の直後でも、最後に保存された分が入るよう、始める直前に保存データを読み直す (state が古いことがある)
       const [fresh, settings] = await Promise.all([library.listBookmarks(), getSettings()]);
@@ -1489,7 +1496,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
           </button>
         </div>
       )}
-      {!server && <UpdateAvailable ask />}
+      <UpdateAvailable ask />
     </>
   );
 
@@ -1507,7 +1514,8 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
       key={viewId}
       folders={pickerFolders}
       bookmarks={bookmarks}
-      blockedReason={server ? undefined : saveBlocked}
+      blockedReason={server?.scopes && !server.scopes.includes('save')
+        ? t('serverNeedGrant') : server ? undefined : saveBlocked}
       onSaved={() => void reload()}
     />
   );
@@ -1519,7 +1527,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
       {triage && (
         <Triage
           notice={notice}
-          onArchive={(id) => changeArchive([id], true)}
+          onArchive={server?.scopes && !server.scopes.includes('archive') ? undefined : (id) => changeArchive([id], true)}
           multi={triageMulti}
           queue={triage}
           live={liveIds}
@@ -1660,6 +1668,10 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   const settingsPage = !server && !onOverlayClose && (
     <>
       {notices}
+      {chrome.runtime.getManifest?.()?.options_page === 'settings.html' &&
+        <button onClick={() => void chrome.tabs.create({ url: 'settings.html#device' })}>
+          {t('serverLocalData')}
+        </button>}
       <SettingsPage
         surface={surface}
         onChanged={() => void reload()}
@@ -1731,7 +1743,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
                     );
                   })}
                   <div class="menu-sep" role="separator" />
-                  <button class="menu-item" onClick={newFolder}>
+                  <button class="menu-item" disabled={noFolders} onClick={newFolder}>
                     <Icon name="ti-plus" /> {t('newFolder')}
                   </button>
                   <button class="menu-item" onClick={() => {
@@ -1784,7 +1796,14 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
         <div class="sec">{t('foldersSection')}</div>
         {treeRows.map(r => viewRow(r.folder, {depth:r.depth,hasChildren:r.hasChildren}))}
         <div class="menu-anchor folder-create-anchor">
-          <div class="fr add" role="button" tabIndex={0} onClick={newFolder} onKeyDown={(e) => e.key === 'Enter' && newFolder()}>
+          <div
+            class="fr add"
+            role="button"
+            aria-disabled={noFolders}
+            tabIndex={noFolders ? -1 : 0}
+            onClick={newFolder}
+            onKeyDown={(e) => e.key === 'Enter' && newFolder()}
+          >
             <Icon name="ti-plus" />
             {t('newFolder')}
           </div>
@@ -1828,7 +1847,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
                 {curFolder.parentId && <span class="folder-breadcrumb muted">{folderPath(userFolders,curFolder.id,' › ')}</span>}
                 <span class="muted bar-count">{searching ? t('itemCountOf', count(curFolder.id), shown.length) : t('itemCount', count(curFolder.id))}</span>
                 {curFolder.id === INBOX_ID && count(INBOX_ID) > 0 && (
-                  <button class="triage-start" onClick={() => void startTriage()}>
+                  <button class="triage-start" disabled={noClassify} onClick={() => void startTriage()}>
                     <Icon name="ti-bolt" /> {t('triageStart')}
                   </button>
                 )}

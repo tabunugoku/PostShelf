@@ -38,6 +38,7 @@ function Library({ replica, binding, update, surface }: Snapshot & { surface: Su
   const bound = { ...page, binding };
   const backend = useMemo(() => {
     async function submit(add: Pending) {
+      if (holdReason(page, add) === 403) throw new StorageError(t('serverNeedGrant'));
       const result = await update({ add });
       const waiting = result.pending.find(item => item.operation === add.operation);
       if (waiting) throw new StorageError(t(waiting.conflict ? 'serverConflict' : 'serverPending'));
@@ -79,6 +80,11 @@ function Library({ replica, binding, update, surface }: Snapshot & { surface: Su
         ids: page.posts.filter(post => !post.archived && post.snapshot.truncated).map(post => post.tweetId),
       }} />
     </details>}
+    {page.scopes && ['save', 'classify', 'folders', 'archive', 'delete'].some(s => !page.scopes.includes(s)) &&
+      <div class="banner" role="status"><a href="settings.html" target="_blank" rel="noopener">
+        {t('serverNeedGrant')}
+      </a></div>}
+    {page.backupWarning && <div class="banner" role="alert">{t('serverBackupWarning')}</div>}
     {offline && <div class="banner" role="status">{t('serverOffline')}</div>}
     {notice && <div class="banner">
       {t('acStatSkipped')} ({t('save')} {notice.count} · {t('edit')} {notice.edits})
@@ -106,7 +112,7 @@ function Library({ replica, binding, update, surface }: Snapshot & { surface: Su
   </>;
   return <ManagerContext.Provider value={{
     collection: page.scopes?.includes('save') ? { binding, handle: page.handle } : undefined,
-    ...backend, badge, status,
+    ...backend, badge, status, scopes: page.scopes,
     diagnose: () => setDiagnose(true),
     async activePost(tab, id) {
       const capture = async () => {
@@ -218,7 +224,7 @@ function Overview(surface: Surface) {
   }, []);
   if (data) return <>
     {error && <div class="banner banner-error" role="alert">
-      {error} <a href="pair.html" target="_blank" rel="noopener">{t('settings')}</a>
+      {error} <a href="settings.html" target="_blank" rel="noopener">{t('settings')}</a>
       <button onClick={() => setError('')}>{t('dismiss')}</button>
     </div>}
     {location.pathname === '/popup.html' ? <>
@@ -231,7 +237,7 @@ function Overview(surface: Surface) {
   </>;
   return <main class="main">
     <p role="status">{error || '…'}</p>
-    {error && <a href="pair.html" target="_blank" rel="noopener">{t('settings')}</a>}
+    {error && <a href="settings.html" target="_blank" rel="noopener">{t('settings')}</a>}
   </main>;
 }
 

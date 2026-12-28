@@ -278,6 +278,7 @@ export function FolderPickerHost(props: {
   useEffect(() => {
     const picker = createFolderPicker({
       writer: props.writer ?? writer,
+      disableCreate: writer?.scopes && !writer.scopes.includes('folders'),
       folders: props.folders,
       selected: selected.current,
       partial: props.partial ? partial.current : undefined,

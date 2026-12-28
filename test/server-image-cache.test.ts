@@ -136,3 +136,20 @@ it('満杯時は表示だけを行い、切替済みの応答は端末に残さ�
   await expect(readImage(client, store, target, cfg, false, true, signal, 1)).rejects.toThrow('401');
   expect(await store.list()).toHaveLength(1);
 });
+
+it('指定フォルダの変更後は元の画像と索引を残し、元の保存先で消去する', async () => {
+  const root = new FakeDir();
+  const other = new FakeDir();
+  for (const dir of [root, other]) await cache.prepareDirectory(dir, '', async () => false);
+  const load = vi.spyOn(cache, 'loadDirHandle').mockResolvedValue(root);
+  const identity = { endpoint: 'test', epoch: 'picked', serverId: 's', account: 'a' };
+  const active = { ...connection(), cacheIdentity: () => identity };
+  const serverScope = await imageScope('test', identity);
+  const store = await serverStore(serverScope, 'dir');
+  await store!.put('111', '1', gif, { serverScope });
+  load.mockResolvedValue(other);
+  await expect(maintainCache(active, 'dir', 0)).rejects.toThrow('CACHE_UNAVAILABLE');
+  expect((await maintainCache(active, 'dir')).files).toBe(1);
+  load.mockResolvedValue(root);
+  expect((await maintainCache(active, 'dir', 0)).files).toBe(0);
+});

@@ -116,7 +116,7 @@ function Pair() {
             type="button"
             disabled={busy || adding}
             onClick={() => {
-              if (confirm(t('serverForget') + '\n' + label)) {
+              if (confirm(t('serverForgetHint') + '\n' + t('serverForget') + '\n' + label)) {
                 void changeRegistration(() => forgetInactive(choice.binding));
               }
             }}
@@ -139,7 +139,7 @@ function Pair() {
       setBusy(true);
       try {
         if (active && !adding) {
-          if (choices.length > 1 && !confirm(t('serverForget') + '\n' + session.account)) return;
+          if (beta && !confirm(t('serverForgetHint') + '\n' + t('serverForget') + '\n' + session.account)) return;
           await disconnect(session);
           setSession(undefined);
         } else {
@@ -167,6 +167,7 @@ function Pair() {
           ? t('serverValidUntil', new Date(session.expires).toLocaleString())
           : t('mcpStatusConnected')}</p> : <>
           {beta && <p>{t('serverRememberInfo')}</p>}
+          {beta && <p>{t('serverForgetHint')}</p>}
           <label>{t('name')}<input name="device" required maxlength={64} /></label>
           <label>{t('accountSwitchLabel')}<input name="account" required /></label>
           <label>{t('iconCode')}<input

@@ -1973,5 +1973,23 @@
   "mcpTokenRotate": {"message":"Régénérer le jeton"},
   "mcpTokenRotateConfirm": {"message":"Régénérer le jeton d’accès ? Les agents IA déjà configurés ne pourront plus se connecter tant que vous n’aurez pas mis à jour le jeton."},
   "mcpReconnect": {"message":"Reconnecter"},
-  "serverFolderBlocked": {"message":"L’enregistrement et l’importation sont suspendus en raison d’une modification de dossier en attente. Vérifiez les actions non envoyées dans le gestionnaire."}
+  "serverFolderBlocked": {"message":"L’enregistrement et l’importation sont suspendus en raison d’une modification de dossier en attente. Vérifiez les actions non envoyées dans le gestionnaire."},
+  "serverLocalData": {
+    "message": "Données synchronisées sur cet appareil"
+  },
+  "serverForgetHint": {
+    "message": "La suppression de l’inscription laisse les données synchronisées et les images sur cet appareil."
+  },
+  "serverErase": {
+    "message": "Supprimer la copie locale"
+  },
+  "serverEraseConfirm": {
+    "message": "Supprimer de cet appareil les données synchronisées et les images en cache de cette inscription ? Les modifications non envoyées seront perdues. Les données du serveur seront conservées."
+  },
+  "serverBackupWarning": {
+    "message": "La sauvegarde quotidienne présente un problème. Vérifiez backup-status sur le serveur."
+  },
+  "serverSharedSettings": {
+    "message": "Les paramètres de langue et d’importation sont communs à tous les comptes de ce profil Chrome."
+  }
 }

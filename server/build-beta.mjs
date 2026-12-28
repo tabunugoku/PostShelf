@@ -17,7 +17,8 @@ const manifest = JSON.parse(readFileSync(file, 'utf8'));
 // 通常版の manifest と拡張 ID は維持し、試用版の表示だけを分ける。
 manifest.version = BETA_VERSION.split('-')[0];
 manifest.version_name = BETA_VERSION;
-manifest.options_page = 'pair.html';
+manifest.options_page = 'settings.html';
+cpSync(join(outdir, 'manager.html'), join(outdir, manifest.options_page));
 // 宣言は候補の範囲。実際の許可は登録時に選んだホストだけに求める。
 manifest.optional_host_permissions.push('http://127.0.0.1/*', 'https://*.ts.net/*');
 manifest.content_security_policy = {

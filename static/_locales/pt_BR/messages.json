@@ -1973,5 +1973,23 @@
   "mcpTokenRotate": {"message":"Gerar novo token"},
   "mcpTokenRotateConfirm": {"message":"Gerar um novo token de acesso? Os agentes de IA já configurados não conseguirão se conectar até que você atualize o token."},
   "mcpReconnect": {"message":"Reconectar"},
-  "serverFolderBlocked": {"message":"O salvamento e a importação estão pausados porque há uma alteração de pasta pendente. Confira as ações não enviadas no gerenciador."}
+  "serverFolderBlocked": {"message":"O salvamento e a importação estão pausados porque há uma alteração de pasta pendente. Confira as ações não enviadas no gerenciador."},
+  "serverLocalData": {
+    "message": "Dados sincronizados neste dispositivo"
+  },
+  "serverForgetHint": {
+    "message": "A remoção do registro mantém os dados sincronizados e as imagens neste dispositivo."
+  },
+  "serverErase": {
+    "message": "Excluir cópia local"
+  },
+  "serverEraseConfirm": {
+    "message": "Excluir deste dispositivo os dados sincronizados e as imagens em cache deste registro? As alterações não enviadas serão perdidas. Os dados do servidor serão mantidos."
+  },
+  "serverBackupWarning": {
+    "message": "Há um problema com o backup diário. Confira backup-status no servidor."
+  },
+  "serverSharedSettings": {
+    "message": "Todas as contas deste perfil do Chrome compartilham as configurações de idioma e importação."
+  }
 }

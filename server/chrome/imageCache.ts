@@ -2,7 +2,7 @@ import { raster, sha256 } from '../../src/shared/backup';
 import { ensureRoom, fetchImageBlob } from '../../src/shared/cacheops';
 import {
   DirStore, IdbIndex, IdbStore, dirPermission, hasMarker, loadDirHandle, prepareDirectory, usageOf,
-  type ImageStore,
+  type CacheMeta, type ImageStore,
 } from '../../src/shared/imagecache';
 import { isTwimgUrl, visitPostImages, withImageSize } from '../../src/shared/media';
 import { hasImagePermission } from '../../src/shared/permissions';
@@ -44,33 +44,66 @@ export async function maintainCache(
   }
   return navigator.locks.request('server-images-' + scope, () => navigator.locks.request('device', async () => {
     await client.check();
-    const store = await serverStore(scope, backend);
-    if (!store) throw new Error('CACHE_UNAVAILABLE');
-    const entries = async () => {
-      const all = await store.list();
-      // 所属を確認できない旧形式のファイルは投稿単位の削除にも巻き込まない。
-      const other = new Set(all.filter(row => row.serverScope !== scope).map(row => row.tweetId));
-      return all.filter(row => !other.has(row.tweetId));
-    };
-    const own = await entries();
-    const before = usageOf(own);
-    if (limit === undefined) return before;
-    let remaining = before.bytes;
-    const sizes = new Map<string, number>();
-    for (const row of own.sort((a, b) => a.postSavedAt - b.postSavedAt)) {
-      sizes.set(row.tweetId, (sizes.get(row.tweetId) ?? 0) + row.size);
-    }
-    const ids = [];
-    for (const [id, bytes] of sizes) {
-      if (remaining <= limit) break;
-      ids.push(id);
-      remaining -= bytes;
-    }
-    await client.check();
-    if ('removePosts' in store) await store.removePosts(ids);
-    else for (const id of ids) await store.removePost(id);
-    return usageOf(await entries());
+    return trimScope(scope, backend, limit, client.check);
   }));
+}
+
+// 呼び出し側で画像と登録のロックを保持する。未使用のフォルダには触れない。
+async function trimScope(
+  scope: string, backend: ImageCacheSettings['backend'], limit?: number, check?: () => Promise<void>,
+) {
+  const owned = (all: CacheMeta[]) => {
+    // 所属を確認できない旧形式のファイルは投稿単位の削除にも巻き込まない。
+    const other = new Set(all.filter(row => row.serverScope !== scope).map(row => row.tweetId));
+    return all.filter(row => !other.has(row.tweetId));
+  };
+  if (backend === 'dir') {
+    const rows = owned(await new IdbIndex(factory).all());
+    if (!rows.length || limit === undefined) return usageOf(rows);
+  }
+  const store = await serverStore(scope, backend);
+  if (!store) throw new Error('CACHE_UNAVAILABLE');
+  const entries = async () => owned(await store.list());
+  const own = await entries();
+  const before = usageOf(own);
+  if (limit === undefined) return before;
+  let remaining = before.bytes;
+  const sizes = new Map<string, number>();
+  for (const row of own.sort((a, b) => a.postSavedAt - b.postSavedAt)) {
+    sizes.set(row.tweetId, (sizes.get(row.tweetId) ?? 0) + row.size);
+  }
+  const ids = [];
+  for (const [id, bytes] of sizes) {
+    if (limit && remaining <= limit) break;
+    ids.push(id);
+    remaining -= bytes;
+  }
+  if (backend === 'dir') {
+    // 保存先を選び直した後、元のフォルダに画像を残して索引だけ消すことを防ぐ。
+    const deleting = new Set(ids);
+    for (const row of own) {
+      if (deleting.has(row.tweetId) && !await store.get(row.tweetId, row.name)) {
+        throw new Error('CACHE_UNAVAILABLE');
+      }
+    }
+  }
+  await check?.();
+  if ('removePosts' in store) await store.removePosts(ids);
+  else for (const id of ids) await store.removePost(id);
+  return usageOf(await entries());
+}
+
+/** 端末コピーの確認・削除時は両方の保存先を調べ、未登録の世代も同じ規則で扱う。 */
+export async function copyImages(scope: string, clear = false) {
+  const limit = clear ? 0 : undefined;
+  const dir = await trimScope(scope, 'dir', limit);
+  const idb = await trimScope(scope, 'idb', limit);
+  if (clear) {
+    // 通常は世代を含むハッシュで投稿 ID を分ける。旧索引などで混在したら複製を残す。
+    const remaining = [...await new IdbIndex(factory).all(), ...await new IdbStore(factory).list()];
+    if (remaining.some(row => row.serverScope === scope)) throw new Error('409');
+  }
+  return { dir, idb };
 }
 
 async function profileTarget(

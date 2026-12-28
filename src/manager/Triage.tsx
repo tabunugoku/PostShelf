@@ -47,6 +47,7 @@ export function Triage(props: {
 }) {
   const { queue } = props;
   const backend = useBackend();
+  const noFolders = backend?.scopes && !backend.scopes.includes('folders');
   const library = backend ?? local;
   const failure = (err: unknown) => backend && err instanceof local.StorageError ? err.message : t('errorStorage');
   const tree = useFolderTreeState();
@@ -295,7 +296,7 @@ export function Triage(props: {
       if (!multi || !busy.current) back();
     } else if (e.key === 'n' || e.key === 'N') {
       e.preventDefault();
-      setCreating(true);
+      if (!noFolders) setCreating(true);
     }
   };
 
@@ -443,7 +444,15 @@ export function Triage(props: {
                 </span>
               )}
               <span class="menu-anchor">
-                <button ref={newButton} aria-haspopup="dialog" aria-expanded={creating} class="triage-folder" aria-keyshortcuts="N" onClick={() => setCreating(true)}>
+                <button
+                  ref={newButton}
+                  disabled={noFolders}
+                  aria-haspopup="dialog"
+                  aria-expanded={creating}
+                  class="triage-folder"
+                  aria-keyshortcuts="N"
+                  onClick={() => setCreating(true)}
+                >
                   <kbd>N</kbd>
                   <Icon name="ti-folder-plus" />
                   <span class="triage-folder-name">{t('newFolder')}</span>

@@ -1,3 +1,5 @@
+import { readFileSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { Devices } from './devices';
 import { imageReady } from './imageApi.ts';
 import { sanitizeSegments } from '../../src/shared/segments.ts';
@@ -270,7 +272,8 @@ export function libraryRequest(
         valid(key === null || (after !== null && typeof key === 'string' && /^[0-9]{1,20}$/.test(key)));
         const page = library.sync(account, handle, after, key);
         if (page.serverId !== fields.serverId || page.epoch !== fields.epoch) return { status: 409 };
-        return { status: 200, body: { ...page, scopes: scopes.split(','), writes: browserWrites } };
+        return { status: 200, body: { ...page, scopes: scopes.split(','), writes: browserWrites,
+          backupWarning: backupWarning(library.path) } };
       }
       if (read) {
         if (fields.totals === true) {
@@ -327,4 +330,18 @@ export function libraryRequest(
       return { status: 500 };
     }
   });
+}
+
+// ブラウザには退避先のパスや障害の詳細を渡さない。
+function backupWarning(file: string) {
+  try {
+    const path = join(dirname(file), 'backup.json');
+    const status = JSON.parse(readFileSync(path, 'utf8'));
+    if (!status.enabled) return false;
+    if (status.cleanupFailed) return true;
+    if (status.alert !== 'RUNNING') return !!status.alert;
+    return Date.now() - statSync(path).mtimeMs >= 86400000;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ENOENT';
+  }
 }
