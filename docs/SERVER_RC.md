@@ -28,7 +28,7 @@ Linux の ZIP64 再出力が成功した。[マージ後の CI](https://github.c
 |---|---|---|
 | 1 | 6F・[常駐試験](SERVER_SERVICE.md#service-tests) | [macOS の異常終了復帰と明示停止](MANUAL_TEST.md#service-recovery)は確認済み。Windows は監視側の強制終了と手動復帰も確認。3 OS で起動、ログイン前後、ネットワーク復帰、更新、解除後のデータ保持を個別に記録する。ログイン前の自動起動は保証対象外 |
 | 2 | 6F・別 PC と別媒体 | [日本語](SERVER_OPERATIONS.ja.md)と[英語](SERVER_OPERATIONS.en.md)で Windows・macOS 間の復旧と撤去を確認済み。[Windows → macOS の Chrome 再登録と合流](MANUAL_TEST.md#chrome-restore-join)は未送信 0 件、[単独で 2 件](MANUAL_TEST.md#chrome-restore-queue)、[2 アカウントで競合 1 件・送信待ち 2 件](MANUAL_TEST.md#chrome-restore-multi)で確認済み。3 OS 間で画像付き退避を相互復元し、固定 ID、投稿、所属、画像、未収録数、旧登録の拒否を照合する |
-| 3 | Chrome と保存先の切替 | [v2.2.2 から同一 ID で更新](MANUAL_TEST.md#chrome-v222-update)し、投稿・設定・画像と画像取得権限の保持を確認。[Chrome 再起動後](MANUAL_TEST.md#chrome-restart)もフォルダ件数・設定・画像取得権限を確認。画像実体の再起動後の保持と Native Messaging の許可は未確認。未選択時の通信なし、登録途中の再起動・取消、片側更新時の未対応操作の拒否を確認。Tailscale なしの同一 PC と Mac mini の Serve HTTPS で任意権限拒否・未登録・失効・遠隔無効を試す |
+| 3 | Chrome と保存先の切替 | [v2.2.2 から同一 ID で更新](MANUAL_TEST.md#chrome-v222-update)し、投稿・設定・画像と画像取得権限の保持を確認。[Chrome 再起動後](MANUAL_TEST.md#chrome-restart)もフォルダ件数・設定・画像取得権限を確認。外部取得をオフにして再出力し、復元画像 78 枚の保持を確認。Native Messaging の許可は未確認。未選択時の通信なし、登録途中の再起動・取消、片側更新時の未対応操作の拒否を確認。Tailscale なしの同一 PC と Mac mini の Serve HTTPS で任意権限拒否・未登録・失効・遠隔無効を試す |
 | 4 | 管理画面、X、サイドパネル、設定 | [互換試験](MANUAL_TEST.md#parity-tests)に沿い、表示・検索・キーボード、フォルダ移動、一括操作と取消、取り込みの同意・停止、全文補完、画像のオフライン表示、アカウント分離と消去を確認する |
 | 5 | 別 PC 2 台と Muse | 同一投稿の同時編集、応答順の逆転・重複、長期切断、失効、再登録を試す。未送信と競合が見え、解消後に全端末が一致すること。Muse の到達性・認証・権限と、Claude Code・Codex のツール読み込みを別々に記録する |
 | 6 | 大規模データと障害 | 約 2.7 万投稿・3.9 万画像で初回描画、検索、実通信量、起動時の読み取り量、一時容量のピークを測る。画像転送の中断再開、強制終了、空き容量不足、日次退避の媒体取り外しと復帰、共有画像の整理を確認する |
