@@ -6,7 +6,7 @@
 
 ## PostShelf Server の試験一覧（版別の実績と未確認項目）
 
-[新しい互換試験](#parity-tests)と過去の結果を分ける。Phase 1D の専用拡張、beta の切替版、通常版は別々に判定する。
+[RC の残項目と実施順](SERVER_RC.md#remaining)を参照。[新しい互換試験](#parity-tests)と過去の結果を分ける。Phase 1D の専用拡張、beta の切替版、通常版は別々に判定する。
 
 ## PostShelf Server の接続先と登録の保持（開発版・実機未確認）
 
