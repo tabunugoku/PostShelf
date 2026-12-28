@@ -18,6 +18,7 @@ import { accountIdOf, ALL_FOLDER_ID, INBOX_ID, UNKNOWN_ACCOUNT_ID } from '../src
 import { captureCatalog, selectLive, type Catalog } from './src/imageRecovery';
 import { withFrozenLibrary, verifyDatabase } from './src/recovery';
 import { SCHEMA } from './src/schema.mjs';
+import { archiveFile } from './archiveFile';
 import { libraryProof } from './proof';
 import { transaction } from './src/transaction.mjs';
 
@@ -81,9 +82,9 @@ async function digest(file: string) {
 
 async function inspect(file: string) {
   regular(file);
-  const backup = await inspectBackup(await openAsBlob(file), undefined, true);
+  const backup = await inspectBackup(archiveFile(file), undefined, true);
   for (const [hash, blob] of backup.blobs) {
-    check(await sha256(await raster(blob)) === hash, 'INVALID_IMAGE');
+    check(await sha256(await raster(new Blob([await blob.arrayBuffer()]))) === hash, 'INVALID_IMAGE');
   }
   return backup;
 }
@@ -434,7 +435,9 @@ async function writeGeneration(
     });
     await zip.add('bookmarks.json', posts);
     if (settings) await zip.add('settings.json', settings);
-    for (const [hash, image] of blobs) await zip.add('images/' + hash, image);
+    for (const [hash, image] of blobs) {
+      await zip.add('images/' + hash, new Blob([await image.arrayBuffer()]));
+    }
     await zip.add('manifest.json', manifest);
     await zip.finish();
     await file.sync();

@@ -21,7 +21,15 @@ const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
   return value;
 });
 
-async function crc32(data: Blob): Promise<number> {
+/** ブラウザの Blob とサーバーの ZIP64 読み出しで共通のバイト範囲。 */
+export interface ZipPart {
+  readonly size: number;
+  slice(start?: number, end?: number): ZipPart;
+  arrayBuffer(): Promise<ArrayBuffer>;
+  text(): Promise<string>;
+}
+
+async function crc32(data: ZipPart): Promise<number> {
   let crc = UINT32_MAX;
   const block = 1024 * 1024;
   for (let start = 0; start < data.size; start += block) {
@@ -128,7 +136,7 @@ function match(actual: Uint8Array, expected: Uint8Array): void {
   check(actual.length === expected.length && expected.every((byte, i) => actual[i] === byte));
 }
 
-async function readDirectory(file: Blob) {
+async function readDirectory(file: ZipPart) {
   check(Number.isSafeInteger(file.size) && file.size >= 22);
   let tail = await file.slice(-22).arrayBuffer();
   const end = new DataView(tail);
@@ -147,10 +155,10 @@ async function readDirectory(file: Blob) {
 }
 
 /** ヘッダーだけを検査して本文の範囲を返す。本文の SHA-256 は呼び出し側で照合する。 */
-export async function readPortableZip(file: Blob, checkpoint?: () => Promise<void>, strict = false): Promise<Map<string, Blob>> {
+export async function readPortableZip(file: ZipPart, checkpoint?: () => Promise<void>, strict = false) {
   const directory = await readDirectory(file);
   const view = new DataView(directory.bytes.buffer);
-  const files = new Map<string, Blob>();
+  const files = new Map<string, ZipPart>();
   let position = 0;
   let offset = 0;
   for (let i = 0; i < directory.count; i++) {

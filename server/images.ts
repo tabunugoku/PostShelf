@@ -154,7 +154,7 @@ export async function indexImages(dir: string, incoming?: Incoming) {
     });
     check(!info(objects) || info(objects)?.isDirectory());
     const sizes = new Map<string, number>();
-    const missing = new Map<string, Blob>();
+    const missing = new Map<string, Pick<Blob, 'size' | 'arrayBuffer'>>();
     let bytes = 0;
     for (const { hash } of rows) {
       if (sizes.has(hash)) continue;
