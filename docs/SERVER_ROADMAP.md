@@ -81,7 +81,7 @@ P は互換性の基盤、R は先に直す不具合と制約。4 と 6 は P04b
 | 6D | 6D-1、P03、6B-3、6C-1b、6C-2 | 統合前に未選択時の popup・管理画面・設定・X の通信と権限要求を自動試験。非公開の候補ビルドで通常版に選択式の保存先を統合、配布検査 | 同一 ID の更新で意図しない権限追加・Server 接続なし。未登録・登録途中・失効・接続断も検証 | [候補版に統合](SERVER_SYNC.md)・実機未確認 |
 | 6E-1 | R03、P05、6C-1、4C-1 | 可搬設定をどの時点・端末から出すか定義し、移行元の設定と区別 | 設定なし・変更済み・削除したフォルダ参照を試験。端末固有設定・認証は移送しない | [設定選択を実装](SERVER_MIGRATION.md)・実機未確認 |
 | 6E | 6D、4C-2、4D-1、6E-1 | バージョン混在、移行・切り戻し、JSON と .postshelf の統合・置換 | 新旧組合せで未対応操作を確定前に拒否。旧版の単純上書きを避け、新規書込停止→全端末の未送信・競合を照合し解消（未確認・未解消なら中断）→退避→最新データの出力→隔離した旧版への復元で画像を含む再読込、件数、空欄を含む仕分けキーの順序を照合 | [確認票と再出力を実装](SERVER_MIGRATION.md)。旧版コードで照合・実機未確認 |
-| 6F | 6E | 設定・CLI で接続、失効、再登録、診断、更新、撤去を案内 | 日英の手順だけで別環境に復旧。macOS・Windows で異常終了後の自動再起動を実装・検証。診断結果に本文・トークンを含めない | [実装済み](SERVER_SERVICE.md)。[Windows・macOS 復帰確認](MANUAL_TEST.md#service-recovery)、[別 PC 復旧](MANUAL_TEST.md#cross-pc-recovery)は Windows・macOS 間で同期 API まで確認済み。[Chrome で旧試験版からの更新と再登録](MANUAL_TEST.md#chrome-rc-update)を確認済み |
+| 6F | 6E | 設定・CLI で接続、失効、再登録、診断、更新、撤去を案内 | 日英の手順だけで別環境に復旧。macOS・Windows で異常終了後の自動再起動を実装・検証。診断結果に本文・トークンを含めない | [実装済み](SERVER_SERVICE.md)。[Windows・macOS 復帰確認](MANUAL_TEST.md#service-recovery)、[別 PC 復旧](MANUAL_TEST.md#cross-pc-recovery)は Windows・macOS 間で同期 API を確認し、[Mac 復旧先への Chrome 合流](MANUAL_TEST.md#chrome-restore-join)も確認した。[Chrome で旧試験版からの更新と再登録](MANUAL_TEST.md#chrome-rc-update)を確認済み |
 | RC | 上記すべて | Windows・macOS・Linux、別 PC 2 台＋Muse 実機（代替クライアントは別判定）、約2.7万件・3.9万画像・10 GB | 同期順序逆転、長期切断、強制終了、空き容量不足を実測。未解消の欠損・漏えい・二重適用ゼロ。既存計画 §8 と突合し、切り戻し合格後に一般配布を判断 | [事前検証中](SERVER_RC.md)。6F・実機・互換判定待ち |
 
 ## 着手時に確認すること
