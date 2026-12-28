@@ -46,7 +46,7 @@ const uniquePosts = (list: Bookmark[]): Bookmark[] => [...new Map(list.map((b) =
  * 設定「画像のキャッシュ」(docs/archive/mockups/media-viewer.html)。保存先 (ブラウザの中 / 自分で選んだフォルダ)、最大容量、画質、いっぱいになったとき。
  * 初期値はオフ。オンにするクリックの中で、画像サーバー (pbs.twimg.com) への任意の権限を Chrome に求める。
  */
-export function ImageCacheSection(props: { surface: 'tab' | 'sidepanel'; /** 設定の初期化や取り消しのあとに読み直すための値 */ reloadKey?: number }) {
+export function ImageCacheSection(props: { server?: boolean; surface: 'tab' | 'sidepanel'; /** 設定の初期化や取り消しのあとに読み直すための値 */ reloadKey?: number }) {
   const saved = useContext(SavedContext);
   const [cfg, setCfg] = useState<ImageCacheSettings>(DEFAULT_IMAGE_CACHE);
   const [opened, setOpened] = useState<OpenedStore>({ status: 'ok', store: null });
@@ -63,17 +63,22 @@ export function ImageCacheSection(props: { surface: 'tab' | 'sidepanel'; /** 設
   const load = async () => {
     const c = (await getSettings()).imageCache;
     setCfg(c);
+    setCustom(!(CACHE_SIZE_CHOICES as readonly number[]).includes(c.maxBytes));
+    setCustomMb(String(Math.round(c.maxBytes / MB)));
     setGranted(await hasImagePermission());
-    setCleanup(await getCacheCleanupNeeded());
+    if (!props.server) setCleanup(await getCacheCleanupNeeded());
     const o = await openStore(c.backend);
+    // Server の使用量・整理は登録ごとに専用の索引で扱う。
+    if (props.server) {
+      setOpened({ ...o, store: null });
+      return;
+    }
     setOpened(o);
     try {
       setUsage(o.store ? await o.store.usage() : { bytes: 0, files: 0, posts: 0 });
     } catch {
       setUsage({ bytes: 0, files: 0, posts: 0 });
     }
-    setCustom(!(CACHE_SIZE_CHOICES as readonly number[]).includes(c.maxBytes));
-    setCustomMb(String(Math.round(c.maxBytes / MB)));
     await refreshCacheView();
   };
   useEffect(() => void load(), [props.reloadKey]);
@@ -157,6 +162,15 @@ export function ImageCacheSection(props: { surface: 'tab' | 'sidepanel'; /** 設
       // 選ぶ操作はユーザーのクリックの中で最初に行う。すでに選んだフォルダがあればそれを使う
       const existing = opened.handle ?? (await openStore('dir')).handle;
       if (!existing && !(await pickFolder())) return;
+    }
+    if (props.server) {
+      const label = t(to === 'dir' ? 'cacheDestDir' : 'cacheDestIdb');
+      if (!confirm([label, t('cacheSwitchKeep')].join('\n'))) {
+        await load();
+        return;
+      }
+      await save({ backend: to });
+      return;
     }
     const from = await currentUsageOf(cfg.backend);
     if (from.count > 0) setDlg({ kind: 'switch', to, count: from.count });
@@ -390,11 +404,20 @@ export function ImageCacheSection(props: { surface: 'tab' | 'sidepanel'; /** 設
                 <span class="muted">MB</span>
               </label>
             )}
-            <span class="muted">{t('cacheUsage', formatBytes(usage.bytes), formatBytes(cfg.maxBytes), usage.files.toLocaleString())}</span>
+            {!props.server && <span class="muted">
+              {t('cacheUsage', formatBytes(usage.bytes), formatBytes(cfg.maxBytes), usage.files.toLocaleString())}
+            </span>}
           </div>
-          <div class="meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={t('cacheMax')}>
+          {!props.server && <div
+            class="meter"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct}
+            aria-label={t('cacheMax')}
+          >
             <i style={{ width: `${pct}%` }} />
-          </div>
+          </div>}
         </div>
         <div class="field">
           <div class="lab">{t('cacheQuality')}</div>
@@ -414,23 +437,25 @@ export function ImageCacheSection(props: { surface: 'tab' | 'sidepanel'; /** 設
             </label>
           ))}
         </div>
-        <div class="io">
-          {busy ? (
-            <>
-              <span role="status">{t('cacheBulkProgress', progress!.done, progress!.total)}</span>
-              <button onClick={() => (abort.current.aborted = true)}>{t('cacheBulkStop')}</button>
-            </>
-          ) : (
-            <button disabled={!cfg.enabled || !opened.store || !granted} onClick={() => void bulk()}>
-              {t('cacheBulk')}
+        {!props.server && <>
+          <div class="io">
+            {busy ? (
+              <>
+                <span role="status">{t('cacheBulkProgress', progress!.done, progress!.total)}</span>
+                <button onClick={() => (abort.current.aborted = true)}>{t('cacheBulkStop')}</button>
+              </>
+            ) : (
+              <button disabled={!cfg.enabled || !opened.store || !granted} onClick={() => void bulk()}>
+                {t('cacheBulk')}
+              </button>
+            )}
+            <button class="danger" disabled={busy} onClick={() => void askClear()}>
+              {t('cacheClear')}
             </button>
-          )}
-          <button class="danger" disabled={busy} onClick={() => void askClear()}>
-            {t('cacheClear')}
-          </button>
-        </div>
-        <p class="muted setting-desc"><Sentences text={t('cacheBulkHelp')} /></p>
-        <p class="muted setting-desc"><Sentences text={t('cacheRules')} /></p>
+          </div>
+          <p class="muted setting-desc"><Sentences text={t('cacheBulkHelp')} /></p>
+          <p class="muted setting-desc"><Sentences text={t('cacheRules')} /></p>
+        </>}
       </div>)}
       {cleanup && (
         <div class="warn" role="alert">

@@ -1,3 +1,4 @@
+import { useBackend } from './backend';
 import { useEffect, useRef } from 'preact/hooks';
 import type { Folder } from '../shared/models';
 import { createFolderMenu } from '../shared/folderCreateMenu';
@@ -10,6 +11,7 @@ export function FolderEdit(props: {
   onCancel?: () => void;
   onRequestDelete?: () => void;
 }) {
+  const writer = useBackend();
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
   latest.current = props;
@@ -17,6 +19,7 @@ export function FolderEdit(props: {
     let mounted = true;
     const folder = props.folder;
     const menu = createFolderMenu({
+      writer,
       theme: { fg: 'var(--text-primary)', border: 'var(--hairline-strong)', hover: 'var(--fill-ghost-hover)', accent: 'var(--fill-accent)' },
       folder,
       head: false,

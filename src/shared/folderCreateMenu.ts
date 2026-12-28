@@ -33,6 +33,7 @@ export const hasSameName = (folders: Folder[], name: string): boolean => {
 };
 
 export function createFolderMenu(opts: {
+  writer?: { createFolder: typeof createFolder; updateFolder: typeof updateFolder } | null;
   theme: PickerTheme;
   /** 同名の判定に使う、いまあるフォルダ */
   existing: () => Folder[];
@@ -379,10 +380,10 @@ export function createFolderMenu(opts: {
         if (name !== editing.name) patch.name = name;
         if (icon !== editing.icon) patch.icon = icon;
         if (color !== editing.color) patch.color = color ?? null;
-        if (Object.keys(patch).length) await updateFolder(editing.id, patch);
+        if (Object.keys(patch).length) await (opts.writer?.updateFolder ?? updateFolder)(editing.id, patch);
         await opts.onSaved?.();
       } else {
-        const folder = pending ?? await createFolder({ name: input.value, icon, color });
+        const folder = pending ?? await (opts.writer?.createFolder ?? createFolder)({ name: input.value, icon, color });
         keepCreated(await opts.onCreated?.(folder) === false ? folder : undefined);
       }
     } catch (err) {

@@ -105,3 +105,29 @@ it.each([false, true])('未登録の通常版で起動と更新が権限や通�
   expect(fetch).not.toHaveBeenCalled();
   expect(WebSocket).not.toHaveBeenCalled();
 });
+
+it('Server 対応版も保存先が未選択なら通常版だけを起動し、接続も権限要求もしない', async () => {
+  vi.stubGlobal('__SERVER_BETA__', true);
+  vi.stubGlobal('__SERVER_ENDPOINT__', 'http://127.0.0.1:17323');
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('NETWORK_FORBIDDEN')));
+  vi.stubGlobal('WebSocket', vi.fn());
+  const data = installChromeMock();
+  Object.assign(data, structuredClone(previous.local));
+  await seedImages();
+  const panel = installPanelMock();
+  const request = vi.fn().mockResolvedValue(false);
+  Object.assign(chrome, { permissions: { contains: vi.fn().mockResolvedValue(false), request } });
+  Object.assign(chrome.runtime, {
+    connectNative: vi.fn(), onStartup: { addListener: vi.fn(), removeListener: vi.fn() },
+  });
+  Object.assign(chrome.runtime.onInstalled, { removeListener: vi.fn() });
+  Object.assign(chrome.runtime.onMessage, { removeListener: vi.fn() });
+  await import('../server/chrome/beta-background');
+  await vi.waitFor(() => expect(chrome.runtime.onStartup.removeListener).toHaveBeenCalled());
+  await vi.waitFor(() => expect(panel.behavior.length).toBeGreaterThan(0));
+  expect(data).toEqual(previous.local);
+  expect(request).not.toHaveBeenCalled();
+  expect(chrome.runtime.connectNative).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(WebSocket).not.toHaveBeenCalled();
+});

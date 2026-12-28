@@ -1,6 +1,8 @@
 import { render } from 'preact';
+import { OperationsGuide } from './OperationsGuide';
 import { useEffect, useState } from 'preact/hooks';
-import { t } from '../../src/shared/strings';
+import { applyLanguage, setDocumentLang, t } from '../../src/shared/strings';
+import { getSettings } from '../../src/shared/settings';
 import { Compare, Prepare } from './switch';
 import {
   beta, mode, current, disconnect, defaultEndpoint, normalizeEndpoint, pair, registrationOptions,
@@ -87,6 +89,7 @@ function Pair() {
   return <main class="pair">
     <h1>PostShelf Server</h1>
     <code>{location.origin}</code>
+    {beta && <OperationsGuide />}
     <output>{submitError}</output>
     {beta && !active && target === 'pending' ? <label>
       {t('serverEndpoint')}
@@ -116,7 +119,7 @@ function Pair() {
             type="button"
             disabled={busy || adding}
             onClick={() => {
-              if (confirm(t('serverForget') + '\n' + label)) {
+              if (confirm(t('serverForgetHint') + '\n' + t('serverForget') + '\n' + label)) {
                 void changeRegistration(() => forgetInactive(choice.binding));
               }
             }}
@@ -139,7 +142,7 @@ function Pair() {
       setBusy(true);
       try {
         if (active && !adding) {
-          if (choices.length > 1 && !confirm(t('serverForget') + '\n' + session.account)) return;
+          if (beta && !confirm(t('serverForgetHint') + '\n' + t('serverForget') + '\n' + session.account)) return;
           await disconnect(session);
           setSession(undefined);
         } else {
@@ -167,6 +170,7 @@ function Pair() {
           ? t('serverValidUntil', new Date(session.expires).toLocaleString())
           : t('mcpStatusConnected')}</p> : <>
           {beta && <p>{t('serverRememberInfo')}</p>}
+          {beta && <p>{t('serverForgetHint')}</p>}
           <label>{t('name')}<input name="device" required maxlength={64} /></label>
           <label>{t('accountSwitchLabel')}<input name="account" required /></label>
           <label>{t('iconCode')}<input
@@ -183,9 +187,19 @@ function Pair() {
       </fieldset>
     </form>}
     {target === 'pending' ? <Compare key={revision + String(active)} active={active} /> :
-      active && <a href={beta ? 'server.html' : 'manager.html'}>{t('openManager')}</a>}
+      active && <a href="manager.html">{t('openManager')}</a>}
     </>}
   </main>;
 }
 
-render(<Pair />, document.body);
+async function mount() {
+  if (beta) {
+    // 端末設定が読めなくても登録の再開とキャンセルは表示する。
+    const language = await getSettings().then(settings => settings.language, () => 'auto' as const);
+    await applyLanguage(language);
+    setDocumentLang();
+  }
+  render(<Pair />, document.body);
+}
+
+void mount();

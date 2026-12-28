@@ -1,4 +1,19 @@
 {
+  "serverBatchLimit": {
+    "message": "每次最多选择 500 条帖子。"
+  },
+  "serverWaitUndo": {
+    "message": "同步完成后才能撤销。"
+  },
+  "serverRetained": {
+    "message": "删除后，正文会保留在操作记录和备份中，直到清理。"
+  },
+  "serverNeedUpdate": {
+    "message": "请更新扩展程序和服务器，然后重新同步。"
+  },
+  "serverNeedGrant": {
+    "message": "请使用所需权限重新注册，然后重新同步。"
+  },
   "serverPending": {
     "message": "待发送的操作"
   },
@@ -1957,5 +1972,33 @@
   "mcpCopied": {"message":"已复制"},
   "mcpTokenRotate": {"message":"重新生成令牌"},
   "mcpTokenRotateConfirm": {"message":"要重新生成认证令牌吗？已配置的 AI 代理在更新为新令牌之前将无法连接。"},
-  "mcpReconnect": {"message":"重新连接"}
+  "mcpReconnect": {"message":"重新连接"},
+  "serverFolderBlocked": {"message":"文件夹操作待处理，保存和导入已暂停。请在管理页面查看未发送的操作。"},
+  "serverLocalData": {
+    "message": "此设备上的同步数据"
+  },
+  "serverForgetHint": {
+    "message": "移除注册后，同步数据和图片仍会保留在此设备上。"
+  },
+  "serverErase": {
+    "message": "删除本地副本"
+  },
+  "serverEraseConfirm": {
+    "message": "要从此设备删除此注册的同步数据和缓存图片吗？未发送的操作将丢失。服务器数据将保留。"
+  },
+  "serverBackupWarning": {
+    "message": "每日备份出现问题。请在服务器上检查 backup-status。"
+  },
+  "serverSharedSettings": {
+    "message": "此 Chrome 配置文件中的所有账号共享语言和导入设置。"
+  },
+  "serverOwnerData": {
+    "message": "如需在账户之间移动数据、清除某个账户的数据或重置所有数据，服务器所有者须从备份创建新资料库。原资料库和设备上的副本会保留。"
+  },
+  "serverExportPreferences": {
+    "message": "导出此设备的当前设置（仅限可迁移的设置）"
+  },
+  "serverOperationsGuide": {
+    "message": "在服务器电脑上运行以下命令，查看连接、撤销注册、重新注册、诊断、更新和卸载的说明（日语和英语）。"
+  }
 }

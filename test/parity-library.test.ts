@@ -22,7 +22,13 @@ afterEach(() => {
 
 it('復元・検索・全文補完・共有画像の最終参照削除がタグ版の記録と一致する', async () => {
   const actual = await observeParity(await makeParityBackup());
-  expect(actual).toEqual(expected);
+  // 並行して収録する画像だけは ZIP 内の順序を問わず、キーとハッシュの組をすべて照合する。
+  const reference = structuredClone(expected);
+  for (const key of ['before', 'sharedRemaining', 'lastRemoved'] as const) {
+    actual.images[key].sort();
+    reference.images[key].sort();
+  }
+  expect(actual).toEqual(reference);
   expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -133,7 +139,7 @@ it('移行後に共有画像を参照する投稿を順に削除し、タグ版�
       const result = await exportGeneration(dir, output);
       expect(result).toMatchObject({ images: refs.length, missing: 0 });
       const restored = await inspectBackup(await openAsBlob(output));
-      expect([...restored.refs]).toEqual(refs);
+      expect([...restored.refs].sort()).toEqual([...refs].sort());
       expect(restored.blobs.size).toBe(refs.length);
       expect(restored.data.bookmarks.some(b => b.accountId === 'sample_b' && b.tweetId === '102')).toBe(true);
     }

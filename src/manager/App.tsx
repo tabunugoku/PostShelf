@@ -1,3 +1,5 @@
+import { ManagerContext, useBackend } from './backend';
+import * as local from '../shared/storage';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { JSX } from 'preact';
 import { inboxView, smartFolders } from './smartViews';
@@ -42,8 +44,7 @@ import {
 } from '../shared/settings';
 import { hasSidePanel, openManagerTab, openSidePanel } from '../shared/panel';
 import {
-  addToFolders,
-  changeBookmarkFolders,
+  StorageError,
   assignAccount,
   getLastSeenAccount,
   listAccounts,
@@ -52,20 +53,10 @@ import {
   onLastSeenAccountChanged,
   setAccountScope,
   type AccountSummary,
-  deleteBookmarks,
-  deleteFolder,
-  folderDeletionImpact,
   setCollapsedFolders,
-  getBookmark,
-  listBookmarks,
   listBookmarksWithAccounts,
   listFolders,
-  moveToFolder,
   onDataChanged,
-  removeFromFolders,
-  reorderFolders,
-  restoreBookmarks,
-  setArchived,
   type BookmarkUndo,
 } from '../shared/storage';
 import { MIME_FOLDER, MIME_POSTS, moveBefore, pruneSelection, rangeIds } from './selection';
@@ -103,7 +94,7 @@ const sorts = (): [SortKey, string][] => [
 
 type ConfirmState =
   | { kind: 'posts'; ids: string[]; archived: boolean }
-  | { kind: 'folder'; id: string; impact?: { folders: number; posts: number } }
+  | { kind: 'folder'; id: string; remove: typeof local.deleteFolder; impact?: { folders: number; posts: number } }
   | { kind: 'account'; id: string }
   | null;
 /** undo の無いトースト (アカウントの切替・割り当ての通知) もある */
@@ -166,8 +157,11 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   useLayoutEffect(() => {
     if (ready) onOverlayReady?.();
   }, [ready, onOverlayReady]);
-  const [folders, setFolders] = useState<Folder[]>([]);
-  const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const server = useBackend();
+  const noClassify = server?.scopes && !server.scopes.includes('classify');
+  const noFolders = server?.scopes && !server.scopes.includes('folders');
+  const [localFolders, setFolders] = useState<Folder[]>([]);
+  const [localPosts, setBookmarks] = useState<Bookmark[]>([]);
   const [dataReadVersion, setDataReadVersion] = useState(0);
   const [current, setCurrent] = useState(ALL_FOLDER_ID);
   const [showInAncestors, setShowInAncestors] = useState(true);
@@ -181,9 +175,10 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   const [search, setSearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [filters, setFilters] = useState<Filters>({});
-  const startSettings = !onOverlayClose && (location.hash === '#settings' || location.hash === '#diagnostics');
+  const startSettings = !server && !onOverlayClose && (location.hash === '#settings' || location.hash === '#diagnostics');
   const [page, setPage] = useState<'bookmarks' | 'settings'>(startSettings ? 'settings' : 'bookmarks');
   const openSettings = () => {
+    if (server) return void chrome.runtime.openOptionsPage();
     if (onOverlayClose) void openManagerTab('#settings');
     else setPage('settings');
   };
@@ -209,8 +204,19 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   const [toast, setToast] = useState<ToastState>(null);
   const [dragOver, setDragOver] = useState<{ id: string; kind: 'folder' | 'posts'; inside?: boolean } | null>(null);
   // dragover 中は getData が保護されるため、同じ行へのドロップ判定には dragstart の ID を使う。
+  // 選択・確認・ドラッグ中は、後から届いた同期位置で古い選択を確定しない。
+  const [dragging, setDragging] = useState(false);
+  const snapshot = useRef(server);
+  if (!triage && !selected.size && !confirmState && !dragging && !picker && !editing && !creatingFolder) {
+    snapshot.current = server;
+  }
+  const backend = snapshot.current;
+  const folders = backend?.folders ?? localFolders;
+  const bookmarks = backend?.posts ?? localPosts;
+  const library = backend ?? local;
   const draggedFolder = useRef<string | null>(null);
   const clearDrag = () => {
+    setDragging(false);
     draggedFolder.current = null;
     setDragOver(null);
   };
@@ -225,7 +231,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   }, []);
   // 管理画面を開いたとき: 連携がオンで切れていれば、つなぎ直す (つながっていれば何もしない。計画書の「開いたときにつなぎ直す」)
   useEffect(() => {
-    void ensureMcpConnected().catch(() => undefined);
+    if (!server) void ensureMcpConnected().catch(() => undefined);
   }, []);
   // 開始の取りこぼしを確かめるタイマー。画面が消えたら止める
   const watchTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -239,7 +245,9 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   const [autoCfg, setAutoCfg] = useState<AutoCollectSettings>(DEFAULT_AUTO_COLLECT);
   const [autoOpen, setAutoOpen] = useState(false);
   const [offerLater, setOfferLater] = useState(false);
-  const collectRun = useCollectRun();
+  const currentRun = useCollectRun(!server || !!server.collection);
+  const collectRun = currentRun?.serverBinding === server?.collection?.binding &&
+    (!server || currentRun?.accountId === server.collection?.handle) ? currentRun : null;
   const [runClosed, setRunClosed] = useState(0);
   const [pending, setPending] = useState(0);
   const [accounts, setAccounts] = useState<AccountSummary[]>([]);
@@ -285,7 +293,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   /** 表示するアカウントを切り替える (保存層の対象も合わせる)。データの読み直しは呼び出し側 */
   const applyView = (id: string) => {
     viewRef.current = id;
-    setAccountScope(id);
+    if (!server) setAccountScope(id);
     setViewId(id);
   };
   const ownWrites = useRef(0);
@@ -294,6 +302,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   /** 保存の変更通知による読み直しの予約。直後に自分で読み直すなら、予約は取り消して 1 回で済ませる */
   const eventReloadTimer = useRef<ReturnType<typeof setTimeout>>();
   const reload = async () => {
+    if (server) return;
     clearTimeout(eventReloadTimer.current);
     eventReloadTimer.current = undefined;
     // 読み込み中に別の読み直しやアカウントの切替があったら、古い結果で画面を上書きしない
@@ -328,6 +337,25 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
     let initializing = true;
     let lastChanged = false;
     void (async () => {
+      if (server) {
+        const s = await getSettings();
+        applyView(server.account);
+        if (server.collection) {
+          const { handle } = server.collection;
+          setLastSeen({ handle, id: handle, lastSeenAt: 0 });
+          setAutoCfg(s.autoCollect);
+        }
+        setShowInAncestors(s.showInAncestors);
+        setCollapsed(new Set(s.folderTreeCollapsed));
+        setCurrent(entry?.inbox ? INBOX_ID : ALL_FOLDER_ID);
+        setSearch(entry?.q ?? '');
+        setSearchOpen(entry?.q !== undefined);
+        setTriageWanted(!!entry?.triage);
+        setView(s.viewMode);
+        setSort(s.sortKey);
+        setReady(true);
+        return;
+      }
       const seq = reloadSeq.current;
       const ver = currentVersion();
       const initialSettings = getSettings();
@@ -391,7 +419,8 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
       if (onOverlayClose) return;
       if (location.hash === '#settings' || location.hash === '#diagnostics') {
         setTriage(null);
-        setPage('settings');
+        if (server && location.hash === '#diagnostics') return server.diagnose?.();
+        openSettings();
         return;
       }
       const e = takeEntryHash();
@@ -410,6 +439,18 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
     };
     window.addEventListener('hashchange', onHash);
     // 別タブ (x.com) での保存・取り込み・アカウント切替も反映
+    if (server) {
+      const off = onSettingsChanged(s => {
+        if (server?.collection) setAutoCfg(s.autoCollect);
+        void changeLanguage(s.language);
+        setShowInAncestors(s.showInAncestors);
+        setCollapsed(new Set(s.folderTreeCollapsed));
+      });
+      return () => {
+        off();
+        window.removeEventListener('hashchange', onHash);
+      };
+    }
     const offs = [
       watchRestoredImages(),
       () => window.removeEventListener('hashchange', onHash),
@@ -485,7 +526,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
     setCreatingFolder(false);
     setMenu(null);
     setFilterOpen(false);
-    void updateSettings({ lastFolderId: id }).catch(() => {});
+    if (!server) void updateSettings({ lastFolderId: id }).catch(() => {});
   };
   const chooseMode = (m: ViewMode) => {
     setView(m);
@@ -664,9 +705,10 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   }, [bookmarks]);
   /** 仕分けモードが「削除されたポストを飛ばす」ために見る ID。保存データが変わらない再描画では、同じ Set を渡す */
   const triageOpen = triage !== null;
+  const livePosts = server?.posts ?? bookmarks;
   const liveIds = useMemo(
-    () => new Set(triageOpen ? bookmarks.filter((b) => !b.archived).map((b) => b.tweetId) : []),
-    [bookmarks, triageOpen],
+    () => new Set(triageOpen ? livePosts.filter((b) => !b.archived).map((b) => b.tweetId) : []),
+    [livePosts, triageOpen],
   );
   const viewerBookmark = viewer ? bookmarks.find((b) => b.tweetId === viewer.tweetId) : undefined;
   const assignSource = accounts.find((a) => a.account.id === assignFrom);
@@ -681,7 +723,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   };
   /** ログイン中のアカウントを判定できていて、「アカウント未設定」にデータが残っているとき、割り当てを案内する */
   const unknownOn = unknownCount > 0 && viewId !== UNKNOWN_ACCOUNT_ID && !!lastSeen && page === 'bookmarks';
-  const switcher = (
+  const switcher = server ? server.badge : (
     <AccountSwitcher
       accounts={accounts}
       viewId={viewId}
@@ -703,15 +745,17 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
       // ここまでの通知は今回の読み直しで拾い、読み出し後の通知だけを回収する。
       dataChangedDuringOwnWrite.current = false;
       await reload();
+      if (server) clearSelection();
       const n = Object.keys(undo).length;
       if (viewRef.current === viewId && n > 0) {
         const message = t(typeof msgKey === 'string' ? msgKey : msgKey(undo), n);
         setToast({ key: Date.now(), message, undo });
       }
       return true;
-    } catch {
+    } catch (err) {
+      if (server) clearSelection();
       // 保存の失敗 (容量・保存のエラー): 通知を出し、画面は読み直して実際の状態に合わせる
-      setToast({ key: Date.now(), message: t('errorStorage') });
+      setToast({ key: Date.now(), message: server && err instanceof StorageError ? err.message : t('errorStorage') });
       dataChangedDuringOwnWrite.current = false;
       await reload().catch(() => {});
       return false;
@@ -720,7 +764,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
     }
   };
   const changeArchive = (ids: string[], archived: boolean) =>
-    run(setArchived(ids, archived), archived ? 'archivedCount' : 'unarchivedCount');
+    run(library.setArchived(ids, archived), archived ? 'archivedCount' : 'unarchivedCount');
   const doUndo = async () => {
     if (toast?.action) {
       const act = toast.action;
@@ -731,10 +775,13 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
     if (!toast?.undo) return;
     ownWrites.current++;
     try {
-      await restoreBookmarks(toast.undo);
+      await library.restoreBookmarks(toast.undo);
       setToast(null);
       dataChangedDuringOwnWrite.current = false;
       await reload();
+    } catch (err) {
+      const message = server && err instanceof StorageError ? err.message : t('errorStorage');
+      setToast({ key: Date.now(), message, undo: server ? undefined : toast.undo });
     } finally {
       await endOwnWrite();
     }
@@ -799,6 +846,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
       e.preventDefault();
       toggleSelect(curId, false);
     } else if (e.key === 'Delete' && el.hasAttribute('data-row')) {
+      if (server?.scopes && !server.scopes.includes('delete')) return;
       const ids = targetIds();
       if (ids.length) setConfirmState({ kind: 'posts', archived: inArchive, ids });
     } else if (e.key === 'Escape' && selected.size) {
@@ -814,11 +862,12 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
     clearDrag();
     const posts = e.dataTransfer?.getData(MIME_POSTS);
     const dragged = e.dataTransfer?.getData(MIME_FOLDER);
+    if (posts ? noClassify : noFolders) return;
     if (posts && !inArchive && !virtual(target.id)) {
       const ids = parsePostIds(posts);
       if (!ids) return; // 他のアプリや壊れたデータのドロップは無視する
-      if (e.altKey) await run(moveToFolder(ids, virtual(current) ? null : current, target.id), 'toastMoved');
-      else await run(addToFolders(ids, [target.id]), 'toastAdded');
+      if (e.altKey) await run(library.moveToFolder(ids, virtual(current) ? null : current, target.id), 'toastMoved');
+      else await run(library.addToFolders(ids, [target.id]), 'toastAdded');
     } else if (dragged && !virtual(target.id) && target.id !== INBOX_ID) {
       const parentId = inside ? target.id : target.parentId ?? null;
       if (!canParent(userFolders, dragged, parentId, viewId)) return;
@@ -827,11 +876,12 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
       const ordered = inside ? [...order.filter((id) => id !== dragged), dragged] : moveBefore(order, dragged, target.id);
       ownWrites.current++;
       try {
-        await reorderFolders(ordered, { id: dragged, parentId });
+        await library.reorderFolders(ordered, { id: dragged, parentId });
         dataChangedDuringOwnWrite.current = false;
         await reload();
-      } catch {
-        reportStorageError();
+      } catch (err) {
+        if (server && err instanceof StorageError) setToast({ key: Date.now(), message: err.message });
+        else reportStorageError();
       } finally {
         await endOwnWrite();
       }
@@ -841,10 +891,16 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
     const r=(e.currentTarget as HTMLElement).getBoundingClientRect();
     return r.height > 0 && e.clientY >= r.top+r.height/3 && e.clientY < r.bottom-r.height/3;
   };
-  const requestDeleteFolder = async (f:Folder) => {
-    setEditing(null);
-    try { setConfirmState({kind:'folder',id:f.id,impact:await folderDeletionImpact(f.id)}); }
-    catch { reportStorageError(); }
+  const requestDeleteFolder = async (f: Folder) => {
+    // 件数を調べている間に別タブで子が移動しても、同じ位置で削除を照合する。
+    try {
+      const impact = await library.folderDeletionImpact(f.id);
+      setConfirmState({ kind: 'folder', id: f.id, impact, remove: library.deleteFolder });
+    } catch {
+      reportStorageError();
+    } finally {
+      setEditing(null);
+    }
   };
   const folderDroppable = (f: Folder, types: readonly string[]) =>
     (types.includes(MIME_POSTS) && !inArchive && !virtual(f.id)) ||
@@ -873,7 +929,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   };
 
   const viewRow = (f: Folder, opts: { smart?: boolean; depth?:number; hasChildren?:boolean } = {}) => {
-    const reorderable = !opts.smart;
+    const reorderable = !opts.smart && !noFolders;
     const n = count(f.id);
     const label = f.id === RECENT_ID ? f.name : displayName(f);
     const depth = opts.depth ?? 1;
@@ -895,6 +951,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
         title={virtual(f.id) ? undefined : t('dragHint')}
         draggable={reorderable && editing !== f.id}
         onDragStart={(e) => {
+          setDragging(true);
           draggedFolder.current = f.id;
           setDragOver(null);
           e.dataTransfer?.setData(MIME_FOLDER, f.id);
@@ -954,6 +1011,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
           <span class="menu-anchor more" onClick={(e) => e.stopPropagation()}>
             <button
               class="icon-btn more-btn"
+              disabled={noFolders}
               aria-label={`${t('folderMore')}: ${label}`}
               title={t('folderMore')}
               aria-expanded={editing === f.id}
@@ -973,6 +1031,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   };
 
   const newFolder = () => {
+    if (noFolders) return;
     setEditing(null);
     setMenu(null);
     setCreatingFolder(true);
@@ -1130,7 +1189,10 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
         count={selected.size}
         folders={pickerFolders}
         bookmarks={selectedBookmarks}
-        onConfirm={(addIds, removeIds) => run(changeBookmarkFolders(bulkIds, addIds, removeIds), undo => bulkFolderToast(undo, addIds, removeIds))}
+        onConfirm={(addIds, removeIds) => run(
+          library.changeBookmarkFolders(bulkIds, addIds, removeIds),
+          undo => bulkFolderToast(undo, addIds, removeIds),
+        )}
         onDelete={() => setConfirmState({ kind: 'posts', archived: inArchive, ids: bulkIds })}
         onSelectAll={() => setSelected(new Set(shownIds))}
         allSelected={selected.size === shownIds.length}
@@ -1172,9 +1234,10 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   const searching = search.trim() !== '' || hasActiveFilters(filters);
   /** 始めた時点の未分類を、いまの並び順で固定した列にして、仕分けモードを始める。0 件なら完了のダイアログを出す */
   const startTriage = async () => {
+    if (noClassify) return;
     try {
       // 取り込み完了の直後でも、最後に保存された分が入るよう、始める直前に保存データを読み直す (state が古いことがある)
-      const [fresh, settings] = await Promise.all([listBookmarks(), getSettings()]);
+      const [fresh, settings] = await Promise.all([library.listBookmarks(), getSettings()]);
       if (viewRef.current !== viewId) return;
       setBookmarks((prev) => reuseBookmarks(prev, fresh));
       setDataReadVersion((version) => version + 1);
@@ -1232,11 +1295,12 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   latest.current = {
     select: (id, shift) => toggleSelect(id, shift),
     focus: (id) => setFocusId(id),
-    removeFromFolder: (id, fid) => void run(removeFromFolders([id], [fid]), 'toastRemoved'),
+    removeFromFolder: (id, fid) => void run(library.removeFromFolders([id], [fid]), 'toastRemoved'),
     togglePicker: (id) => setPicker(picker === id ? null : id),
     archive: (id) => void changeArchive([id], !inArchive),
     del: (id) => setConfirmState({ kind: 'posts', archived: inArchive, ids: [id] }),
     dragStart: (id, e) => {
+      setDragging(true);
       const ids = selected.has(id) ? [...selected] : [id];
       e.dataTransfer?.setData(MIME_POSTS, JSON.stringify(ids));
       if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copyMove';
@@ -1330,15 +1394,18 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
                   folders={pickerFolders}
                   selected={b.folderIds}
                   onChange={async (sel) => {
-                    const cur = new Set((await getBookmark(b.tweetId))?.folderIds ?? []);
+                    const cur = new Set((await library.getBookmark(b.tweetId))?.folderIds ?? []);
                     const add = [...sel].filter((id) => !cur.has(id));
                     const rem = [...cur].filter((id) => !sel.has(id));
                     // 追加と解除は 1 回の書き込みにする (途中で失敗して追加だけ残ることを避ける)
                     ownWrites.current++;
                     try {
-                      if (add.length || rem.length) await changeBookmarkFolders([b.tweetId], add, rem);
-                    } catch {
-                      reportStorageError();
+                      if (add.length || rem.length) await library.changeBookmarkFolders([b.tweetId], add, rem);
+                      if (server) setPicker(null);
+                    } catch (err) {
+                      if (server && err instanceof StorageError) setToast({ key: Date.now(), message: err.message });
+                      else reportStorageError();
+                      return false;
                     } finally {
                       dataChangedDuringOwnWrite.current = false;
                       await reload().catch(() => {});
@@ -1369,9 +1436,14 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   // 出すだけで、自動では始まらない (「始める」を押して確認ダイアログで同意したときだけ動く)
   const runActive = !!collectRun && ['countdown', 'running', 'paused', 'limit'].includes(collectRun.status);
   const offerShown =
-    page === 'bookmarks' && autoCfg.enabled && !!lastSeen && viewId === lastSeen.id && bookmarks.length === 0 && !autoCfg.offers[lastSeen.id] && !offerLater && !runActive;
+    page === 'bookmarks' && autoCfg.enabled && !!lastSeen && (!!server?.collection || viewId === lastSeen.id) &&
+    bookmarks.length === 0 && !autoCfg.offers[lastSeen.id] && !offerLater && !runActive;
   const notices = (
     <>
+      {server?.status}
+      {server && selected.size > 500 && (
+        <div class="banner banner-error" role="alert">{t('serverBatchLimit')} ({selected.size})</div>
+      )}
       {storageError && (
         <div class="banner banner-error" role="alert">
           <Icon name="ti-alert-triangle" />
@@ -1380,6 +1452,9 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
             <Icon name="ti-x" />
           </button>
         </div>
+      )}
+      {server?.collection && autoCfg.enabled && !runActive && (
+        <button class="btn" onClick={() => setAutoOpen(true)}>{t('acBtnAuto')}</button>
       )}
       {collectRun && collectRun.updatedAt !== runClosed && autoCfg.enabled && !staleResult(collectRun) && (
         <ProgressBanner
@@ -1439,7 +1514,8 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
       key={viewId}
       folders={pickerFolders}
       bookmarks={bookmarks}
-      blockedReason={saveBlocked}
+      blockedReason={server?.scopes && !server.scopes.includes('save')
+        ? t('serverNeedGrant') : server ? undefined : saveBlocked}
       onSaved={() => void reload()}
     />
   );
@@ -1451,7 +1527,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
       {triage && (
         <Triage
           notice={notice}
-          onArchive={(id) => changeArchive([id], true)}
+          onArchive={server?.scopes && !server.scopes.includes('archive') ? undefined : (id) => changeArchive([id], true)}
           multi={triageMulti}
           queue={triage}
           live={liveIds}
@@ -1463,15 +1539,15 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
       )}
       {confirmState && (
         <Confirm
-          message={confirmMessage(confirmState)}
+          message={confirmMessage(confirmState) + (server && confirmState.kind === 'posts' ? ' ' + t('serverRetained') : '')}
           confirmLabel={t('delete')}
           onCancel={() => setConfirmState(null)}
           onConfirm={async () => {
             const c = confirmState;
             setConfirmState(null);
             if (c.kind === 'posts') {
-              await run(deleteBookmarks(c.ids, c.archived), 'toastDeleted');
-              void afterPostsRemoved(); // 対応する画像も消す (失敗してもポストの削除は成功。設定画面に整理が必要と出る)
+              await run(library.deleteBookmarks(c.ids, c.archived), 'toastDeleted');
+              if (!server) void afterPostsRemoved(); // 対応する画像も消す (失敗してもポストの削除は成功。設定画面に整理が必要と出る)
               const removed = new Set(c.ids);
               setSelected((s) => new Set([...s].filter((id) => !removed.has(id))));
             } else if (c.kind === 'account') {
@@ -1496,12 +1572,13 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
               ownWrites.current++;
               try {
                 try {
-                  await deleteFolder(c.id);
+                  await c.remove(c.id);
                   if (current === c.id || descendants(userFolders, c.id).some((f) => f.id === current)) {
                     chooseView(ALL_FOLDER_ID);
                   }
-                } catch {
-                  reportStorageError();
+                } catch (err) {
+                  if (server && err instanceof StorageError) setToast({ key: Date.now(), message: err.message });
+                  else reportStorageError();
                 }
                 dataChangedDuringOwnWrite.current = false;
                 await reload().catch(() => {});
@@ -1565,8 +1642,8 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
           }}
           onStart={(speed, cap, consentedAccountId) => {
             setAutoOpen(false);
-            if (lastSeen && (!consentedAccountId || lastSeen.id === consentedAccountId)) {
-              void startAutoCollect({ accountId: lastSeen.id, speed, cap })
+            if ((!server || server.collection) && lastSeen && (!consentedAccountId || lastSeen.id === consentedAccountId)) {
+              void startAutoCollect({ accountId: lastSeen.id, speed, cap, serverBinding: server?.collection?.binding })
                 .then((id) => {
                   if (onOverlayClose) return onOverlayClose();
                   clearTimeout(watchTimer.current);
@@ -1582,11 +1659,24 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
     </>
   );
 
+  // 子の編集画面も、利用者が選択したときの木と位置を使う。
+  const present = (node: JSX.Element) => backend
+    ? <ManagerContext.Provider value={backend}>{node}</ManagerContext.Provider>
+    : node;
   if (!ready) return <div class={`app surface-${surface}`} />;
 
-  const settingsPage = !onOverlayClose && (
+  const settingsPage = !server && !onOverlayClose && (
     <>
       {notices}
+      {chrome.runtime.getManifest?.()?.options_page === 'settings.html' &&
+        <div class="io">
+          <button onClick={() => void chrome.tabs.create({ url: 'settings.html?registration' })}>
+            {t('serverEndpoint')}
+          </button>
+          <button onClick={() => void chrome.tabs.create({ url: 'settings.html#device' })}>
+            {t('serverLocalData')}
+          </button>
+        </div>}
       <SettingsPage
         surface={surface}
         onChanged={() => void reload()}
@@ -1599,7 +1689,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
 
   // ===== 狭いレイアウト (サイドパネル向け): 1 つのフォルダボタン + 検索 + 横スクロールのチップ =====
   if (compact) {
-    return (
+    return present(
       <div class={`app layout-narrow surface-${surface}`}>
         <header class="phead">
           <div class="row">
@@ -1658,7 +1748,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
                     );
                   })}
                   <div class="menu-sep" role="separator" />
-                  <button class="menu-item" onClick={newFolder}>
+                  <button class="menu-item" disabled={noFolders} onClick={newFolder}>
                     <Icon name="ti-plus" /> {t('newFolder')}
                   </button>
                   <button class="menu-item" onClick={() => {
@@ -1702,7 +1792,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
   }
 
   // ===== 広いレイアウト (タブ): サイドバー + メイン =====
-  return (
+  return present(
     <div class={`app layout-wide surface-${surface}`}>
       <aside class="side" ref={sidebarRef}>
         {switcher}
@@ -1711,7 +1801,14 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
         <div class="sec">{t('foldersSection')}</div>
         {treeRows.map(r => viewRow(r.folder, {depth:r.depth,hasChildren:r.hasChildren}))}
         <div class="menu-anchor folder-create-anchor">
-          <div class="fr add" role="button" tabIndex={0} onClick={newFolder} onKeyDown={(e) => e.key === 'Enter' && newFolder()}>
+          <div
+            class="fr add"
+            role="button"
+            aria-disabled={noFolders}
+            tabIndex={noFolders ? -1 : 0}
+            onClick={newFolder}
+            onKeyDown={(e) => e.key === 'Enter' && newFolder()}
+          >
             <Icon name="ti-plus" />
             {t('newFolder')}
           </div>
@@ -1755,7 +1852,7 @@ export function App({ surface = 'tab', onOverlayClose, onOverlayReady }: {
                 {curFolder.parentId && <span class="folder-breadcrumb muted">{folderPath(userFolders,curFolder.id,' › ')}</span>}
                 <span class="muted bar-count">{searching ? t('itemCountOf', count(curFolder.id), shown.length) : t('itemCount', count(curFolder.id))}</span>
                 {curFolder.id === INBOX_ID && count(INBOX_ID) > 0 && (
-                  <button class="triage-start" onClick={() => void startTriage()}>
+                  <button class="triage-start" disabled={noClassify} onClick={() => void startTriage()}>
                     <Icon name="ti-bolt" /> {t('triageStart')}
                   </button>
                 )}

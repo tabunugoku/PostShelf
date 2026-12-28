@@ -233,7 +233,20 @@ const dropShared = () => {
   sharedCache = null;
   sharedVersion++;
 };
+type Source = (ids: string[]) => Promise<{
+  posts: (ButtonBookmark & { tweetId: string })[];
+  folders: Folder[];
+} | undefined>;
+let remote: Source | undefined;
+
+/** Server では表示中の記事の所属だけを問い合わせる。 */
+export function setButtonSource(source: Source) {
+  remote = source;
+  dropShared();
+}
+
 function watchShared(): void {
+  if (remote) return;
   if (sharedEvents === chrome.storage.onChanged) return;
   unwatchShared?.();
   sharedEvents = chrome.storage.onChanged;
@@ -293,7 +306,16 @@ async function refreshArticles(articles: Element[]): Promise<void> {
   watchShared();
   const version = sharedVersion;
   const account = getCurrentAccount()?.id;
-  const data = getCurrentAccount() ? await loadShared() : { bookmarks: new Map(), folders: [], leafOf: () => [] };
+  let data: Shared = { bookmarks: new Map(), folders: [], leafOf: () => [] };
+  if (account && remote) {
+    const ids = articles.map(tweetIdOf).filter((id): id is string => !!id);
+    const result = await remote(ids);
+    if (!result) return;
+    data = {
+      bookmarks: new Map(result.posts.map(p => [p.tweetId, p])),
+      folders: result.folders, leafOf: leafMemberResolver(result.folders),
+    };
+  } else if (account) data = await loadShared();
   if (!ensureContextValid()) return;
   if (version !== sharedVersion || account !== getCurrentAccount()?.id) return;
   for (const a of articles) refreshArticle(a, data);

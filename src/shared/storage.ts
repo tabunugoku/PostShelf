@@ -45,7 +45,7 @@ import {
   withoutDeletedFolders,
   withoutDescendantsResolver,
 } from './folderTree';
-import { keepFullText, preparePost, withInboxFolder } from './library';
+import { keepFullText, mergeAssignedPost, preparePost, withInboxFolder } from './library';
 import { assertLibraryMode, type LibraryMode } from './libraryAccess';
 export { keepFullText } from './library';
 import { isXImageUrl } from './media';
@@ -2641,21 +2641,6 @@ async function clearAssignWrittenExtra(keys: readonly string[]): Promise<Record<
     }
   }
   return changed ? { [KEY_ASSIGN_REMAP]: nextRemaps } : {};
-}
-
-// 同じ投稿を統合するときは通常の所属を優先し、両方がアーカイブなら新しい日時を残す。
-function mergeAssignedPost(destination: Bookmark, source: Bookmark, additions: string[]): Bookmark {
-  const merged = {
-    ...destination,
-    savedAt: Math.min(destination.savedAt, source.savedAt),
-    snapshot: keepFullText(source.snapshot, destination.snapshot),
-  };
-  if (destination.archived && source.archived) {
-    const archivedAt = Math.max(destination.archivedAt ?? destination.savedAt, source.archivedAt ?? source.savedAt);
-    return { ...merged, folderIds: [], archivedAt };
-  }
-  const { archived: _flag, archivedAt: _time, ...active } = merged;
-  return { ...active, folderIds: [...new Set([...destination.folderIds, ...additions])] };
 }
 
 /** アカウントの保存内容を別のアカウントに統合する */

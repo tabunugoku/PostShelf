@@ -244,6 +244,8 @@ it('登録時は選んだホストだけを要求し、再起動後にも同じ�
 });
 
 it.each([
+  'https://sample.vpn.example', 'https://192.168.1.10',
+  'http://100.64.0.1:17323', 'http://127.0.0.1:17324', 'https://100.64.0.1',
   'http://sample.demo.ts.net', 'https://sample.demo.ts.net.evil.example', 'https://*.demo.ts.net',
   'https://user@sample.demo.ts.net', endpoint + ':444', endpoint + '/path', endpoint + '?query',
   'http://127.0.0.1:8080', 'http://localhost:17323',

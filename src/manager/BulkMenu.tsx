@@ -1,3 +1,4 @@
+import { useBackend } from './backend';
 import { useMemo, useRef, useState } from 'preact/hooks';
 import type { JSX } from 'preact';
 import { Icon } from '../shared/Icon';
@@ -31,6 +32,8 @@ export function BulkMenu(props: {
   allSelected: boolean;
   onClear: () => void;
 }) {
+  const scopes = useBackend()?.scopes;
+  const denied = (scope: string) => scopes && !scopes.includes(scope);
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<'main' | 'folders'>('main');
   const [saving, setSaving] = useState(false);
@@ -124,11 +127,12 @@ export function BulkMenu(props: {
       >
         {view === 'main' ? <>
           {!props.archived && (
-            <button class="menu-item" onClick={folders}><Icon name="ti-folder-plus" /> {t('changeFolder')}</button>
+            <button class="menu-item" disabled={denied('classify')} onClick={folders}><Icon name="ti-folder-plus" /> {t('changeFolder')}</button>
           )}
           {props.onArchive && (
             <button
               class="menu-item"
+              disabled={denied('archive')}
               onClick={() => {
                 close();
                 props.onArchive?.();
@@ -138,7 +142,14 @@ export function BulkMenu(props: {
               {t(props.archived ? 'unarchivePost' : 'archivePost')}
             </button>
           )}
-          <button class="menu-item danger-text" onClick={() => { close(); props.onDelete(); }}><Icon name="ti-trash" /> {t('delete')}</button>
+          <button
+            class="menu-item danger-text"
+            disabled={denied('delete')}
+            onClick={() => {
+              close();
+              props.onDelete();
+            }}
+          ><Icon name="ti-trash" /> {t('delete')}</button>
           <button class="menu-item" disabled={props.allSelected} onClick={() => { close(); props.onSelectAll(); }}><Icon name="ti-checks" /> {t('selectAll')}</button>
           <button class="menu-item" onClick={() => { close(); props.onClear(); }}><Icon name="ti-x" /> {t('clearSelection')}</button>
         </> : <div class="bulk-folder-view" onKeyDown={onKey}>

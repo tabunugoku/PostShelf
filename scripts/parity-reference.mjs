@@ -62,7 +62,12 @@ it('タグ版から互換試験の基準を採取する', async () => {
   writeFileSync('reference.json', JSON.stringify(result, null, 2) + '\\n');
 });
 `);
-  execFileSync(process.execPath, [resolve('node_modules/vitest/vitest.mjs'), 'run', 'test/reference.test.ts'], {
+  const tests = ['test/reference.test.ts'];
+  if (process.argv.includes('--rollback')) {
+    copyFileSync('scripts/rollback-reference.mjs', join(dir, 'test/rollback.test.ts'));
+    tests.push('test/rollback.test.ts');
+  }
+  execFileSync(process.execPath, [resolve('node_modules/vitest/vitest.mjs'), 'run', ...tests], {
     cwd: dir, stdio: 'inherit',
   });
   for (const name of ['reference.json', 'library.postshelf', 'update.json']) {

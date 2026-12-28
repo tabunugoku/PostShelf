@@ -30,7 +30,7 @@ export function closeAutoCollectDialog(): void {
 }
 
 /** 確認ダイアログを開く。設定「自動取り込みを使う」がオフなら開かない。すでに開いていれば何もしない */
-export async function openAutoCollectDialog(): Promise<void> {
+export async function openAutoCollectDialog(allow?: () => Promise<boolean>): Promise<void> {
   if (closeCurrent) return;
   const settings = (await getSettings()).autoCollect;
   if (!settings.enabled || closeCurrent) return; // 読んでいる間に、別の操作で開いた場合も含む
@@ -66,6 +66,7 @@ export async function openAutoCollectDialog(): Promise<void> {
     const latest = (await getSettings()).autoCollect;
     // 開いている間に、設定がオフになった / アカウントを判定できなくなった / 同意対象と別アカウントになったときは始めない
     if (!account || !latest.enabled || (consentedAccountId && account.id !== consentedAccountId)) return close();
+    if (allow && !await allow()) return close();
     await updateAutoCollect({ speed, cap });
     const collector = getCollector();
     close();

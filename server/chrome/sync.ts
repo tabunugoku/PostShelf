@@ -4,6 +4,7 @@ import {
 } from '../../src/shared/libraryAccess';
 import { leafMemberFolders, MAX_FOLDER_DEPTH } from '../../src/shared/folderRules';
 import { INBOX_ID } from '../../src/shared/libraryModels';
+import { serverFill } from '../../src/shared/libraryFill';
 import { collectionOrder } from '../../src/shared/ordering';
 
 type Post = Page['posts'][number] & { position: number };
@@ -38,6 +39,7 @@ export type Pending = {
   kind: BrowserChange;
   input: {
     tweetId?: string; handle?: string; folderIds?: string[]; name?: string; snapshot?: { text: string };
+    parents?: string[][];
     collectedAt?: number; below?: string; belowGeneration?: string;
     edit?: FolderEdit;
     tweetIds?: string[]; add?: string[]; remove?: string[]; archived?: boolean; undo?: string;
@@ -56,9 +58,15 @@ export type Change = {
   add?: Pending;
   remove?: string;
   dismiss?: string;
+  dismissUndo?: string;
   collect?: {
     handle: string;
-    posts: (Pending['input'] & { tweetId: string; listIndex?: number })[];
+    posts: (Pending['input'] & {
+      tweetId: string;
+      listIndex?: number;
+      version?: Post['version'];
+    })[];
+    detail?: string | null;
     startedAt?: number;
     repair: boolean;
   };
@@ -88,6 +96,8 @@ const prefix = 'postshelf:sync:';
 export function holdReason(meta: Pick<Page, 'writes' | 'scopes'>, item: Pending) {
   const scope = browserScope(item.kind);
   if (!scope || scope === 'read' || !meta.scopes.includes(scope)) return 403;
+  if ((item.kind === 'save' || item.kind === 'restore') &&
+      item.input.folderIds?.length && !meta.scopes.includes('classify')) return 403;
   if (item.kind === 'bulkDelete' && item.input.undo && !meta.scopes.includes('save')) return 403;
   if (!supportsWrite(meta.writes, item.kind, item.input)) return 409;
 }
@@ -120,7 +130,7 @@ type Transport = {
   endpoint: string;
   check: () => Promise<void>;
   pull: (after: number | null, key: string | null) => Promise<Batch>;
-  push: (item: Pending, writeApi: number | undefined) => Promise<void>;
+  push: (item: Pending, writeApi: number | undefined) => Promise<void | { id?: string }>;
 };
 
 function request<T>(req: IDBRequest<T>) {
@@ -137,6 +147,51 @@ async function open(name: string) {
     req.result.createObjectStore('posts', { keyPath: 'tweetId' });
   };
   return request(req);
+}
+
+/** 端末の複製だけを列挙する。不正な名前や別形式のデータベースには触れない。 */
+export async function replicaTargets() {
+  const targets = [];
+  for (const { name } of await indexedDB.databases()) {
+    if (!name?.startsWith(prefix)) continue;
+    try {
+      const key = JSON.parse(name.slice(prefix.length));
+      if (!Array.isArray(key) || key.length !== 4 || key.some(v => typeof v !== 'string' || !v)) continue;
+      const [endpoint, serverId, epoch, account] = key as string[];
+      const identity = { serverId, epoch, account };
+      if (databaseName({ endpoint, identity }) === name) targets.push({ endpoint, ...identity });
+    } catch {
+      continue;
+    }
+  }
+  return targets;
+}
+
+/** 確認後の新しい操作を巻き込まないよう、同期と同じロックで再読込と消去を行う。 */
+export async function withReplica<T>(target: Identity & { endpoint: string }, run: (
+  snapshot: { pending: string[]; cursor?: number; handle?: string; posts: number }, erase: () => Promise<void>,
+) => Promise<T>) {
+  const name = databaseName({ endpoint: target.endpoint, identity: target });
+  return navigator.locks.request(name, async () => {
+    if (!(await indexedDB.databases()).some(db => db.name === name)) throw new Error('409');
+    const db = await open(name);
+    try {
+      const tx = db.transaction(['state', 'posts']);
+      const state = tx.objectStore('state');
+      const [pending, meta, posts] = await Promise.all([
+        request<Pending[] | undefined>(state.get('pending')),
+        request<Meta | undefined>(state.get('meta')),
+        request(tx.objectStore('posts').count()),
+      ]);
+      const snapshot = { pending: (pending ?? []).map(p => p.operation), cursor: meta?.cursor, handle: meta?.handle, posts };
+      return await run(snapshot, async () => {
+        db.close();
+        await request(indexedDB.deleteDatabase(name));
+      });
+    } finally {
+      db.close();
+    }
+  });
 }
 
 /** 復元後に自動再送できなくなる操作を切り替え前に知らせる。 */
@@ -237,6 +292,8 @@ function canReplace(target: Pending, next: Pending) {
 
 /** アカウント内でだけ未送信操作と現在のサーバー側の内容を比較する。 */
 export type Replica = {
+  createdId?: string;
+  resumed?: Pending[];
   page: Page;
   pending: Pending[];
   notice?: SkipNotice;
@@ -250,6 +307,7 @@ export async function synchronize(
   api: Transport,
   filters: {
     query: string; folder: string; offset: number; metadataOnly?: boolean; archived?: boolean; overview?: boolean | Page;
+    manager?: true | Page; visibleIds?: string[];
   },
   change?: Change,
 ): Promise<Replica> {
@@ -270,12 +328,14 @@ export async function synchronize(
       if (meta && meta.api !== 1) throw new Error('409');
       if (meta) meta.scopes = allowed(meta.scopes);
       const writeApi = () => meta?.writes === undefined ? undefined : browserWrites.version;
+      let resumed: Pending[] = await request(read('state').get('resumed')) ?? [];
       let pending: Pending[] = await request(read('state').get('pending')) ?? [];
       // 登録の再確認から IDB の確定まで解除・再登録を待たせる。通信中は端末ロックを持たない。
       const guardedCommit = (changes: Parameters<typeof commit>[1]) => navigator.locks.request('device', async () => {
         await api.check();
         await commit(db, changes);
       });
+      let passiveWrite = false;
       let notice: SkipNotice | undefined = await request(read('state').get('notice'));
       const skipped = new Set<string>();
       const skip = (tweetId: string, reason: SkipNotice['reason'], edit: boolean) => {
@@ -287,10 +347,13 @@ export async function synchronize(
       };
       const persist = () => guardedCommit(state => {
         state.put(pending, 'pending');
+        if (resumed.length) state.put(resumed, 'resumed');
+        else state.delete('resumed');
         if (notice) state.put(notice, 'notice');
         else state.delete('notice');
       });
       if (change) {
+        if (change.dismissUndo) resumed = resumed.filter(item => item.operation !== change.dismissUndo);
         if (change.dismiss && notice?.id === change.dismiss) notice = undefined;
         if (change.collect) {
           if (pending.some(item => !item.conflict && structural(item))) throw new Error('PENDING');
@@ -309,7 +372,7 @@ export async function synchronize(
             if (!repair && prior.automatic && !prior.conflict &&
                 startedAt !== undefined && prior.runStartedAt === startedAt) continue;
             skipped.add(tweetId);
-            skip(tweetId, 'pending', repair);
+            if (change.collect.detail === undefined) skip(tweetId, 'pending', repair);
           }
           const saved = new Map<string, Post>();
           for (const id of new Set(posts.map(p => p.tweetId))) {
@@ -326,10 +389,23 @@ export async function synchronize(
             queued.set(input.tweetId, item);
           };
           if (repair) {
-            for (const { tweetId, snapshot } of posts) {
+            for (const { tweetId, snapshot: candidate, version } of posts) {
+              const snapshot = candidate as Post['snapshot'] | undefined;
               const prior = saved.get(tweetId);
               if (snapshot && prior && !prior.archived && !queued.has(tweetId)) {
-                enqueue('enrich', { handle, tweetId, snapshot }, prior.version);
+                const old = prior.snapshot;
+                if (old.handle !== snapshot.handle) continue;
+                if (version && (version.generation !== prior.version.generation ||
+                    version.revision !== prior.version.revision)) continue;
+                // 一覧の断片や別の翻訳で本文を置き換えない。詳細ページの全文だけを採用する。
+                const complete = (!version || change.collect.detail === tweetId) && (!old.text || old.truncated) &&
+                  !snapshot.truncated && !!snapshot.text && (!old.translated || snapshot.translated);
+                if (!complete && !Object.keys(serverFill(old, snapshot)).length) continue;
+                const next = complete ? snapshot : {
+                  ...snapshot, text: '', segments: undefined, truncated: true as const, translated: old.translated,
+                };
+                enqueue('enrich', { handle, tweetId, snapshot: next }, prior.version);
+                passiveWrite = true;
               }
             }
           } else {
@@ -383,7 +459,7 @@ export async function synchronize(
                 (item.kind === 'bulkDelete' && item.input.undo && !meta.scopes.includes('save'))) throw new Error('403');
           }
           // 端末が見ていた木で祖先を除く。送信時には移動済みかもしれない。未知の ID は黙って消さない。
-          if (item.kind === 'classify' && meta && item.input.folderIds) {
+          if (item.kind === 'classify' && meta && item.input.folderIds && !item.input.parents) {
             const folders = meta.folders;
             const known = new Set(folders.map(folder => folder.id));
             const selected = (ids: string[]) => {
@@ -399,11 +475,13 @@ export async function synchronize(
           }
           if (id && item.kind === 'save') {
             const existing = await get(id);
+            if (existing && item.input.folderIds) throw new Error('409');
             if (existing) item = { ...item, kind: 'enrich', base: existing.version };
           }
           if (meta && !supportsWrite(meta.writes, item.kind, item.input)) throw new Error('409');
           if (pending.some(prior => prior.operation === item.operation)) throw new Error('PENDING');
           // 拒否応答が古くても、呼び出し元の操作に競合や失敗回数を書き戻さない。
+          if (item.input.undo) resumed = resumed.filter(entry => entry.input.undo !== item.input.undo);
           pending.push(structuredClone(item));
         }
         await persist();
@@ -433,6 +511,7 @@ export async function synchronize(
             throw new Error('409');
           }
           const next: Meta = { account, serverId, epoch, handle, cursor, key, scopes: allowed(scopes), api: version,
+            backupWarning: batch.backupWarning === true,
             incomplete: batch.more, writes: batch.writes, folders: folders ?? meta!.folders };
           await guardedCommit((state, posts) => {
             if (!meta) posts.clear();
@@ -446,6 +525,7 @@ export async function synchronize(
       }
 
       let offline = false;
+      let createdId: string | undefined;
       // 不確実な応答は同じ ID で再試行する。恒久的なエラーで後続の操作を止めない。
       async function defer(item: Pending, error: Error) {
         if (error.message.startsWith('5')) item.failures = (item.failures ?? 0) + 1;
@@ -456,14 +536,17 @@ export async function synchronize(
       const superseded: Pending[] = [];
       try {
         await pull();
-        // 管理タブは差分の受信だけを行う。閲覧を送信の契機にしない。
+        // 読み取り専用の呼び出しでは差分だけを受信する。
         for (const item of filters.overview ? [] : [...pending]) {
           if (item.conflict) continue;
           await api.check();
           // 片側更新中は未対応の操作を元の ID のまま保留する。
           if (holdReason(meta!, item)) continue;
           try {
-            await api.push(item, writeApi());
+            const result = await api.push(item, writeApi());
+            if (change?.add?.operation === item.operation && item.input.edit?.action === 'create') {
+              createdId = result?.id;
+            }
           } catch (error) {
             if (!rejected(error)) throw error;
             if (error.message !== '409') {
@@ -518,35 +601,63 @@ export async function synchronize(
             skip(id, 'conflict', item.kind !== 'save');
             skipped.add(id);
           }
+          // 他の画面・再起動後の再送でも、確認済みの取消と未送信の除去を同時に記録する。
+          for (const item of acknowledged) {
+            if (item.operation === change?.add?.operation || !item.kind.startsWith('bulk') ||
+                !item.input.tweetIds || item.input.undo) continue;
+            resumed.push({
+              kind: item.kind, selection: item.selection, operation: crypto.randomUUID(), base: null,
+              input: { tweetIds: item.input.tweetIds, undo: item.operation },
+            });
+          }
           pending = pending.filter(entry => !acknowledged.has(entry));
           await persist();
         }
       } catch (error) {
         if (!(error instanceof Error && (error.message === 'OFFLINE' || /^5\d\d$/.test(error.message))) ||
-            !meta || meta.key !== null) throw error;
+            !meta || (meta.key !== null && !filters.manager)) throw error;
         offline = true;
       }
       await api.check();
       if (!meta) throw new Error('409');
-      if (meta.cursor !== previousCursor || meta.key !== previousKey) api.changed?.();
-      if (filters.overview) {
-        if (meta.key !== null) throw new Error('409');
-        const last = filters.overview;
+      const edited = change && (change.collect?.detail === undefined || passiveWrite);
+      if (meta.cursor !== previousCursor || meta.key !== previousKey || edited || acknowledged.size) api.changed?.();
+      const remote: Replica['remote'] = {};
+      if (!filters.overview) {
+        for (const item of pending) {
+          if (item.input.tweetId) remote[item.operation] = await get(item.input.tweetId);
+        }
+        await api.check();
+      }
+      const last = filters.overview || filters.manager;
+      if (last) {
+        const details = filters.manager
+          ? { pending, resumed, remote, offline, notice, createdId }
+          : { pending: [], remote, offline };
+        if (meta.key !== null || (filters.manager && meta.incomplete)) {
+          if (!filters.manager || last === true || last.account !== account || last.serverId !== serverId ||
+              last.epoch !== epoch || last.handle !== meta.handle || last.overviewCursor === undefined) {
+            throw new Error(offline && filters.manager ? 'OFFLINE' : '409');
+          }
+          return { page: last, ...details };
+        }
+        if (filters.visibleIds) {
+          const found = await Promise.all(filters.visibleIds.map(get));
+          const posts = found.filter((p): p is Post => !!p);
+          await api.check();
+          return { page: { ...meta, posts, more: false }, ...details };
+        }
         // 通常のページには overviewCursor がない。全件を取得済みの同じ複製だけを再利用する。
         if (last !== true && last.overviewCursor === meta.cursor && last.account === account &&
             last.serverId === serverId && last.epoch === epoch && last.handle === meta.handle) {
-          return { page: last, pending: [], remote: {}, offline };
+          return { page: filters.manager ? { ...last, scopes: meta.scopes, writes: meta.writes, backupWarning: meta.backupWarning } : last, ...details };
         }
         // 25 件のページをつなぐ間に版が混ざらないよう、同じロック内で一覧と集計の元を一度に読む。
         const posts: Post[] = await request(read('posts').getAll());
         posts.sort((a, b) => a.position - b.position);
         await api.check();
         const page = { ...meta, posts, more: false, overviewCursor: meta.cursor };
-        return { page, pending: [], remote: {}, offline };
-      }
-      const remote: Replica['remote'] = {};
-      for (const item of pending) {
-        if (item.input.tweetId) remote[item.operation] = await get(item.input.tweetId);
+        return { page, ...details };
       }
       const { query, folder, offset } = filters;
       const terms = query.normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);

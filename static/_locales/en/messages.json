@@ -1,4 +1,19 @@
 {
+  "serverBatchLimit": {
+    "message": "Select up to 500 posts at a time."
+  },
+  "serverWaitUndo": {
+    "message": "You can undo after sync completes."
+  },
+  "serverRetained": {
+    "message": "Deleted text stays in operation records and backups until cleanup."
+  },
+  "serverNeedUpdate": {
+    "message": "Update the extension and server, then sync again."
+  },
+  "serverNeedGrant": {
+    "message": "Register again with the required permissions, then sync again."
+  },
   "serverPending": {
     "message": "Pending changes"
   },
@@ -1957,5 +1972,33 @@
   "mcpCopied": {"message":"Copied"},
   "mcpTokenRotate": {"message":"Regenerate token"},
   "mcpTokenRotateConfirm": {"message":"Regenerate the bearer token? Any AI agent already configured will not be able to connect until you update it with the new token."},
-  "mcpReconnect": {"message":"Reconnect"}
+  "mcpReconnect": {"message":"Reconnect"},
+  "serverFolderBlocked": {"message":"Saving and importing are paused because a folder change is pending. Check unsent actions in the manager."},
+  "serverLocalData": {
+    "message": "Synced data on this device"
+  },
+  "serverForgetHint": {
+    "message": "Removing a registration leaves synced data and images on this device."
+  },
+  "serverErase": {
+    "message": "Delete local copy"
+  },
+  "serverEraseConfirm": {
+    "message": "Delete this registration’s synced data and cached images from this device? Unsent changes will be lost. Server data will remain."
+  },
+  "serverBackupWarning": {
+    "message": "Daily backup needs attention. Check backup-status on the server."
+  },
+  "serverSharedSettings": {
+    "message": "Language and import settings are shared by all accounts in this Chrome profile."
+  },
+  "serverOwnerData": {
+    "message": "To move data between accounts, erase one account’s data or reset all data, the server owner creates a new library from a backup. The original library and device copies are kept."
+  },
+  "serverExportPreferences": {
+    "message": "Export current settings from this device (transferable settings only)"
+  },
+  "serverOperationsGuide": {
+    "message": "On the server computer, run the following command for instructions on connecting, revoking and renewing registrations, diagnostics, updates, and removal (Japanese and English)."
+  }
 }

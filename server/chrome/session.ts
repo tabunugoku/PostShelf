@@ -50,6 +50,7 @@ export function registrationBinding(device: Session) {
 
 /** 所属の編集時に照合する版を含む一覧。 */
 export type Page = {
+  backupWarning?: boolean;
   cursor?: number;
   overviewCursor?: number;
   account: string;
@@ -139,6 +140,9 @@ async function post(
   endpoint: string, path: 'pair' | 'library' | 'operations' | 'changes' | 'images', credential: string, body: unknown,
   check?: () => Promise<void>,
 ) {
+  // 許可を照合した文字列と、実際に送信する文字列を一致させる。
+  if (normalizeEndpoint(endpoint) !== endpoint) throw new Error('403');
+  if (!['pair', 'library', 'operations', 'changes', 'images'].includes(path)) throw new Error('403');
   if (!await chrome.permissions.contains(permissionFor(endpoint))) throw new Error('403');
   const start = () => fetch(endpoint + '/v1/' + path, {
     method: 'POST',
@@ -296,6 +300,13 @@ async function forget() {
   await chrome.permissions.remove(permissionFor(loopback));
 }
 
+/** device ロック内で非選択の登録も含めて端末コピーの使用中判定を行う。 */
+export async function isRegistered(target: Pick<Page, 'serverId' | 'epoch' | 'account'> & { endpoint: string }) {
+  const { devices } = await registrations();
+  return devices.some(device => device.account === target.account && device.endpoint === target.endpoint &&
+    device.epoch === target.epoch && device.serverId === target.serverId);
+}
+
 /** アカウント一覧には資格情報を載せない。期限切れやホスト権限を失った登録を整理する。 */
 export async function registrationOptions() {
   const choices = (devices: Device[]) => devices.map(device => ({
@@ -451,7 +462,10 @@ export function connection(session: Session) {
     saved: (tweetId: string): Promise<Page['posts'][number] | undefined> =>
       cached({ identity, endpoint, check }, posts => posts.get(tweetId)),
     sync(
-      filters: { query: string; folder: string; offset: number; archived?: boolean; overview?: boolean | Page },
+      filters: {
+        query: string; folder: string; offset: number; archived?: boolean;
+        overview?: boolean | Page; manager?: true | Page; visibleIds?: string[];
+      },
       change?: Change,
     ) {
       return synchronize({

@@ -23,7 +23,12 @@ import type { Folder } from '../shared/models';
 import { INSTALL_URL } from '../shared/links';
 import { currentVersion } from '../shared/version';
 
-export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, surface = 'tab' }: {
+export function SettingsPage({ server, onChanged, onApplied, onNotice, onAutoCollect, surface = 'tab' }: {
+  server?: {
+    data: import('preact').ComponentChildren;
+    fullText: import('preact').ComponentChildren;
+    folders?: Folder[];
+  };
   /** 「ブックマークを自動で取り込む…」: 開始前の確認ダイアログを開く (ここでは始めない) */
   onAutoCollect?: () => void;
   /** 画像キャッシュのフォルダを選べるのはタブ版だけ */
@@ -49,7 +54,7 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
   const [keyFolders, setKeyFolders] = useState<Folder[] | null>(null);
   const openKeyTargets = async () => {
     try {
-      setKeyFolders(await listFolders());
+      setKeyFolders(server ? server.folders ?? null : await listFolders());
     } catch {
       reportStorageError();
     }
@@ -395,8 +400,13 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
         <p class="muted setting-desc"><Sentences text={t('buttonModeNote')} /></p>
       </fieldset>
       <SavedContext.Provider value={flashSaved}>
-        <FullTextSection reloadKey={cacheKey} />
-        <ImageCacheSection surface={surface} reloadKey={cacheKey} />
+        {server ? <>
+          {server.fullText}
+          <ImageCacheSection surface={surface} server />
+        </> : <>
+          <FullTextSection reloadKey={cacheKey} />
+          <ImageCacheSection surface={surface} reloadKey={cacheKey} />
+        </>}
       </SavedContext.Provider>
       {heading('collect', 'groupCollect')}
       <fieldset class="setting-group">
@@ -510,6 +520,7 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
         </label>
       <div class="setting">
         <button
+          disabled={!!server && !server.folders}
           data-key-targets-open
           onClick={() => void openKeyTargets()}
         >
@@ -546,12 +557,14 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
         ))}
       </fieldset>
       {heading('data', 'groupData')}
-      <BackupSection
-        onApplied={onApplied}
-        onChanged={onChanged}
-        onExportJson={() => downloadJson(exportData)}
-      />
-      <McpSection reloadKey={cacheKey} />
+      {server ? server.data : <>
+        <BackupSection
+          onApplied={onApplied}
+          onChanged={onChanged}
+          onExportJson={() => downloadJson(exportData)}
+        />
+        <McpSection reloadKey={cacheKey} />
+      </>}
       {heading('info', 'groupInfo')}
       <fieldset class="setting-group">
         <legend>{t('healthTitle')}</legend>
@@ -601,15 +614,17 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
           </button>
         </div>
       </fieldset>
-      <fieldset class="setting-group danger-zone">
-        <legend class="danger-text">{t('dangerHeading')}</legend>
-        <p class="muted setting-desc"><Sentences text={t('deleteAllDesc')} /></p>
-        <div class="io">
-          <button class="danger" onClick={() => void openDeleteAll()}>
-            <Icon name="ti-trash" /> {t('deleteAllBtn')}
-          </button>
-        </div>
-      </fieldset>
+      {!server && <>
+        <fieldset class="setting-group danger-zone">
+          <legend class="danger-text">{t('dangerHeading')}</legend>
+          <p class="muted setting-desc"><Sentences text={t('deleteAllDesc')} /></p>
+          <div class="io">
+            <button class="danger" onClick={() => void openDeleteAll()}>
+              <Icon name="ti-trash" /> {t('deleteAllBtn')}
+            </button>
+          </div>
+        </fieldset>
+      </>}
       {keyFolders && (
         <TriageKeyTargets
           folders={keyFolders}
@@ -626,7 +641,14 @@ export function SettingsPage({ onChanged, onApplied, onNotice, onAutoCollect, su
         />
       )}
       {dialog === 'reset' && (
-        <Confirm message={t('settingsResetConfirm')} confirmLabel={t('settingsResetConfirmBtn')} onCancel={() => setDialog(null)} onConfirm={() => void doReset()} />
+        <Confirm
+          message={server
+            ? [t('settingsResetConfirm'), t('cacheDest'), t('mcpSection')].join(' · ')
+            : t('settingsResetConfirm')}
+          confirmLabel={t('settingsResetConfirmBtn')}
+          onCancel={() => setDialog(null)}
+          onConfirm={() => void doReset()}
+        />
       )}
       {dialog === 'deleteAll' && counts && (
         <TypeToConfirm title={t('deleteAllBtn')} word={t('deleteAllWord')} confirmLabel={t('delete')} onCancel={() => setDialog(null)} onConfirm={() => void doDeleteAll()}>
@@ -692,7 +714,7 @@ export function filterSettings(root: HTMLElement, raw: string): number {
 }
 
 /** 書き出しに失敗したときはファイルを保存せず、保存のエラーを出す (全削除の前のバックアップとして押されることがある) */
-async function downloadJson(make: typeof exportData): Promise<void> {
+export async function downloadJson(make: () => Promise<unknown>, prefix = 'postshelf'): Promise<void> {
   let data;
   try {
     data = await make();
@@ -703,7 +725,7 @@ async function downloadJson(make: typeof exportData): Promise<void> {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `postshelf-${new Date().toISOString().slice(0, 10)}.json`;
+  a.download = `${prefix}-${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   // 同期で解放すると、大きなバックアップはダウンロードの読み込み前に URL が消えて欠けることがある。しばらく待ってから解放する
   const href = a.href;

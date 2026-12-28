@@ -74,3 +74,18 @@ export function keepFullText(prev: Bookmark['snapshot'] | undefined, next: Bookm
   const { truncated: _t, segments: _s, translated: _tr, ...rest } = merged;
   return { ...rest, text: prev.text, ...(prev.segments ? { segments: prev.segments } : {}), ...(prev.translated ? { translated: true } : {}), truncated: false };
 }
+
+/** 同一投稿の移動では保存先の内容を優先し、所属と全文を保つ。 */
+export function mergeAssignedPost(destination: Bookmark, source: Bookmark, additions: string[]): Bookmark {
+  const merged = {
+    ...destination,
+    savedAt: Math.min(destination.savedAt, source.savedAt),
+    snapshot: keepFullText(source.snapshot, destination.snapshot),
+  };
+  if (destination.archived && source.archived) {
+    const archivedAt = Math.max(destination.archivedAt ?? destination.savedAt, source.archivedAt ?? source.savedAt);
+    return { ...merged, folderIds: [], archivedAt };
+  }
+  const { archived: _flag, archivedAt: _time, ...active } = merged;
+  return { ...active, folderIds: [...new Set([...destination.folderIds, ...additions])] };
+}

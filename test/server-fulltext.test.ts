@@ -26,9 +26,14 @@ vi.mock('../server/chrome/session', () => ({
   registrationBinding: (value: string) => value,
   connection: () => ({ saved, sync }),
 }));
-vi.mock('../src/shared/settings', () => ({ getSettings: async () => ({ autoCollect: { enabled: true } }) }));
+vi.mock('../src/shared/settings', () => ({
+  getSettings: async () => ({ autoCollect: { enabled: true } }),
+  getFullTextTries: async () => ({ 'a:100': Date.now() }),
+}));
 vi.mock('../src/background/fulltext', () => ({
   AUTO_CAP: 30,
+  MANUAL_CAP: 50,
+  RETRY_MS: 3600000,
   defaultDeps: () => ({}),
   FullTextQueue: class {
     constructor(value: FullTextDeps) { state.deps = value; }
@@ -50,6 +55,45 @@ afterEach(() => {
   queue.length = 0;
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it('表示分の手動取り込みでは全文取得済みの投稿を30件の枠に含めない', async () => {
+  binding = 'a';
+  vi.stubGlobal('chrome', { runtime: { id: 'test' } });
+  const sender = { id: 'test', frameId: 0, url: 'https://x.com/i/history', tab: {} as chrome.tabs.Tab };
+  const full = Array.from({ length: 32 }, (_, i) => String(100 + i));
+  const message = { type: 'serverCollect', binding, handle: 'sample_a', full, manual: true };
+  const first = await saved();
+  saved.mockResolvedValueOnce({ ...first, snapshot: { ...first.snapshot, truncated: false } });
+  expect(await new Promise(resolve => handleCollect(message, sender, resolve))).toEqual({ ok: true });
+  expect(queue.map(item => item.tweetId)).toEqual(full.slice(1, 31));
+});
+
+it('パネルの保存が依頼した一件をバックグラウンドの取得待ちに加える', async () => {
+  binding = 'a';
+  const getURL = (file: string) => 'chrome-extension://test/' + file;
+  vi.stubGlobal('chrome', { runtime: { id: 'test', getURL } });
+  const sender = { id: 'test', url: getURL('sidepanel.html') };
+  const message = { type: 'serverFullText', binding, handle: 'sample_a', saved: '100' };
+  expect(await new Promise(resolve => handleCollect(message, sender, resolve))).toEqual({ ok: true });
+  expect(queue).toEqual([{ accountId: binding, tweetId: '100' }]);
+});
+
+it('手動の全文取得は管理画面からのみ受け、登録を照合して50件で切る', async () => {
+  binding = 'a';
+  const getURL = (file: string) => 'chrome-extension://test/' + file;
+  vi.stubGlobal('chrome', { runtime: { id: 'test', getURL } });
+  const full = Array.from({ length: 51 }, (_, i) => String(100 + i));
+  const message = { type: 'serverFullText', binding, handle: 'sample_a', full };
+  const sender = { id: 'test', frameId: 0, url: 'https://x.com/i/bookmarks', tab: {} as chrome.tabs.Tab };
+  expect(handleCollect(message, sender, vi.fn())).toBeUndefined();
+  sender.url = getURL('manager.html#inbox');
+  expect(await new Promise(resolve => handleCollect({ ...message, binding: 'old' }, sender, resolve))).toEqual({
+    ok: false,
+  });
+  expect(queue).toHaveLength(0);
+  expect(await new Promise(resolve => handleCollect(message, sender, resolve))).toEqual({ ok: true });
+  expect(queue.map(item => item.tweetId)).toEqual(full.slice(1));
 });
 
 it('日時の基準行だけに競合がある場合は新規分の取り込みが成功する', async () => {

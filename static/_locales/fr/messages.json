@@ -1,4 +1,19 @@
 {
+  "serverBatchLimit": {
+    "message": "Sélectionnez jusqu’à 500 publications à la fois."
+  },
+  "serverWaitUndo": {
+    "message": "Vous pourrez annuler après la synchronisation."
+  },
+  "serverRetained": {
+    "message": "Le texte supprimé reste dans le journal des opérations et les sauvegardes jusqu’au nettoyage."
+  },
+  "serverNeedUpdate": {
+    "message": "Mettez à jour l’extension et le serveur, puis synchronisez à nouveau."
+  },
+  "serverNeedGrant": {
+    "message": "Réenregistrez l’appareil avec les autorisations requises, puis synchronisez à nouveau."
+  },
   "serverPending": {
     "message": "Modifications en attente"
   },
@@ -1957,5 +1972,33 @@
   "mcpCopied": {"message":"Copié"},
   "mcpTokenRotate": {"message":"Régénérer le jeton"},
   "mcpTokenRotateConfirm": {"message":"Régénérer le jeton d’accès ? Les agents IA déjà configurés ne pourront plus se connecter tant que vous n’aurez pas mis à jour le jeton."},
-  "mcpReconnect": {"message":"Reconnecter"}
+  "mcpReconnect": {"message":"Reconnecter"},
+  "serverFolderBlocked": {"message":"L’enregistrement et l’importation sont suspendus en raison d’une modification de dossier en attente. Vérifiez les actions non envoyées dans le gestionnaire."},
+  "serverLocalData": {
+    "message": "Données synchronisées sur cet appareil"
+  },
+  "serverForgetHint": {
+    "message": "La suppression de l’inscription laisse les données synchronisées et les images sur cet appareil."
+  },
+  "serverErase": {
+    "message": "Supprimer la copie locale"
+  },
+  "serverEraseConfirm": {
+    "message": "Supprimer de cet appareil les données synchronisées et les images en cache de cette inscription ? Les modifications non envoyées seront perdues. Les données du serveur seront conservées."
+  },
+  "serverBackupWarning": {
+    "message": "La sauvegarde quotidienne présente un problème. Vérifiez backup-status sur le serveur."
+  },
+  "serverSharedSettings": {
+    "message": "Les paramètres de langue et d’importation sont communs à tous les comptes de ce profil Chrome."
+  },
+  "serverOwnerData": {
+    "message": "Pour déplacer des données entre comptes, effacer celles d’un compte ou réinitialiser toutes les données, le propriétaire du serveur crée une nouvelle bibliothèque à partir d’une sauvegarde. La bibliothèque d’origine et les copies sur les appareils sont conservées."
+  },
+  "serverExportPreferences": {
+    "message": "Exporter les paramètres actuels de cet appareil (paramètres transférables uniquement)"
+  },
+  "serverOperationsGuide": {
+    "message": "Sur l’ordinateur du serveur, exécutez la commande suivante pour consulter les instructions de connexion, de révocation et de renouvellement des inscriptions, de diagnostic, de mise à jour et de désinstallation (en japonais et en anglais)."
+  }
 }

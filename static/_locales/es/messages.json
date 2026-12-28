@@ -1,4 +1,19 @@
 {
+  "serverBatchLimit": {
+    "message": "Selecciona hasta 500 publicaciones a la vez."
+  },
+  "serverWaitUndo": {
+    "message": "Podrás deshacer al terminar la sincronización."
+  },
+  "serverRetained": {
+    "message": "El texto eliminado se conserva en los registros de operaciones y las copias de seguridad hasta su limpieza."
+  },
+  "serverNeedUpdate": {
+    "message": "Actualiza la extensión y el servidor y vuelve a sincronizar."
+  },
+  "serverNeedGrant": {
+    "message": "Vuelve a registrarte con los permisos necesarios y sincroniza de nuevo."
+  },
   "serverPending": {
     "message": "Cambios pendientes"
   },
@@ -1957,5 +1972,33 @@
   "mcpCopied": {"message":"Copiado"},
   "mcpTokenRotate": {"message":"Regenerar token"},
   "mcpTokenRotateConfirm": {"message":"¿Regenerar el token de acceso? Los agentes de IA ya configurados no podrán conectarse hasta que actualices el token."},
-  "mcpReconnect": {"message":"Reconectar"}
+  "mcpReconnect": {"message":"Reconectar"},
+  "serverFolderBlocked": {"message":"Se han pausado el guardado y la importación porque hay un cambio de carpeta pendiente. Revisa las acciones sin enviar en el panel de gestión."},
+  "serverLocalData": {
+    "message": "Datos sincronizados en este dispositivo"
+  },
+  "serverForgetHint": {
+    "message": "Al quitar el registro, los datos sincronizados y las imágenes permanecen en este dispositivo."
+  },
+  "serverErase": {
+    "message": "Eliminar copia local"
+  },
+  "serverEraseConfirm": {
+    "message": "¿Eliminar de este dispositivo los datos sincronizados y las imágenes en caché de este registro? Se perderán los cambios sin enviar. Los datos del servidor se conservarán."
+  },
+  "serverBackupWarning": {
+    "message": "Hay un problema con la copia diaria. Consulta backup-status en el servidor."
+  },
+  "serverSharedSettings": {
+    "message": "Todas las cuentas de este perfil de Chrome comparten los ajustes de idioma e importación."
+  },
+  "serverOwnerData": {
+    "message": "Para mover datos entre cuentas, borrar los de una cuenta o restablecer todos los datos, el propietario del servidor crea una biblioteca nueva a partir de una copia de seguridad. Se conservan la biblioteca original y las copias en los dispositivos."
+  },
+  "serverExportPreferences": {
+    "message": "Exportar la configuración actual de este dispositivo (solo ajustes transferibles)"
+  },
+  "serverOperationsGuide": {
+    "message": "Ejecuta el siguiente comando en el equipo del servidor para consultar las instrucciones de conexión, revocación y renovación del registro, diagnóstico, actualización y desinstalación (en japonés e inglés)."
+  }
 }

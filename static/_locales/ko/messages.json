@@ -1,4 +1,19 @@
 {
+  "serverBatchLimit": {
+    "message": "한 번에 게시물 500개까지 선택하세요."
+  },
+  "serverWaitUndo": {
+    "message": "동기화가 끝나면 실행을 취소할 수 있습니다."
+  },
+  "serverRetained": {
+    "message": "삭제한 본문은 정리할 때까지 작업 기록과 백업에 남습니다."
+  },
+  "serverNeedUpdate": {
+    "message": "확장 프로그램과 서버를 업데이트한 후 다시 동기화하세요."
+  },
+  "serverNeedGrant": {
+    "message": "필요한 권한으로 다시 등록한 후 다시 동기화하세요."
+  },
   "serverPending": {
     "message": "전송 대기 중인 작업"
   },
@@ -1957,5 +1972,33 @@
   "mcpCopied": {"message":"복사했습니다"},
   "mcpTokenRotate": {"message":"토큰 다시 만들기"},
   "mcpTokenRotateConfirm": {"message":"인증 토큰을 다시 만들까요? 기존에 설정한 AI 에이전트는 새 토큰으로 바꿀 때까지 연결할 수 없게 됩니다."},
-  "mcpReconnect": {"message":"다시 연결"}
+  "mcpReconnect": {"message":"다시 연결"},
+  "serverFolderBlocked": {"message":"폴더 작업이 보류되어 저장과 가져오기가 일시 중지되었습니다. 관리 화면에서 전송되지 않은 작업을 확인하세요."},
+  "serverLocalData": {
+    "message": "이 기기의 동기화 데이터"
+  },
+  "serverForgetHint": {
+    "message": "등록을 해제해도 이 기기에 동기화 데이터와 이미지가 남습니다."
+  },
+  "serverErase": {
+    "message": "로컬 사본 삭제"
+  },
+  "serverEraseConfirm": {
+    "message": "이 기기에서 해당 등록의 동기화 데이터와 캐시 이미지를 삭제할까요? 미전송 작업은 사라집니다. 서버 데이터는 유지됩니다."
+  },
+  "serverBackupWarning": {
+    "message": "일일 백업에 문제가 있습니다. 서버에서 backup-status를 확인하세요."
+  },
+  "serverSharedSettings": {
+    "message": "이 Chrome 프로필의 모든 계정이 언어와 가져오기 설정을 공유합니다."
+  },
+  "serverOwnerData": {
+    "message": "계정 간에 데이터를 이동하거나 한 계정의 데이터를 삭제하거나 모든 데이터를 초기화하려면 서버 소유자가 백업에서 새 보관함을 만들어야 합니다. 기존 보관함과 기기의 사본은 유지됩니다."
+  },
+  "serverExportPreferences": {
+    "message": "이 기기의 현재 설정 내보내기(이전 가능한 항목만)"
+  },
+  "serverOperationsGuide": {
+    "message": "서버 컴퓨터에서 다음 명령을 실행하면 연결, 등록 해지 및 재등록, 진단, 업데이트, 제거 방법을 확인할 수 있습니다(일본어 및 영어)."
+  }
 }

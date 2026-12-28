@@ -5,6 +5,7 @@ import { Icon } from '../shared/Icon';
 import { INBOX_ID, displayName, type Bookmark, type Folder } from '../shared/models';
 import { formatDate, t } from '../shared/strings';
 import type { ViewMode } from '../shared/settings';
+import { useBackend } from './backend';
 import { Dropdown } from './ui';
 import { MediaImg, ProfileImage } from './MediaImg';
 import { PostText } from './PostText';
@@ -102,6 +103,8 @@ function useLongPress(onLong: () => void) {
 }
 
 function Actions(props: CardProps) {
+  const scopes = useBackend()?.scopes;
+  const denied = (scope: string) => scopes && !scopes.includes(scope);
   const { b } = props;
   const s = b.snapshot;
   const [more, setMore] = useState(false);
@@ -109,7 +112,8 @@ function Actions(props: CardProps) {
   const archiveAction = props.onArchive && (
     <button
       class={props.compact ? 'menu-item' : 'icon-btn'}
-      title={archiveLabel}
+      disabled={denied('archive')}
+      title={denied('archive') ? t('serverNeedGrant') : archiveLabel}
       aria-label={archiveLabel}
       onClick={() => {
         setMore(false);
@@ -132,6 +136,7 @@ function Actions(props: CardProps) {
               {!b.archived && (
                 <button
                   class="menu-item"
+                  disabled={denied('classify')}
                   onClick={() => {
                     setMore(false);
                     props.onTogglePicker();
@@ -147,7 +152,14 @@ function Actions(props: CardProps) {
                 <Icon name="ti-checkbox" /> {t('selectMode')}
               </button>
               {archiveAction}
-              <button class="menu-item danger-text" onClick={() => { setMore(false); props.onDelete(); }}>
+              <button
+                class="menu-item danger-text"
+                disabled={denied('delete')}
+                onClick={() => {
+                  setMore(false);
+                  props.onDelete();
+                }}
+              >
                 <Icon name="ti-trash" /> {t('deletePost')}
               </button>
             </Dropdown>
@@ -164,7 +176,8 @@ function Actions(props: CardProps) {
           <button
             class="icon-btn"
             aria-label={t('changeFolder')}
-            title={t('changeFolder')}
+            disabled={denied('classify')}
+            title={denied('classify') ? t('serverNeedGrant') : t('changeFolder')}
             aria-expanded={props.pickerOpen}
             onClick={props.onTogglePicker}
           >
@@ -177,7 +190,13 @@ function Actions(props: CardProps) {
         <Icon name="ti-external-link" />
       </a>
       {archiveAction}
-      <button class="icon-btn" aria-label={t('deletePost')} title={t('deletePost')} onClick={props.onDelete}>
+      <button
+        class="icon-btn"
+        disabled={denied('delete')}
+        aria-label={t('deletePost')}
+        title={denied('delete') ? t('serverNeedGrant') : t('deletePost')}
+        onClick={props.onDelete}
+      >
         <Icon name="ti-trash" />
       </button>
     </span>
@@ -226,7 +245,8 @@ function MembershipChip(props: { b: Bookmark; f: Folder; folders: readonly Folde
   const [expanded, setExpanded] = useState(false);
   const path = folderPath(props.folders, f.id, ' › ');
   const hasPath = !!f.parentId && path !== displayName(f);
-  const removable = props.onRemove && !(b.folderIds.length === 1 && f.id === INBOX_ID);
+  const scopes = useBackend()?.scopes;
+  const removable = (!scopes || scopes.includes('classify')) && props.onRemove && !(b.folderIds.length === 1 && f.id === INBOX_ID);
   const removeLabel = t('removeFromFolder', displayName(f));
   const name = expanded && hasPath ? path : displayName(f);
   return (

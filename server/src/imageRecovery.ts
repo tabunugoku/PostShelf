@@ -8,7 +8,7 @@ import { transaction } from './transaction.mjs';
 
 type Profile = { account: string; key: string; generation: string };
 type Link = { account: string; key: string; hash: string; bytes: number };
-type Catalog = { server: string; epoch: string; profiles: Profile[]; links: Link[] };
+export type Catalog = { server: string; epoch: string; profiles: Profile[]; links: Link[] };
 type Reference = Link & { tweet: string };
 const identity = (account: string, key: string) => JSON.stringify([account, key]);
 const info = (path: string) => lstatSync(path, { throwIfNoEntry: false });
@@ -139,7 +139,10 @@ export function saveCatalog(root: string, dir: string, catalog: Catalog) {
 }
 
 /** 元世代と参照の対応を検査し、新世代の確定済みの表だけを作る。 */
-export function restoreCatalog(root: string, dir: string, db: DatabaseSync, expected: string, epoch: string) {
+export function restoreCatalog(
+  root: string, dir: string, db: DatabaseSync, expected: string, epoch: string,
+  transform?: (catalog: Catalog) => void,
+) {
   const file = join(root, catalogName);
   const entry = info(file);
   check(entry?.isFile() && entry.size <= 128 * 1024 * 1024);
@@ -147,8 +150,12 @@ export function restoreCatalog(root: string, dir: string, db: DatabaseSync, expe
   check(digest(data) === expected, 'CHECKSUM_MISMATCH');
   const catalog: Catalog = JSON.parse(data.toString('utf8'));
   check(Array.isArray(catalog.links) && Array.isArray(catalog.profiles));
-  const { rows } = references(db, catalog);
+  let { rows } = references(db, catalog);
   check(new Set(rows.map(row => identity(row.account, row.key))).size === catalog.links.length);
+  if (transform) {
+    transform(catalog);
+    rows = references(db, catalog).rows;
+  }
   const estimate = rows.reduce((total, row) => total + 512 + 3 * Buffer.byteLength(row.key), data.length);
   copyObjects(root, dir, catalog.links, estimate);
   const path = join(dir, 'images.sqlite');

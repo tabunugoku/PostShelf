@@ -65,6 +65,18 @@ it.each(['idb', 'dir'] as const)('無効時も収録済み画像を再表示し�
   expect(root.children.has('images')).toBe(false);
 });
 
+it.each([
+  'https://pbs.twimg.com.example.org/media/sample',
+  'http://pbs.twimg.com/media/sample',
+  'https://sample.demo.ts.net/media/sample',
+])('未収録でも許可外の画像 %s は取得しない', async key => {
+  const client = connection();
+  client.image.mockImplementation(() => async () => { throw new Error('404'); });
+  client.missing.mockResolvedValue(true);
+  await readImage(client, null, { ...target, key }, cfg, false, true, signal, 1);
+  expect(fetchImage).not.toHaveBeenCalled();
+});
+
 it('サーバーが未収録を明示した画像だけを指定画質で取得し追加する', async () => {
   const client = connection();
   const load = () => readImage(client, null, target, cfg, false, true, signal, 1);
@@ -135,4 +147,21 @@ it('満杯時は表示だけを行い、切替済みの応答は端末に残さ�
   });
   await expect(readImage(client, store, target, cfg, false, true, signal, 1)).rejects.toThrow('401');
   expect(await store.list()).toHaveLength(1);
+});
+
+it('指定フォルダの変更後は元の画像と索引を残し、元の保存先で消去する', async () => {
+  const root = new FakeDir();
+  const other = new FakeDir();
+  for (const dir of [root, other]) await cache.prepareDirectory(dir, '', async () => false);
+  const load = vi.spyOn(cache, 'loadDirHandle').mockResolvedValue(root);
+  const identity = { endpoint: 'test', epoch: 'picked', serverId: 's', account: 'a' };
+  const active = { ...connection(), cacheIdentity: () => identity };
+  const serverScope = await imageScope('test', identity);
+  const store = await serverStore(serverScope, 'dir');
+  await store!.put('111', '1', gif, { serverScope });
+  load.mockResolvedValue(other);
+  await expect(maintainCache(active, 'dir', 0)).rejects.toThrow('CACHE_UNAVAILABLE');
+  expect((await maintainCache(active, 'dir')).files).toBe(1);
+  load.mockResolvedValue(root);
+  expect((await maintainCache(active, 'dir', 0)).files).toBe(0);
 });

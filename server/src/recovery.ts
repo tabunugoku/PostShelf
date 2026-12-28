@@ -4,7 +4,7 @@ import {
   readFileSync, renameSync, rmdirSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { captureCatalog, restoreCatalog, saveCatalog, selectLive } from './imageRecovery.ts';
+import { type Catalog, captureCatalog, restoreCatalog, saveCatalog, selectLive } from './imageRecovery.ts';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import { temporaryDatabaseCleanup, withCleanup } from '../cleanup.mjs';
@@ -150,7 +150,7 @@ export function protectImages(root: string, mode: 'backup' | 'collect') {
 }
 
 async function snapshot(
-  input: string, stage: string, includeImages: boolean, migrating: boolean, hold: { guard?: DatabaseSync },
+  input: string, stage: string, includeImages: boolean, alreadyLocked: boolean, hold: { guard?: DatabaseSync },
 ) {
   if (!lstatSync(input).isFile()) throw new Error('INVALID_SOURCE');
   const source = new DatabaseSync(input, { readOnly: true });
@@ -162,8 +162,8 @@ async function snapshot(
       return;
     }
     // 画像 API も library.sqlite の書き込みロックを先に取る。バックアップ自体は別接続で行う。
-    // 移行時は移行元で既に BEGIN IMMEDIATE を取得している。
-    const lock = migrating ? undefined : new DatabaseSync(input);
+    // 移行・切り戻し時は元の DB で既に BEGIN IMMEDIATE を取得している。
+    const lock = alreadyLocked ? undefined : new DatabaseSync(input);
     try {
       lock?.exec('PRAGMA busy_timeout = 3000; PRAGMA trusted_schema = OFF; BEGIN IMMEDIATE');
       await backup(source, stage);
@@ -193,7 +193,7 @@ async function copyForRestore(input: string, stage: string) {
   if (!catalog && (existsSync(join(input, 'images.json')) || existsSync(join(input, 'images')))) {
     throw new Error('INVALID_BACKUP');
   }
-  return catalog?.[2];
+  return { images: catalog?.[2], sum };
 }
 
 /** 所有者の試作 DB を新規ディレクトリに退避、または別世代として復旧する。 */
@@ -207,13 +207,35 @@ export async function copyDatabase(
   return copySnapshot(mode, source, parent, false, report, hooks);
 }
 
+type Transform = (db: DatabaseSync, sum: string, catalog?: Catalog) => void;
+
+/** 所有者の操作は検証済みの復元先だけに適用し、再検査に通った世代だけを公開する。 */
+export function restoreEdited(source: string, parent: string, transform: Transform) {
+  return copySnapshot('restore', source, parent, false, undefined, undefined, transform);
+}
+
+/** 切り戻しの照合から出力まで、投稿と画像の変更を同じロックで防ぐ。 */
+export async function withFrozenLibrary<T>(
+  file: string, parent: string, work: (db: DatabaseSync, save: () => Promise<string>) => Promise<T>,
+) {
+  if (!lstatSync(file).isFile()) throw new Error('INVALID_SOURCE');
+  const db = new DatabaseSync(file);
+  try {
+    db.exec('PRAGMA trusted_schema = OFF; BEGIN IMMEDIATE');
+    return await work(db, () => copySnapshot('backup', file, parent, true));
+  } finally {
+    db.close();
+  }
+}
+
 async function copySnapshot(
   mode: 'backup' | 'backup-db' | 'restore',
   source: string,
   parent: string,
-  migrating: boolean,
+  alreadyLocked: boolean,
   report?: { images: number; missing: number | null },
   hooks?: { started(dir: string): void; inspect(db: DatabaseSync): void },
+  transform?: Transform,
 ): Promise<string> {
   if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('NODE_24_REQUIRED');
   if (!['backup', 'backup-db', 'restore'].includes(mode)) throw new Error('INVALID_MODE');
@@ -225,7 +247,7 @@ async function copySnapshot(
   const hold: { guard?: DatabaseSync } = {};
   try {
     hooks?.started(dir);
-    const catalog = mode === 'restore' ? undefined : await snapshot(input, stage, mode === 'backup', migrating, hold);
+    const catalog = mode === 'restore' ? undefined : await snapshot(input, stage, mode === 'backup', alreadyLocked, hold);
     const expected = mode === 'restore' ? await copyForRestore(input, stage) : undefined;
     chmodSync(stage, 0o600);
 
@@ -241,7 +263,12 @@ async function copySnapshot(
       }
       if (mode === 'restore') {
         const epoch = randomUUID();
-        if (expected) restoreCatalog(input, dir, db, expected, epoch);
+        if (!expected) throw new Error('INVALID_BACKUP');
+        if (expected.images) {
+          restoreCatalog(input, dir, db, expected.images, epoch,
+            transform ? catalog => transform(db, expected.sum, catalog) : undefined);
+        } else transform?.(db, expected.sum);
+        if (transform) verifyDatabase(db);
         db.prepare('UPDATE metadata SET epoch = ?').run(epoch);
       }
     }, () => db.close());

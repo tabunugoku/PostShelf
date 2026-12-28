@@ -1,3 +1,4 @@
+import { useBackend } from './backend';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren, RefObject } from 'preact';
 import { render } from 'preact';
@@ -257,6 +258,7 @@ export function Dropdown(props: {
  * 配色は manager の CSS 変数を渡す。
  */
 export function FolderPickerHost(props: {
+  writer?: Parameters<typeof createFolderPicker>[0]['writer'];
   folders: Folder[];
   selected: string[];
   partial?: Set<string>;
@@ -267,6 +269,7 @@ export function FolderPickerHost(props: {
   onChange: (selected: Set<string>, source?: 'created') => void | boolean | Promise<void | boolean>;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const writer = useBackend();
   const pickerRef = useRef<ReturnType<typeof createFolderPicker> | null>(null);
   const selected = useRef(new Set(props.selected));
   const partial = useRef(new Set(props.partial));
@@ -274,6 +277,8 @@ export function FolderPickerHost(props: {
   latest.current = props;
   useEffect(() => {
     const picker = createFolderPicker({
+      writer: props.writer ?? writer,
+      disableCreate: writer?.scopes && !writer.scopes.includes('folders'),
       folders: props.folders,
       selected: selected.current,
       partial: props.partial ? partial.current : undefined,

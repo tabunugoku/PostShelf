@@ -50,8 +50,8 @@ export function Compare({ active }: { active: boolean }) {
     setBusy(true);
     try {
       await choose(expected, proof, join);
-      if (expected) location.replace('server.html');
-      else chrome.runtime.reload();
+      // 登録待ちで起動した background はどちらの保存処理も受け付けない。
+      chrome.runtime.reload();
     } catch {
       setError(t('backupError'));
       setBusy(false);

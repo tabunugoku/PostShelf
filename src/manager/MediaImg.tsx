@@ -1,3 +1,4 @@
+import { useBackend } from './backend';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useRestoredHash, useCacheView } from './cacheView';
 import { readRestored } from '../shared/restoredImages';
@@ -18,6 +19,12 @@ export interface MediaImgProps {
 }
 
 export function MediaImg(props: MediaImgProps) {
+  const server = useBackend();
+  if (server) return <>{server.image(props.src, props.tweetId, undefined, props.alt)}</>;
+  return <LocalMedia {...props} />;
+}
+
+function LocalMedia(props: MediaImgProps) {
   const hash = useRestoredHash(props.src);
   if (hash === null) return <img alt="" />;
   if (hash) return <LocalImage {...props} hash={hash} key={hash} />;
@@ -30,6 +37,12 @@ type AvatarProps = { src: string; class: string; size?: number };
 
 /** 復元済みのプロフィール画像は X に問い合わせない。 */
 export function ProfileImage(props: AvatarProps) {
+  const server = useBackend();
+  if (server) return <>{server.image(props.src, undefined, props.class)}</>;
+  return <LocalProfile {...props} />;
+}
+
+function LocalProfile(props: AvatarProps) {
   const hash = useRestoredHash(props.src);
   if (hash === null) return <img class={props.class} alt="" />;
   if (hash) return <LocalImage {...props} hash={hash} key={hash} alt="" loading="lazy" />;

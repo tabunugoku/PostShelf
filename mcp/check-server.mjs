@@ -37,6 +37,9 @@ await withCleanup(async () => {
   await client.connect(transport);
   const { tools } = await client.listTools();
   assert.equal(tools.length, 7);
+  for (const tool of tools) {
+    for (const key of ['oneOf', 'anyOf', 'allOf']) assert.ok(!(key in tool.inputSchema));
+  }
   const call = async (name, args) => {
     const result = await client.callTool({ name, arguments: args });
     assert.ok(!result.isError);
@@ -49,6 +52,17 @@ await withCleanup(async () => {
   await call('add_to_folders', change);
   assert.equal((await call('search_posts', { folderId: 'inbox' })).posts.length, 0);
   assert.equal(store.page('a', 'sample_a', '', folder.id, 0).posts.length, 1);
+  const { accounts } = await call('list_accounts', {});
+  const accountId = accounts[0].id;
+  const page = await call('search_posts', { accountId, query: '見本', limit: 1 });
+  assert.equal(page.total, 1);
+  const batch = {
+    operationId: randomUUID(), accountId, tweetIds: ['100', '101'],
+    versions: [page.posts[0].version, null], folderIds: [folder.id],
+  };
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(await call('remove_from_folders', batch), { updated: 1, missingTweetIds: ['101'] });
+  }
   console.log('Server MCP SDK OK');
 }, () => client.close(), () => server?.close(), () => devices.close(), () => db.close(), () => store.close(),
 ...temporaryDatabaseCleanup(file), () => rmdirSync(dir));

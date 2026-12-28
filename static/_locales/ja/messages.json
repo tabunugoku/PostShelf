@@ -1,4 +1,19 @@
 {
+  "serverBatchLimit": {
+    "message": "一度に選択できるのは500件までです。"
+  },
+  "serverWaitUndo": {
+    "message": "同期が完了するまで取り消せません。"
+  },
+  "serverRetained": {
+    "message": "削除後も本文は整理されるまで操作記録とバックアップに残ります。"
+  },
+  "serverNeedUpdate": {
+    "message": "拡張機能とサーバーを更新して再同期してください。"
+  },
+  "serverNeedGrant": {
+    "message": "必要な権限で再登録して再同期してください。"
+  },
   "serverPending": {
     "message": "未送信の操作"
   },
@@ -1957,5 +1972,33 @@
   "mcpCopied": {"message":"コピーしました"},
   "mcpTokenRotate": {"message":"トークンを作り直す"},
   "mcpTokenRotateConfirm": {"message":"認証トークンを作り直しますか？ 今まで設定していた AI エージェントは、新しいトークンを入れ直すまで接続できなくなります。"},
-  "mcpReconnect": {"message":"つなぎ直す"}
+  "mcpReconnect": {"message":"つなぎ直す"},
+  "serverFolderBlocked": {"message":"フォルダ操作が保留中のため、保存と取り込みを停止しています。管理画面で未送信の操作を確認してください。"},
+  "serverLocalData": {
+    "message": "この端末の同期データ"
+  },
+  "serverForgetHint": {
+    "message": "登録を解除しても、この端末の同期データと画像は残ります。"
+  },
+  "serverErase": {
+    "message": "この端末のコピーを消去"
+  },
+  "serverEraseConfirm": {
+    "message": "この登録の同期データとキャッシュ画像をこの端末から消去しますか？ 未送信の操作も失われます。サーバーのデータは残ります。"
+  },
+  "serverBackupWarning": {
+    "message": "日次バックアップに問題があります。サーバーで backup-status を確認してください。"
+  },
+  "serverSharedSettings": {
+    "message": "言語や取り込みの設定は、このChromeプロファイルの全アカウントで共有します。"
+  },
+  "serverOwnerData": {
+    "message": "アカウント間の移動、アカウント別の消去、全データの初期化は、サーバーの所有者がバックアップから新しい保存先を作って行います。元の保存先と端末のコピーは残ります。"
+  },
+  "serverExportPreferences": {
+    "message": "この端末の現在の設定を書き出す（移行できる項目のみ）"
+  },
+  "serverOperationsGuide": {
+    "message": "接続、登録の失効・再登録、診断、更新、撤去の手順は、サーバーの PC で次のコマンドを実行して確認できます（日本語・英語）。"
+  }
 }

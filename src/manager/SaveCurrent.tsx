@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useBackend, type ManagerBackend } from './backend';
+import { StorageError } from '../shared/storage';
 import { Icon } from '../shared/Icon';
 import { requestNativeSync, requestSnapshot, watchActivePost, type ActivePost } from '../shared/activeTab';
 import { INBOX_ID, displayName, type Bookmark, type Folder, type Snapshot } from '../shared/models';
@@ -38,6 +40,7 @@ interface SaveState {
 }
 
 interface Current {
+  editor?: Awaited<ReturnType<NonNullable<ManagerBackend['activePost']>>>;
   st: SaveState;
   tweetId: string;
   snapshot: Snapshot;
@@ -59,6 +62,9 @@ export function SaveCurrent(props: {
   /** アカウントを判定できないときや表示中のアカウントが違うときの案内 */
   blockedReason?: string;
 }) {
+  const server = useBackend();
+  const refreshKey = useRef('');
+  const [refresh, setRefresh] = useState(0);
   const [post, setPost] = useState<ActivePost | null>(null);
   const [cur, setCur] = useState<Current | null>(null);
   const [error, setError] = useState('');
@@ -81,25 +87,31 @@ export function SaveCurrent(props: {
   useEffect(() => {
     stRef.current = null;
     setCur(null);
-    setError('');
+    if (refreshKey.current !== key) setError('');
+    refreshKey.current = key;
     setDone('');
     setMore(false);
     if (!post || props.blockedReason || archived) return;
     let active = true;
     void (async () => {
-      const r = await requestSnapshot(post);
+      const editor = await server?.activePost?.(post.tabId, post.tweetId);
+      if (server && !editor) throw new Error('401');
+      if (editor?.blocked) throw new StorageError(t('serverFolderBlocked'));
+      const r = editor ? { tweetId: post.tweetId, snapshot: editor.snapshot } : await requestSnapshot(post);
       if (!active) return; // 取っている間に別のポストへ移った
       if (!r) return void setError(t('saveCurrentFail'));
-      const prev = await getBookmark(r.tweetId);
+      const prev = editor ? editor.state?.bookmark : await getBookmark(r.tweetId);
       if (!active) return;
       const st: SaveState = { sel: prev?.folderIds ?? [], saved: prev?.folderIds ?? [], exists: !!prev, saving: null, removing: false, removed: false };
       stRef.current = st;
-      setCur({ st, tweetId: r.tweetId, snapshot: r.snapshot, tabId: post.tabId, selected: prev?.folderIds ?? [], saved: !!prev });
-    })();
+      setCur({ st, editor, tweetId: r.tweetId, snapshot: r.snapshot, tabId: post.tabId, selected: prev?.folderIds ?? [], saved: !!prev });
+    })().catch(error => {
+      if (active) setError(error instanceof StorageError ? error.message : t('saveCurrentFail'));
+    });
     return () => {
       active = false;
     };
-  }, [key, !!props.blockedReason, archived]);
+  }, [key, !!props.blockedReason, archived, refresh]);
   if (!post) return null; // x.com 以外のタブ / ポスト以外のページでは出さない
 
   const frame = (children: preact.ComponentChildren) => (
@@ -126,9 +138,21 @@ export function SaveCurrent(props: {
   };
   const sameSel = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
   /** 保存する (チェックの切り替えの結果)。全フォルダを外しても、保存は残る (「未分類」になる)。保存の解除は、ごみ箱だけ */
+  async function native(c: Current, want: boolean) {
+    try {
+      if (c.editor && await c.editor.saved() === want) {
+        await chrome.tabs.sendMessage(c.tabId, {
+          type: 'serverPanelNative', tweetId: c.tweetId, want, binding: c.editor.binding,
+        });
+      }
+    } catch {
+      // 投稿は確定済み。タブが閉じられていれば連動だけを見送る。
+    }
+  }
   const commit = async (c: Current, sel: string[]) => {
     const st = c.st;
-    const saved = await setBookmarkFolders(c.tweetId, sel, c.snapshot, st.exists ? st.saved : undefined);
+    const saved = c.editor ? (await c.editor.set(sel)).bookmark :
+      await setBookmarkFolders(c.tweetId, sel, c.snapshot, st.exists ? st.saved : undefined);
     // ポストを開いてから別画面でアーカイブされた場合、X の保存状態には触れない。
     if (saved?.archived) {
       st.removed = true;
@@ -138,10 +162,11 @@ export function SaveCurrent(props: {
     // 画像のキャッシュと全文の取得は、保存の状態が変わったとき (新しく保存したとき) だけ要求する
     if (!st.exists) {
       st.exists = true;
-      requestCache(c.tweetId, getAccountScope());
-      if (c.snapshot.truncated) requestFullText(c.tweetId, getAccountScope()); // たたまれた状態で保存した (v24)
+      if (!c.editor) requestCache(c.tweetId, getAccountScope());
+      if (!c.editor && c.snapshot.truncated) requestFullText(c.tweetId, getAccountScope()); // たたまれた状態で保存した (v24)
     }
-    await requestNativeSync(c.tabId, c.tweetId, true);
+    if (c.editor) await native(c, true);
+    else await requestNativeSync(c.tabId, c.tweetId, true);
     const added = sel.filter((id) => !st.saved.includes(id));
     if (added.length) void updateRecentFolders(added).catch(() => {}); // 「最近使った」(失敗しても保存は成功)
     // 保存した名前は、いちばん下のフォルダだけ (所属は祖先にも保存している)
@@ -168,11 +193,12 @@ export function SaveCurrent(props: {
         try {
           await commit(c, target);
           st.saved = target;
-        } catch {
+        } catch (error) {
           st.sel = [...st.saved];
           if (stRef.current === st) {
             setCur((old) => (old && old.st === st ? { ...old, selected: st.sel } : old));
-            setError(t('errorStorage'));
+            if (c.editor) setRefresh(value => value + 1);
+            setError(c.editor && error instanceof StorageError ? error.message : t('errorStorage'));
           }
           break;
         }
@@ -202,7 +228,7 @@ export function SaveCurrent(props: {
     try {
       await st.saving; // 最新の選択まで保存し終えてから削除する
       if (st.removed) return;
-      const result = await removeBookmarkChecked(c.tweetId);
+      const result = c.editor ? await c.editor.remove() : await removeBookmarkChecked(c.tweetId);
       if (result.status === 'conflict') {
         props.onSaved();
         return;
@@ -211,16 +237,20 @@ export function SaveCurrent(props: {
       st.sel = [];
       st.saved = [];
       st.exists = false;
-      requestPrune();
-      await requestNativeSync(c.tabId, c.tweetId, false);
+      if (c.editor) await native(c, false);
+      else {
+        requestPrune();
+        await requestNativeSync(c.tabId, c.tweetId, false);
+      }
       if (stRef.current === st) {
         setCur({ ...c, selected: [], saved: false });
         setDone('');
         setError('');
       }
       props.onSaved();
-    } catch {
-      if (stRef.current === st) setError(t('errorStorage'));
+    } catch (error) {
+      if (stRef.current === st && c.editor) setRefresh(value => value + 1);
+      if (stRef.current === st) setError(c.editor && error instanceof StorageError ? error.message : t('errorStorage'));
     } finally {
       st.removing = false;
     }
@@ -265,7 +295,12 @@ export function SaveCurrent(props: {
               </button>
               {more && (
                 <Dropdown onClose={() => setMore(false)} label={t('activeMoreFolders', rest)} class="menu-wide">
-                  <FolderPickerHost folders={props.folders} selected={cur.selected} onChange={(sel) => select(cur, [...sel].filter((id) => id !== INBOX_ID))} />
+                  <FolderPickerHost
+                    writer={cur.editor}
+                    folders={props.folders}
+                    selected={cur.selected}
+                    onChange={(sel) => select(cur, [...sel].filter((id) => id !== INBOX_ID))}
+                  />
                 </Dropdown>
               )}
             </span>

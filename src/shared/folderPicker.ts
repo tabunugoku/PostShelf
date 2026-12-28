@@ -152,6 +152,8 @@ export function divider(th: PickerTheme): HTMLElement {
 }
 
 export function createFolderPicker(opts: {
+  disableCreate?: boolean;
+  writer?: Parameters<typeof createFolderMenu>[0]['writer'];
   folders: Folder[];
   selected: Set<string>;
   /** 一括選択用。一部のポストだけが入っている行 (省略時は従来の二状態) */
@@ -321,6 +323,7 @@ export function createFolderPicker(opts: {
   });
 
   const menu = createFolderMenu({
+    writer: opts.writer,
     theme: th,
     bounded,
     existing: () => [inboxOf(folders), ...folders], // 「未分類」(まだ保存されていないときの仮想の行) も同名の判定に含める
@@ -369,6 +372,7 @@ export function createFolderPicker(opts: {
 
   // 「フォルダを追加」: 一覧の下の区切り線のあと、他の下部の操作と同じ形のボタン
   const addBtn = flatButton(th, t('addFolder'), 'ti-folder-plus');
+  addBtn.disabled = !!opts.disableCreate;
   addBtn.addEventListener('click', openMenu);
 
   const render = () => {

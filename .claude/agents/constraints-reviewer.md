@@ -10,6 +10,11 @@ tools: Read, Grep, Glob, Bash
 
 1. **X の DOM のセレクタ**: `data-testid`、`article`、`[role=...]` などの x.com の DOM を探すセレクタ文字列は `src/shared/selectors.ts` にだけ書く。ほかのファイルに新しく直書きされていないか。
 2. **権限と外部通信**: `static/manifest.json` の `permissions` / `host_permissions` / `optional_permissions` が増えていないか。`fetch`、`XMLHttpRequest`、`WebSocket`、`navigator.sendBeacon`、外部の URL (CDN、解析、トラッキング)、`eval`、`new Function` が足されていないか。X の非公開 API や GraphQL を呼んでいないか。
+   - Server 対応版の例外（6D-0、所有者承認済み）。通常版の権限は維持。任意ホストの宣言は追加分が
+     `http://127.0.0.1/*` と `https://*.ts.net/*` のみか。利用者の登録操作で選んだ単一ホストだけを要求し、
+     毎回許可を照合して `http://127.0.0.1:17323` または `https://機器名.ネットワーク名.ts.net` の
+     `/v1/` にだけ POST するか。Cookie、リダイレクト、一括許可、遠隔 IP 直結、X への資格情報・汎用通信手段の開放を拒否する。
+     CSP、固定 ID、配布 ZIP の内容と実行時の接続先の検査が維持されているか。
 3. **保存**: `chrome.storage` を `src/shared/storage.ts` 以外から直接触っていないか。保存データの形 (`src/shared/models.ts`) が変わっていないか。変わっていれば、移行の処理とテストがあるか。
 4. **文言**: UI の文字列が `t()` を通っているか (直書きの日本語・英語が無いか)。`static/_locales/**` が変わっていたら、8 言語のキーとプレースホルダーがそろっているか。文言の変更はユーザーが 1 件ずつ選んだものだけ、という決まりがあるので、変更があれば必ず報告する。
 5. **公開してはいけないもの**: テスト、fixture、文書、サイト (`site/`)、スクリーンショットの説明に、実在のポストの本文・投稿者名・アイコンや、開発者自身のアカウント名が入っていないか。サンプルは `@me`、`@sample_*` などの架空のものだけ。`reports/`、`research_notes/` がコミットされていないか。

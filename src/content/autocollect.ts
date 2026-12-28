@@ -202,7 +202,10 @@ export function defaultDeps(): CollectDeps {
     subscribeAccount: (cb) => subscribeAccount(cb),
     savedIds: (accountId) => getSavedIds(accountId),
     onDataChanged: (cb, added) => onDataChanged(cb, 'ignore', added),
-    loadRun: () => getCollectRun(),
+    loadRun: async () => {
+      const run = await getCollectRun();
+      return run?.serverBinding ? null : run;
+    },
     addCollected: (seq, startedAt, accountId) => addCollected(seq, startedAt, accountId),
     fillMissing,
     saveRun: (run) => saveCollectRun(run),
@@ -998,16 +1001,26 @@ let collector: AutoCollector | null = null;
 export const getCollector = (): AutoCollector | null => collector;
 
 /** manager からのコマンドを処理する。start は、同意の印 (consent) と新しさ (COMMAND_TTL_MS) を確かめる */
-export async function handleCollectCommand(c: AutoCollector, d: Pick<CollectDeps, 'pageOk' | 'isHidden' | 'now'> = defaultDeps()): Promise<void> {
+type Authorize = (binding: string, account?: string) => Promise<boolean>;
+
+export async function handleCollectCommand(
+  c: AutoCollector,
+  d: Pick<CollectDeps, 'pageOk' | 'isHidden' | 'now'> & Partial<Pick<CollectDeps, 'accountId'>> = defaultDeps(),
+  authorize?: Authorize,
+): Promise<void> {
   const cmd = await peekCollectCommand();
   if (!cmd) return;
   if (d.now() - cmd.at > COMMAND_TTL_MS) return void (await clearCollectCommand());
   if (cmd.type === 'start') {
     // 見えていないタブ・ブックマーク以外のページでは取らない (開いたあとの遷移で、見えているタブが処理する)
-    if (!d.pageOk() || d.isHidden()) return;
+    if (!d.pageOk() || d.isHidden() || !!authorize !== (cmd.serverBinding !== undefined)) return;
+    // X がアカウント欄を描画した時に期限と登録を再確認する。それまで開始指示を消さない。
+    if (authorize && !d.accountId?.()) return;
     await clearCollectCommand();
     const autoSettings = (await getSettings()).autoCollect;
     if (cmd.consent !== true || !autoSettings.enabled) return;
+    if (authorize && !(await authorize(cmd.serverBinding!, cmd.accountId))) return;
+    if (!d.pageOk() || d.isHidden()) return;
     await c.start({ ...cmd, countdown: cmd.countdown ?? autoSettings.countdown });
     return;
   }
@@ -1031,6 +1044,7 @@ export async function markOfferDone(accountId: string): Promise<void> {
 
 export function installAutoCollect(onState: (s: CollectState | null, c: AutoCollector) => void, d: CollectDeps = defaultDeps(),
   direct?: (account: string, ids: string[]) => void,
+  authorize?: Authorize,
 ): AutoCollector {
   const c = new AutoCollector(d);
   collector = c;
@@ -1048,8 +1062,8 @@ export function installAutoCollect(onState: (s: CollectState | null, c: AutoColl
   });
   const tick = () => {
     if (!ensureContextValid()) return;
-    if (direct) return;
-    void handleCollectCommand(c, d).catch(() => {});
+    if (direct && !authorize) return;
+    void handleCollectCommand(c, d, authorize).catch(() => {});
   };
   const onVisibility = () => {
     if (!ensureContextValid()) return;
@@ -1064,7 +1078,13 @@ export function installAutoCollect(onState: (s: CollectState | null, c: AutoColl
     if (!ensureContextValid()) return;
     void getCollectRun().then((run) => c.onRunChanged(run)).catch(() => {});
   });
-  const unaccount = subscribeAccount((a) => c.onAccountChanged(a?.id ?? null));
+  const unaccount = subscribeAccount(a => {
+    c.onAccountChanged(a?.id ?? null);
+    if (authorize && a && d.pageOk() && !d.isHidden()) {
+      c.onVisible();
+      tick();
+    }
+  });
   const uncmd = onCollectCommand(tick);
   onContextInvalidated(() => {
     document.removeEventListener('visibilitychange', onVisibility);
@@ -1072,9 +1092,9 @@ export function installAutoCollect(onState: (s: CollectState | null, c: AutoColl
     unaccount();
     uncmd();
   });
-  void getCollectRun()
+  void (d.loadRun?.() ?? getCollectRun())
     .then((run) => {
-      if (!direct) c.adopt(run);
+      if (!direct || authorize) c.adopt(run);
       tick();
     })
     .catch(() => {});
