@@ -4,7 +4,7 @@ import {
   readFileSync, renameSync, rmdirSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { captureCatalog, restoreCatalog, saveCatalog, selectLive } from './imageRecovery.ts';
+import { type Catalog, captureCatalog, restoreCatalog, saveCatalog, selectLive } from './imageRecovery.ts';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import { temporaryDatabaseCleanup, withCleanup } from '../cleanup.mjs';
@@ -193,7 +193,7 @@ async function copyForRestore(input: string, stage: string) {
   if (!catalog && (existsSync(join(input, 'images.json')) || existsSync(join(input, 'images')))) {
     throw new Error('INVALID_BACKUP');
   }
-  return catalog?.[2];
+  return { images: catalog?.[2], sum };
 }
 
 /** 所有者の試作 DB を新規ディレクトリに退避、または別世代として復旧する。 */
@@ -207,6 +207,13 @@ export async function copyDatabase(
   return copySnapshot(mode, source, parent, false, report, hooks);
 }
 
+type Transform = (db: DatabaseSync, sum: string, catalog?: Catalog) => void;
+
+/** 所有者の操作は検証済みの復元先だけに適用し、再検査に通った世代だけを公開する。 */
+export function restoreEdited(source: string, parent: string, transform: Transform) {
+  return copySnapshot('restore', source, parent, false, undefined, undefined, transform);
+}
+
 async function copySnapshot(
   mode: 'backup' | 'backup-db' | 'restore',
   source: string,
@@ -214,6 +221,7 @@ async function copySnapshot(
   migrating: boolean,
   report?: { images: number; missing: number | null },
   hooks?: { started(dir: string): void; inspect(db: DatabaseSync): void },
+  transform?: Transform,
 ): Promise<string> {
   if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('NODE_24_REQUIRED');
   if (!['backup', 'backup-db', 'restore'].includes(mode)) throw new Error('INVALID_MODE');
@@ -241,7 +249,12 @@ async function copySnapshot(
       }
       if (mode === 'restore') {
         const epoch = randomUUID();
-        if (expected) restoreCatalog(input, dir, db, expected, epoch);
+        if (!expected) throw new Error('INVALID_BACKUP');
+        if (expected.images) {
+          restoreCatalog(input, dir, db, expected.images, epoch,
+            transform ? catalog => transform(db, expected.sum, catalog) : undefined);
+        } else transform?.(db, expected.sum);
+        if (transform) verifyDatabase(db);
         db.prepare('UPDATE metadata SET epoch = ?').run(epoch);
       }
     }, () => db.close());

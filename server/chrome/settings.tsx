@@ -1,5 +1,6 @@
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
+import { clearStorageError, reportStorageError, useStorageError } from '../../src/manager/errorBus';
 import { SettingsPage } from '../../src/manager/Settings';
 import { FullTextSection } from '../../src/manager/FullText';
 import { formatBytes } from '../../src/manager/ImageCache';
@@ -95,6 +96,14 @@ function Copies({ device }: { device?: Device }) {
 }
 
 function Options({ local }: { local: boolean }) {
+  const storageError = useStorageError();
+  const [revision, refresh] = useState(0);
+  const [notice, setNotice] = useState<{ message: string; undo?: () => Promise<void> }>();
+  useEffect(() => {
+    if (!notice) return;
+    const timeout = setTimeout(() => setNotice(undefined), 5000);
+    return () => clearTimeout(timeout);
+  }, [notice]);
   const [device, setDevice] = useState<Device>();
   const [page, setPage] = useState<Page>();
   const [error, setError] = useState('');
@@ -112,7 +121,11 @@ function Options({ local }: { local: boolean }) {
     chrome.storage.local.onChanged.addListener(reload);
     const off = onSettingsChanged(settings => {
       void applyLanguage(settings.language).then(changed => {
-        if (changed && !disposed) location.reload();
+        if (changed && !disposed) {
+          setDocumentLang();
+          document.title = serverName + ' · ' + t('settings');
+          refresh(n => n + 1);
+        }
       });
     });
     void (async () => {
@@ -152,12 +165,24 @@ function Options({ local }: { local: boolean }) {
       {error && <p role="alert">{error}</p>}
       {page?.backupWarning && <p role="alert">{t('serverBackupWarning')}</p>}
       <p class="muted">{t('serverSharedSettings')}</p>
+      {!local && <p>{t('serverOwnerData')} <code>node server/db.mjs account-data</code></p>}
     </fieldset>
+    {storageError && <div role="alert">
+      {t('errorStorage')} <button onClick={clearStorageError}>{t('dismiss')}</button>
+    </div>}
+    {notice && <div class="toast" role="status">
+      {notice.message}
+      {notice.undo && <button onClick={() => {
+        setNotice(undefined);
+        void notice.undo?.().catch(reportStorageError);
+      }}>{t('undo')}</button>}
+    </div>}
     {local ? <Copies /> : <SettingsPage
+      key={revision}
       server={{ data: <Copies device={device} />, folders: page?.folders, fullText }}
-      onApplied={() => location.reload()}
+      onApplied={() => refresh(n => n + 1)}
       onChanged={() => location.reload()}
-      onNotice={setError}
+      onNotice={(message, undo) => setNotice({ message, undo })}
     />}
   </main>;
 }

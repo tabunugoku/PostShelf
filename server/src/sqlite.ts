@@ -7,7 +7,7 @@ import {
   reparentedFolderResolver, withAncestorResolver, withoutDeletedFolders, withoutDescendants, withoutDescendantsResolver,
 } from '../../src/shared/folderRules.ts';
 import {
-  preparePost,
+  mergeAssignedPost, preparePost,
   withInboxFolder,
   type AccountLibrary,
   type NewFolder,
@@ -701,4 +701,50 @@ export class SqliteLibrary {
   close() {
     if (this.db.isOpen) this.db.close();
   }
+}
+
+/** 非公開の復元先で、移動先にある同じ投稿と所属を通常版と同じ規則で統合する。 */
+export function mergeAccount(db: DatabaseSync, from: string, to: string) {
+  const folders = readFolders(db, to);
+  const source = readFolders(db, from);
+  const names = new Set(folders.filter(f => f.id !== INBOX_ID).map(f => f.name));
+  const sameNames = source.filter(f => f.id !== INBOX_ID && names.has(f.name)).length;
+  const used = new Set(folders.map(f => f.id));
+  const deleted = db.prepare("SELECT target FROM changes WHERE account=? AND kind='folder-delete'").all(to);
+  for (const row of deleted) used.add(String(row.target));
+  const remap = new Map<string, string>();
+  for (const f of source) {
+    if (f.id !== INBOX_ID && used.has(f.id)) remap.set(f.id, randomUUID());
+  }
+  const id = (value: string) => remap.get(value) ?? value;
+  let order = folders.reduce((n, f) => Math.max(n, f.order), -1);
+  for (const f of source) {
+    if (f.id === INBOX_ID && used.has(f.id)) continue;
+    const folder = { ...f, accountId: to, id: id(f.id), order: ++order };
+    if (f.parentId) folder.parentId = id(f.parentId);
+    insertFolder(db, to, folder);
+    folders.push(folder);
+  }
+  let merged = 0;
+  let moved = 0;
+  let restored = 0;
+  const removed = new Set(db.prepare("SELECT target FROM changes WHERE account=? AND kind='delete'")
+    .all(to).map(row => row.target));
+  for (const row of db.prepare(SELECT_POSTS + ' ORDER BY p.rowid').all(from)) {
+    const post = toPost(row);
+    const existing = readPost(db, to, post.tweetId);
+    const ids = post.folderIds.map(id);
+    if (existing) {
+      const result = mergeAssignedPost(existing, post, ids);
+      // SQLite では通常の所属と「未分類」は排他。
+      if (result.folderIds.length > 1) result.folderIds = result.folderIds.filter(fid => fid !== INBOX_ID);
+      storePost(db, to, result, folders);
+      merged++;
+    } else {
+      if (removed.has(post.tweetId)) restored++;
+      storePost(db, to, { ...post, accountId: to, folderIds: ids }, folders);
+      moved++;
+    }
+  }
+  return { merged, moved, restored, renamedIds: remap.size, sameNames };
 }

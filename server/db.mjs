@@ -12,6 +12,25 @@ async function main() {
     console.log(JSON.stringify(maintain(source, args.length === 1)));
     return;
   }
+  if (mode === 'account-data' && source) {
+    const [parent, kind, ...ids] = args;
+    const at = ids.indexOf('--confirm');
+    if (at !== -1 && at !== ids.length - 2) throw new Error('INVALID_CONFIRMATION');
+    const confirm = at === -1 ? undefined : ids.splice(at)[1];
+    const preferDestination = kind === 'move' && ids.length === 3 && ids[2] === '--prefer-destination';
+    if (preferDestination) ids.pop();
+    if (!parent || !['move', 'erase', 'reset'].includes(kind) ||
+        ids.length !== ({ move: 2, erase: 1, reset: 0 })[kind] || ids.some(id => !id)) {
+      throw new Error('INVALID_ACCOUNT_ACTION');
+    }
+    const { editBackup } = await import('./src/accountData.ts');
+    const action = { kind };
+    if (preferDestination) action.preferDestination = true;
+    if (ids.length) action.from = ids[0];
+    if (ids.length === 2) action.to = ids[1];
+    console.log(JSON.stringify(await editBackup(source, parent, action, confirm)));
+    return;
+  }
   const report = mode === 'backup' && args.length === 2 && args[1] === '--report';
   const modes = ['backup', 'backup-db', 'restore', 'migrate'];
   if (source && modes.includes(mode) && (args.length === 1 || report) && args[0]) {
@@ -34,6 +53,7 @@ async function main() {
       'node server/db.mjs backup <database> <output-directory> [--report]',
       'node server/db.mjs backup-db|migrate <database> <output-directory>',
       'node server/db.mjs restore <backup-directory> <output-directory>',
+      'node server/db.mjs account-data <backup-directory> <output-directory> move FROM TO [--prefer-destination]|erase ID|reset [--confirm VALUE]',
       'node server/db.mjs accounts <database>',
       'node server/db.mjs register <database> <handle> --confirm',
       'node server/db.mjs link <database> <id> <current|-> <next|-> --confirm',

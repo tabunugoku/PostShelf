@@ -1991,5 +1991,8 @@
   },
   "serverSharedSettings": {
     "message": "Todas las cuentas de este perfil de Chrome comparten los ajustes de idioma e importación."
+  },
+  "serverOwnerData": {
+    "message": "Para mover datos entre cuentas, borrar los de una cuenta o restablecer todos los datos, el propietario del servidor crea una biblioteca nueva a partir de una copia de seguridad. Se conservan la biblioteca original y las copias en los dispositivos."
   }
 }

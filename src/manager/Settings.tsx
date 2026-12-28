@@ -348,7 +348,7 @@ export function SettingsPage({ server, onChanged, onApplied, onNotice, onAutoCol
           {query.trim() ? (matchCount > 0 ? t('settingsMatchCount', query.trim(), matchCount) : t('notFoundTitle')) : ''}
         </div>
         <nav ref={navRef} class="settings-nav" aria-label={t('settingsJump')}>
-          {groups.filter(([id]) => !server || id !== 'reset').map(([id, key]) => (
+          {groups.map(([id, key]) => (
             <button
               type="button"
               class="nav-chip"
@@ -604,17 +604,17 @@ export function SettingsPage({ server, onChanged, onApplied, onNotice, onAutoCol
           </Sentences>
         </p>
       </fieldset>
+      {heading('reset', 'groupReset')}
+      <fieldset class="setting-group">
+        <legend>{t('settingsResetHeading')}</legend>
+        <p class="muted setting-desc"><Sentences text={t('settingsResetDesc')} /></p>
+        <div class="io">
+          <button onClick={() => setDialog('reset')}>
+            <Icon name="ti-restore" /> {t('settingsResetBtn')}
+          </button>
+        </div>
+      </fieldset>
       {!server && <>
-        {heading('reset', 'groupReset')}
-        <fieldset class="setting-group">
-          <legend>{t('settingsResetHeading')}</legend>
-          <p class="muted setting-desc"><Sentences text={t('settingsResetDesc')} /></p>
-          <div class="io">
-            <button onClick={() => setDialog('reset')}>
-              <Icon name="ti-restore" /> {t('settingsResetBtn')}
-            </button>
-          </div>
-        </fieldset>
         <fieldset class="setting-group danger-zone">
           <legend class="danger-text">{t('dangerHeading')}</legend>
           <p class="muted setting-desc"><Sentences text={t('deleteAllDesc')} /></p>
@@ -641,7 +641,14 @@ export function SettingsPage({ server, onChanged, onApplied, onNotice, onAutoCol
         />
       )}
       {dialog === 'reset' && (
-        <Confirm message={t('settingsResetConfirm')} confirmLabel={t('settingsResetConfirmBtn')} onCancel={() => setDialog(null)} onConfirm={() => void doReset()} />
+        <Confirm
+          message={server
+            ? [t('settingsResetConfirm'), t('cacheDest'), t('mcpSection')].join(' · ')
+            : t('settingsResetConfirm')}
+          confirmLabel={t('settingsResetConfirmBtn')}
+          onCancel={() => setDialog(null)}
+          onConfirm={() => void doReset()}
+        />
       )}
       {dialog === 'deleteAll' && counts && (
         <TypeToConfirm title={t('deleteAllBtn')} word={t('deleteAllWord')} confirmLabel={t('delete')} onCancel={() => setDialog(null)} onConfirm={() => void doDeleteAll()}>

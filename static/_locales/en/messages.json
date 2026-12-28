@@ -1991,5 +1991,8 @@
   },
   "serverSharedSettings": {
     "message": "Language and import settings are shared by all accounts in this Chrome profile."
+  },
+  "serverOwnerData": {
+    "message": "To move data between accounts, erase one account’s data or reset all data, the server owner creates a new library from a backup. The original library and device copies are kept."
   }
 }

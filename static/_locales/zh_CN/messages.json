@@ -1991,5 +1991,8 @@
   },
   "serverSharedSettings": {
     "message": "此 Chrome 配置文件中的所有账号共享语言和导入设置。"
+  },
+  "serverOwnerData": {
+    "message": "如需在账户之间移动数据、清除某个账户的数据或重置所有数据，服务器所有者须从备份创建新资料库。原资料库和设备上的副本会保留。"
   }
 }
