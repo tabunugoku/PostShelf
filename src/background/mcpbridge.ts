@@ -3,6 +3,7 @@
  * ホストからの RPC (読み取りとフォルダ分け) を保存層の関数に振り分ける。
  * chrome.runtime.connectNative を呼ぶのは、この 1 ファイルだけ。認証トークンはメモリにだけ置き、storage には保存しない。
  */
+import { parseDate, postFilter } from '../shared/mcpSearch';
 import { canParent } from '../shared/folderTree';
 import { hasNativeMessagingPermission } from '../shared/permissions';
 import {
@@ -189,6 +190,15 @@ const configMessage = (s: Settings, requestId: string, profileId: string): Exten
   tailscale: s.mcpTailscale,
 });
 
+declare const __SERVER_BETA__: boolean;
+
+// 切替通知より先に起動・再接続や要求が届く場合も、保存先が確定するまで従来のホストを使わない。
+async function localMode() {
+  if (typeof __SERVER_BETA__ === 'undefined' || !__SERVER_BETA__) return true;
+  const data = await chrome.storage.local.get('serverMode');
+  return data.serverMode === undefined;
+}
+
 /** 接続の設定の組。どれかが変わったときだけ、接続の張り直しや設定の送り直しをする */
 const settingsKey = (s: Settings): string => `${s.mcpBridge}:${s.mcpPort}:${s.mcpTailscale}`;
 
@@ -359,40 +369,6 @@ function parseCursor(v: unknown): number {
   return n;
 }
 
-// ISO 8601 の日付 (時刻と時差は省略してよい)。Date.parse は他の書式も通すので、先に形を確かめる
-const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
-
-/** since / until は ISO 8601 の日時。解釈できなければ INVALID_PARAMS。日付のみの until はその日 (UTC 23:59:59.999) まで含める */
-function parseDate(v: unknown, inclusiveDayEnd = false): number | undefined {
-  if (v === undefined) return undefined;
-  if (typeof v !== 'string' || !ISO_DATE_PATTERN.test(v)) throw invalid();
-  // Date.parse は 2026-02-31 を 3 月 3 日へ繰り上げるので、年月日が実在する暦日かを先に確かめる。
-  // Date.UTC は 0〜99 年を 1900 年代に補正するため、setUTCFullYear で年を直接入れて比べる
-  const [year, month, day] = v.slice(0, 10).split('-').map(Number);
-  const calendar = new Date(0);
-  calendar.setUTCFullYear(year, month - 1, day);
-  if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) {
-    throw invalid();
-  }
-  const t = Date.parse(v);
-  if (Number.isNaN(t)) throw invalid();
-  return inclusiveDayEnd && v.length === 10 ? t + 86_400_000 - 1 : t;
-}
-
-/** 投稿者の絞り込み: 表示名かハンドルに、検索語 (小文字・@ なし) を含むか */
-const matchesAuthor = (b: Bookmark, author: string): boolean =>
-  b.snapshot.author.toLowerCase().includes(author) || b.snapshot.handle.toLowerCase().includes(author);
-
-/** 投稿の日時 (since / until の比べ方)。投稿日時が無い・解釈できないポストは保存日時で比べる */
-const postTime = (b: Bookmark): number => {
-  if (!b.snapshot.createdAt) return b.savedAt;
-  const parsed = Date.parse(b.snapshot.createdAt);
-  return Number.isNaN(parsed) ? b.savedAt : parsed;
-};
-
-/** 画像か動画があるか。動画だけのポストも「メディアあり」として数える */
-const hasAnyMedia = (s: Snapshot): boolean => s.media.length > 0 || s.hasVideo === true;
-
 function toPostSummary(b: Bookmark): McpPostSummary {
   const s = b.snapshot;
   return {
@@ -480,6 +456,11 @@ export class McpBridge {
   /** 起動時・インストール時・ブラウザの起動時に呼ぶ。何回呼んでも、購読は 1 回だけ */
   start(): Promise<void> {
     if (!this.unsubscribe) {
+      if (typeof __SERVER_BETA__ !== 'undefined' && __SERVER_BETA__) {
+        chrome.storage.onChanged.addListener((changes, area) => {
+          if (area === 'local' && changes.serverMode?.newValue !== undefined) this.close('disabled');
+        });
+      }
       this.unsubscribe = this.deps.onSettingsChanged((s) => {
         // 通知の引数は古いスナップショットかもしれない。接続の組が反映済みと同じで、
         // 実行中・待ち中の処理も無いときだけ、ロックと読み直しを省く (それ以外は onSettings が最新の設定を読み直す)
@@ -683,6 +664,10 @@ export class McpBridge {
     }
     if (!(await this.deps.hasPermission())) {
       this.close('permission_missing');
+      return;
+    }
+    if (!(await localMode())) {
+      this.close('disabled');
       return;
     }
     if (this.session) {
@@ -1057,7 +1042,7 @@ export class McpBridge {
   ): Promise<boolean> {
     if (!this.live(session, ctx)) return false;
     const permitted = await this.deps.hasPermission();
-    if (!permitted || !this.live(session, ctx)) return false;
+    if (!permitted || !this.live(session, ctx) || !(await localMode())) return false;
     const s = await this.deps.getSettings();
     if (!this.live(session, ctx)) return false;
     const applied = session.config;
@@ -1242,33 +1227,15 @@ export class McpBridge {
     const folderId = optionalString(p.folderId);
     const query = optionalText(p.query)?.toLowerCase();
     const author = optionalText(p.author)?.replace(/^@/, '').toLowerCase();
-    const since = parseDate(p.since);
-    const until = parseDate(p.until, true);
+    const since = parseDate(p.since, invalid);
+    const until = parseDate(p.until, invalid, true);
     if (since !== undefined && until !== undefined && since > until) throw invalid();
     const hasMedia = optionalBoolean(p.hasMedia);
     const limit = normalizeLimit(p.limit);
     const offset = parseCursor(p.cursor);
 
-    const hasDateRange = since !== undefined || until !== undefined;
-
-    // 要求ごとに保存から読み直す (要求をまたいでキャッシュすると、別の画面での削除などの変更通知より先に古いポストを返しうるため)。
-    // 条件は 1 回の走査でまとめて見て、中間の配列は一致したものの 1 つだけにする
-    const matched: Bookmark[] = [];
-    for (const b of await listAllBookmarks()) {
-      if (accountId !== undefined && b.accountId !== accountId) continue;
-      if (archiveStatus !== 'all' && (b.archived === true) !== (archiveStatus === 'archived')) continue;
-      if (folderId !== undefined && !b.folderIds.includes(folderId)) continue;
-      if (query !== undefined && !b.snapshot.text.toLowerCase().includes(query)) continue;
-      if (author !== undefined && !matchesAuthor(b, author)) continue;
-      if (hasDateRange) {
-        // 投稿日時の解釈 (Date.parse) は、期間の条件があるときだけ、1 件につき 1 回
-        const time = postTime(b);
-        if (since !== undefined && !(time >= since)) continue;
-        if (until !== undefined && !(time <= until)) continue;
-      }
-      if (hasMedia !== undefined && hasAnyMedia(b.snapshot) !== hasMedia) continue;
-      matched.push(b);
-    }
+    const matches = postFilter({ accountId, archiveStatus, folderId, query, author, since, until, hasMedia });
+    const matched = (await listAllBookmarks()).filter(matches);
     matched.sort(bySavedAtDesc);
     const total = matched.length;
     // 件数より後ろのカーソルは、ページ送りの途中の古い値として拒否する

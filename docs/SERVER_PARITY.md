@@ -171,8 +171,8 @@ P03 の[更新試験](../test/local-update.test.ts)は、タグ版の chrome.sto
 
 | 機能 ID | v2.2.2 から維持する操作・照合点 | Server 差分 | 担当 |
 |---|---|---|---|
-| MCP-01 | Native Messaging の任意許可、ホスト登録・停止・再接続、ポートと遠隔接続設定。beta.3 の Server モードは従来の background を起動せず Native Messaging は使えない | 別仕様 | 6C-2 |
-| MCP-02 | list_accounts、list_folders、search_posts、get_post の範囲・ページ送り・件数 | 一部 | 6C-2 |
-| MCP-03 | create_folder、add_to_folders、remove_from_folders の複数対象・権限・部分失敗 | 一部 | 6C-2 |
-| MCP-04 | archive_posts、unarchive_posts の独立認可と再送時の結果 | 一部 | 6C-2 |
-| MCP-05 | ローカル MCP の export を維持。常駐 MCP では一括出力を許可しない | 別仕様 | 6C-2 |
+| MCP-01 | Native Messaging の任意許可、ホスト登録・停止・再接続、ポートと遠隔接続設定。beta.3 の Server モードは従来の background を起動せず Native Messaging は使えない | 切替時に切断、旧ホストは再接続しない。[差異未承認・実機未確認](SERVER_MCP.md) | 6C-2 |
+| MCP-02 | list_accounts、list_folders、search_posts、get_post の範囲・ページ送り・件数 | 固定 ID で1件に限定。検索条件共通、添付情報を除外。[差異未承認・実機未確認](SERVER_MCP.md) | 6C-2 |
+| MCP-03 | create_folder、add_to_folders、remove_from_folders の複数対象・権限・部分失敗 | 500投稿×100フォルダ、版と操作 ID が必須。不在は部分成功。[差異未承認・実機未確認](SERVER_MCP.md) | 6C-2 |
+| MCP-04 | archive_posts、unarchive_posts の独立認可と再送時の結果 | 独立認可、版違いは全件取消、同一要求の再送は結果を返す。[差異未承認・実機未確認](SERVER_MCP.md) | 6C-2 |
+| MCP-05 | ローカル MCP の export を維持。常駐 MCP では一括出力を許可しない | 常駐版で一括出力を禁止。[差異未承認・実機未確認](SERVER_MCP.md) | 6C-2 |

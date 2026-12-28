@@ -220,6 +220,7 @@ function editTree(db: DatabaseSync, account: string, edit: FolderEdit, base: num
 type Version = { generation: string; revision: number };
 type Binding = { handle: string; serverId: string; epoch: string };
 type BulkReceipt = {
+  agent?: { updated: number; missingTweetIds: string[]; skippedArchivedIds?: string[] };
   accountId: string;
   tweetId: string;
   bulk?: {
@@ -231,7 +232,26 @@ type BulkReceipt = {
   };
 };
 
+/** 一括操作で基準版が一致しなかった最初の投稿。 */
+export class StaleAgentPost extends Error {
+  readonly tweetId: string;
+  constructor(tweetId: string) {
+    super('STALE_POST');
+    this.tweetId = tweetId;
+  }
+}
+
+/** 常駐 MCP のみ。版は投稿 ID と同順で、未取得の投稿は null に限る。 */
+export type AgentBatch = {
+  kind: 'agentBatch';
+  action: 'add' | 'remove' | 'archive' | 'unarchive';
+  tweetIds: string[];
+  versions: (Version | null)[];
+  folderIds: string[];
+};
+
 type Operation =
+  | AgentBatch
   | BulkCommand
   | { kind: 'folder'; input: { edit: FolderEdit }; base: number }
   | { kind: 'archive' | 'unarchive'; input: { tweetId: string }; base: Version }
@@ -488,7 +508,7 @@ export class SqliteLibrary {
         if (JSON.stringify(paths) !== JSON.stringify(command.parents)) throw new Error('STALE_FOLDER');
       }
       // null は新規限定。省略できるのは同一プロセス内で最新状態に適用するときだけ。
-      if (command.kind !== 'bulk' && command.kind !== 'create' &&
+      if (command.kind !== 'agentBatch' && command.kind !== 'bulk' && command.kind !== 'create' &&
           command.kind !== 'folder' && command.base !== undefined) {
         const current = this.version(account, command.input.tweetId);
         if (current?.generation !== command.base?.generation || current?.revision !== command.base?.revision) {
@@ -497,7 +517,10 @@ export class SqliteLibrary {
       }
       db.prepare('INSERT INTO accounts VALUES (?) ON CONFLICT DO NOTHING').run(account);
       let result: Bookmark | Folder | BulkReceipt;
-      if (command.kind === 'bulk') {
+      if (command.kind === 'agentBatch') {
+        if (!binding) throw new Error('INVALID_REQUEST');
+        result = this.agentBatch(account, command);
+      } else if (command.kind === 'bulk') {
         if (!binding) throw new Error('INVALID_REQUEST');
         result = this.bulk(account, command, binding);
       } else if (command.kind === 'create') result = create(db, account, command.input);
@@ -565,11 +588,68 @@ export class SqliteLibrary {
     });
   }
 
+  // apply の同一トランザクションで処理する。不在だけを部分成功とし、版違いは全件を戻す。
+  private agentBatch(account: string, command: AgentBatch): BulkReceipt {
+    const { tweetIds, versions, folderIds, action } = command;
+    const classify = action === 'add' || action === 'remove';
+    if (classify) {
+      const ids = new Set(readFolders(this.db, account).map(f => f.id));
+      if (folderIds.some(id => id === INBOX_ID || virtual(id) || !ids.has(id))) throw new Error('UNKNOWN_FOLDER');
+    }
+    const missingTweetIds: string[] = [];
+    const skippedArchivedIds: string[] = [];
+    let updated = 0;
+    for (const [index, tweetId] of tweetIds.entries()) {
+      const current = this.version(account, tweetId);
+      if (!current) {
+        missingTweetIds.push(tweetId);
+        continue;
+      }
+      const base = versions[index];
+      if (!base || current.generation !== base.generation || current.revision !== base.revision) {
+        throw new StaleAgentPost(tweetId);
+      }
+      if (classify && readPost(this.db, account, tweetId)?.archived) {
+        skippedArchivedIds.push(tweetId);
+        continue;
+      }
+      editPost(this.db, account, classify
+        ? { kind: action, input: { tweetId, folderIds }, base }
+        : { kind: action, input: { tweetId }, base });
+      if (this.version(account, tweetId)?.revision !== current.revision) updated++;
+    }
+    const agent = { updated, missingTweetIds, ...(skippedArchivedIds.length && { skippedArchivedIds }) };
+    return { accountId: account, tweetId: tweetIds[0], agent };
+  }
+
+  /** 検索結果の件数と各投稿の版を同じ読み取り時点で返す。 */
+  searchAgent(account: string, handle: string, matches: (post: Bookmark) => boolean, offset: number, limit: number) {
+    return transaction(this.db, () => {
+      if (resolveHandle(this.db, handle) !== account) throw new Error('ACCOUNT_MISMATCH');
+      const sql = SELECT_POSTS + " ORDER BY json_extract(p.data, '$.savedAt') DESC, p.rowid ASC";
+      const posts = [];
+      let total = 0;
+      for (const row of this.db.prepare(sql).iterate(account)) {
+        const post = toPost(row);
+        if (!matches(post)) continue;
+        total++;
+        if (total <= offset || posts.length >= limit) continue;
+        posts.push({ ...post, version: this.version(account, post.tweetId) });
+      }
+      if (offset > total) throw new Error('INVALID_CURSOR');
+      return { total, posts };
+    }, true);
+  }
+
   /** ポスト本文を読み込まず、認可されたフォルダだけを取得する。 */
   folderList(account: string, handle: string) {
     return transaction(this.db, () => {
       if (resolveHandle(this.db, handle) !== account) throw new Error('ACCOUNT_MISMATCH');
-      return readFolders(this.db, account);
+      const rows = this.db.prepare(
+        'SELECT folder, count(*) AS n FROM memberships WHERE account = ? GROUP BY folder',
+      ).all(account);
+      const counts = new Map(rows.map(row => [String(row.folder), Number(row.n)]));
+      return readFolders(this.db, account).map(f => ({ ...f, postCount: counts.get(f.id) ?? 0 }));
     }, true);
   }
 

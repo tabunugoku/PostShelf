@@ -1,3 +1,6 @@
+import { McpBridge } from '../src/background/mcpbridge';
+import { updateSettings } from '../src/shared/settings';
+import { connectListening, rpc as nativeRpc, setup as setupNative } from './mcp-port';
 import type { FolderEdit } from '../src/shared/libraryAccess';
 import { COLORS, ICONS } from '../src/shared/libraryModels';
 import { request } from 'node:http';
@@ -585,6 +588,141 @@ async function call(credential: string, name: string, args: unknown = {}) {
   expect(response.status).toBe(200);
   return response.json();
 }
+
+it('同じ投稿を両 MCP で検索・分類し、ページ、時差、部分成功を照合する', async () => {
+  const agent = await register('read,classify', true);
+  const data = installChromeMock();
+  const account = library.account('a');
+  const folder = await account.createFolder({ name: '架空の棚' });
+  data.accounts = { a: { id: 'a', handle: 'sample_a', lastSeenAt: 1 } };
+  data.folders = [folder];
+  const posts = [];
+  for (const tweetId of ['101', '102', '103']) {
+    const createdAt = '2026-02-01T0' + tweetId.slice(-1) + ':00:00Z';
+    posts.push(await account.save({ tweetId, folderIds: [], snapshot: { ...snapshot, createdAt, url: '' } }));
+  }
+  seedBookmarks(data, posts);
+  await updateSettings({ mcpBridge: true, mcpAllowWrite: true });
+  const { deps, ports } = setupNative();
+  await connectListening(new McpBridge(deps), ports);
+  const query = { accountId: 'a', until: '2026-02-01T11:00:00+09:00', limit: 1, author: 'sample' };
+  for (const cursor of ['0', '1']) {
+    const args = { ...query, cursor };
+    const native = await nativeRpc(ports[0], 's' + cursor, 'search_posts', args);
+    const remote = (await call(agent.token, 'search_posts', args)).result.structuredContent;
+    expect(native.result.total).toBe(2);
+    expect(remote.total).toBe(native.result.total);
+    expect(remote.nextCursor).toBe(native.result.nextCursor);
+    expect(remote.posts[0].tweetId).toBe(native.result.posts[0].tweetId);
+  }
+  const change = { accountId: 'a', tweetIds: ['101', '102', '104'], folderIds: [folder.id] };
+  const native = await nativeRpc(ports[0], 'add', 'add_to_folders', change);
+  const remote = await call(agent.token, 'add_to_folders', {
+    ...change, operationId: randomUUID(), versions: change.tweetIds.map(id => library.version('a', id)),
+  });
+  expect(native.result).toEqual({ updated: 2, missingTweetIds: ['104'] });
+  expect(remote.result.structuredContent).toEqual(native.result);
+});
+
+it('常駐 MCP は許可された一覧で本文・投稿者・期間・動画・状態を絞り込み、件数と次の位置を返す', async () => {
+  const agent = await register('read', true);
+  for (const tweetId of ['100', '101']) {
+    await library.account('a').save({
+      tweetId, folderIds: [],
+      snapshot: { ...snapshot, createdAt: '2026-01-05T23:59:59Z', hasVideo: true, url: 'https://x.com/sample_post/status/' + tweetId },
+    });
+  }
+  const args = {
+    accountId: 'a', query: '春', author: '@SAMPLE', hasMedia: true, since: '2026-01-05', until: '2026-01-05',
+    limit: 1, archiveStatus: 'all',
+  };
+  const search = async (extra = {}) => (await call(agent.token, 'search_posts', { ...args, ...extra })).result;
+  const first = (await search()).structuredContent;
+  expect(first).toMatchObject({ total: 2, nextCursor: '1', posts: [{ hasVideo: true, mediaCount: 0 }] });
+  const last = (await search({ cursor: first.nextCursor })).structuredContent;
+  expect(last.posts[0].tweetId).not.toBe(first.posts[0].tweetId);
+  expect(last.nextCursor).toBeUndefined();
+  for (const extra of [{ hasMedia: false }, { author: 'other' }, { query: '見本' }, { archiveStatus: 'archived' }]) {
+    expect((await search(extra)).structuredContent.total).toBe(0);
+  }
+  expect((await search({ until: '2026-02-30' })).isError).toBe(true);
+  expect((await search({ cursor: '3' })).isError).toBe(true);
+  expect((await call(agent.token, 'search_posts', { accountId: 'b' })).error.message).toBe('NOT_ALLOWED');
+  expect((await call(agent.token, 'get_post', { accountId: 'a', tweetId: '111' })).result.structuredContent.post).toBeNull();
+});
+
+it('常駐 MCP の複数投稿と複数フォルダの部分成功は、再送時にも同じ結果を返す', async () => {
+  const agent = await register('read,classify', true);
+  for (const tweetId of ['100', '101']) {
+    await library.account('a').save({ tweetId, folderIds: [], snapshot: { ...snapshot, url: 'https://x.com/sample_post/status/' + tweetId } });
+  }
+  const folderIds: string[] = [];
+  for (const name of ['見本1', '見本2']) {
+    const result = await call(agent.token, 'create_folder', { accountId: 'a', operationId: randomUUID(), name });
+    folderIds.push(result.result.structuredContent.folder.id);
+  }
+  const tweetIds = ['100', '101', '102', '101'];
+  const versions = tweetIds.map(id => library.version('a', id));
+  const args = { accountId: 'a', operationId: randomUUID(), tweetIds, versions, folderIds };
+  const add = (extra = {}) => call(agent.token, 'add_to_folders', { ...args, ...extra });
+  for (let i = 0; i < 2; i++) {
+    expect((await add()).result.structuredContent).toEqual({ updated: 2, missingTweetIds: ['102'] });
+  }
+  expect(devices.audit()).toContainEqual(expect.objectContaining({ target: args.operationId, result: 'partial' }));
+  expect(JSON.stringify(devices.audit())).not.toContain('見本');
+  expect((await add({ accountId: 'b' })).error.message).toBe('NOT_ALLOWED');
+  expect((await add({ folderIds: folderIds.slice(1) })).result.content[0].text).toBe('OPERATION_CONFLICT');
+  const list = await call(agent.token, 'list_folders', { accountId: 'a' });
+  expect(list.result.structuredContent.folders.map((f: { postCount: number }) => f.postCount)).toEqual([2, 2]);
+  const remove = await call(agent.token, 'remove_from_folders', {
+    ...args, operationId: randomUUID(), versions: tweetIds.map(id => library.version('a', id)),
+  });
+  expect(remove.result.structuredContent.updated).toBe(2);
+  expect((await library.account('a').get('100'))?.folderIds).toEqual(['inbox']);
+});
+
+it('常駐 MCP は版違いを全件戻し、権限外・版なし・単件との混在・上限超過を拒否する', { timeout: 30_000 }, async () => {
+  const agent = await register('read,archive', true);
+  await post('operations', operation('save', input));
+  const base = library.version('a', '100')!;
+  const args = { accountId: 'a', operationId: randomUUID(), tweetIds: ['100'], versions: [base] };
+  const archive = (extra = {}) => call(agent.token, 'archive_posts', { ...args, ...extra });
+  for (const extra of [
+    { versions: undefined }, { versions: [{ ...base, text: 'x' }] }, { tweetId: '100' },
+    { tweetIds: Array(501).fill('100'), versions: Array(501).fill(base) },
+  ]) expect((await archive(extra)).error.message).toBe('INVALID_PARAMS');
+  expect((await call(agent.token, 'add_to_folders', args)).error.message).toBe('NOT_ALLOWED');
+  await library.account('a').save({ tweetId: '101', folderIds: [], snapshot: { ...snapshot, url: 'https://x.com/sample_post/status/101' } });
+  const stale = await archive({ tweetIds: ['100', '101'], versions: [base, null] });
+  expect(stale.result.content[0].text).toBe('STALE_POST');
+  expect(JSON.parse(stale.result.content[1].text)).toEqual({ tweetId: '101' });
+  expect(library.version('a', '100')).toEqual(base);
+  const tweetIds = Array.from({ length: 500 }, (_, i) => String(100 + i));
+  for (const tweetId of tweetIds.slice(2)) {
+    await library.account('a').save({ tweetId, folderIds: [], snapshot: { ...snapshot, url: '' } });
+  }
+  const full = {
+    tweetIds, versions: tweetIds.map(id => library.version('a', id)),
+    operationId: randomUUID(),
+  };
+  const accepted = await archive(full);
+  expect(accepted.result.structuredContent.updated).toBe(500);
+  const writer = await register('read,classify', true);
+  const folderIds: string[] = [];
+  for (let i = 0; i < 100; i++) {
+    folderIds.push((await library.account('a').createFolder({ name: '棚' + i })).id);
+  }
+  const classify = await call(writer.token, 'add_to_folders', {
+    tweetIds, versions: tweetIds.map(id => library.version('a', id)), folderIds, operationId: randomUUID(),
+  });
+  expect(classify.result.structuredContent.skippedArchivedIds).toEqual(tweetIds);
+  const undo = await call(agent.token, 'unarchive_posts', {
+    ...args, operationId: randomUUID(), versions: [library.version('a', '100')],
+  });
+  expect(undo.result.structuredContent.updated).toBe(1);
+  expect((await archive(full)).result.structuredContent.updated).toBe(500);
+  expect((await library.account('a').get('100'))?.archived).toBeFalsy();
+});
 
 it('MCP はブラウザ・Origin 付き・失効済み・復元前の資格情報を拒否する', async () => {
   const agent = await register('read', true);

@@ -9,7 +9,7 @@ const source = fileURLToPath(new URL('../', import.meta.url));
 
 /** 常駐サービスの導入先と配布 ZIP に同じ共有モジュールを収める。 */
 export const sharedLibraryFiles = [
-  'library.ts', 'libraryAccess.ts', 'libraryModels.ts', 'libraryFill.ts', 'folderRules.ts',
+  'library.ts', 'libraryAccess.ts', 'libraryModels.ts', 'libraryFill.ts', 'mcpSearch.ts', 'folderRules.ts',
   'segments.ts', 'media.ts', 'avatar.ts',
 ];
 
