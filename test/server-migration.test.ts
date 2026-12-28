@@ -18,7 +18,7 @@ import { installChromeMock } from './chrome-mock';
 import { capturePreferences } from '../server/preferences';
 import { getSettings } from '../src/shared/settings';
 import { restorePortableData } from '../src/shared/storage';
-import { activate, exportGeneration, preview, stage } from '../server/migration';
+import { activate, exportGeneration, preview, rollback, rollbackPlan, stage } from '../server/migration';
 import { SqliteLibrary } from '../server/src/sqlite';
 import { inspectBackup, sha256 } from '../src/shared/backup';
 import { PortableZip } from '../src/shared/portableZip';
@@ -882,4 +882,198 @@ it('改名後の固定 ID を維持し、新規アカウントと未割当への
   expect(data.accounts.map(a => a.id)).toEqual(['sample_renamed', 'sample_b', 'sample_link', 'sample_new']);
   expect(data.bookmarks.map(b => b.accountId)).toEqual(['sample_renamed', 'sample_b', 'sample_link']);
   expect(data.folders.every(f => f.accountId === 'sample_renamed')).toBe(true);
+});
+
+async function rollbackFixture() {
+  const { dir, mapping } = await indexedFixture('missing');
+  const db = new DatabaseSync(join(dir, 'library.sqlite'));
+  const devices = new Devices(join(dir, 'devices.sqlite'), db);
+  try {
+    const endpoint = 'http://127.0.0.1:17323';
+    const origin = 'chrome-extension://' + 'a'.repeat(32);
+    for (const { id } of mapping.slice(0, 2)) {
+      const grant = devices.issue('sample', 'browser', id, 'read,save', endpoint, origin, 1);
+      expect(devices.request(true, grant.code, endpoint, origin, { name: 'sample', endpoint }).status).toBe(200);
+      if (id === mapping[1].id) devices.revoke(grant.id);
+    }
+  } finally {
+    devices.close();
+    db.close();
+  }
+  const file = join(parent, 'sample.gif');
+  writeFileSync(file, new Uint8Array(await image.arrayBuffer()));
+  await indexImages(dir, { account: mapping[0].id, key: imageKey(media), file, hash: await sha256(image) });
+  const report = join(parent, 'report.json');
+  expect(rollbackPlan(dir, report).registrations).toBe(2);
+  const plan = JSON.parse(readFileSync(report, 'utf8'));
+  plan.writesStopped = true;
+  plan.allProfilesChecked = true;
+  for (const row of plan.devices) Object.assign(row, { checked: true, pending: 0, conflicts: 0 });
+  return { dir, mapping, report, plan };
+}
+
+it('切り戻しは未確認の端末、未送信、競合、登録漏れがあれば退避前に止まる', async () => {
+  const { dir, report, plan } = await rollbackFixture();
+  const before = readdirSync(parent);
+  const run = () => rollback(dir, parent, report, 'none');
+  await expect(run()).rejects.toThrow('UNCONFIRMED_DEVICES');
+  for (const field of ['writesStopped', 'allProfilesChecked']) {
+    writeFileSync(report, JSON.stringify({ ...plan, [field]: false }));
+    await expect(run()).rejects.toThrow('UNCONFIRMED_DEVICES');
+  }
+  for (const change of [{ checked: false }, { pending: 1 }, { conflicts: 1 }]) {
+    const copy = structuredClone(plan);
+    Object.assign(copy.devices[1], change);
+    writeFileSync(report, JSON.stringify(copy));
+    await expect(run()).rejects.toThrow('UNCONFIRMED_DEVICES');
+  }
+  plan.devices.pop();
+  writeFileSync(report, JSON.stringify(plan));
+  await expect(run()).rejects.toThrow('UNCONFIRMED_DEVICES');
+  expect(readdirSync(parent)).toEqual(before);
+});
+
+it('照合後に別端末が変更したら止まり、再照合後は削除と移行後の追加画像を反映する', async () => {
+  const { dir, mapping, report, plan } = await rollbackFixture();
+  writeFileSync(report, JSON.stringify(plan));
+  const db = new SqliteLibrary(join(dir, 'library.sqlite'));
+  try {
+    const { id, handle } = mapping[1];
+    const base = db.detail(id, handle, '10').version!;
+    db.apply(id, 'delete-10', { kind: 'delete', input: { tweetId: '10' }, base });
+  } finally {
+    db.close();
+  }
+  await expect(rollback(dir, parent, report, 'none')).rejects.toThrow('INVENTORY_CHANGED');
+  const again = join(parent, 'again.json');
+  rollbackPlan(dir, again);
+  const updated = JSON.parse(readFileSync(again, 'utf8'));
+  plan.accounts = updated.accounts;
+  plan.images = updated.images;
+  writeFileSync(again, JSON.stringify(plan));
+  const result = await rollback(dir, parent, again, 'none');
+  expect(existsSync(result.snapshotPath)).toBe(true);
+  const backup = await inspectBackup(await openAsBlob(join(result.output, 'library.postshelf')));
+  expect(backup.refs.get(imageKey(media))).toBe(await sha256(image));
+  expect(backup.data.bookmarks.some(row => row.accountId === mapping[1].handle && row.tweetId === '10')).toBe(false);
+  expect(JSON.parse(readFileSync(join(result.output, 'bookmarks.json'), 'utf8'))).toEqual(backup.data);
+});
+
+it('登録の旧世代も列挙し、設定の不備と出力先の取り違えを退避前に拒否する', async () => {
+  const { dir, plan, report } = await rollbackFixture();
+  const auth = new DatabaseSync(join(dir, 'devices.sqlite'));
+  try {
+    auth.prepare('UPDATE devices SET realm=? WHERE state=?').run(JSON.stringify([plan.serverId, 'old']), 'revoked');
+  } finally {
+    auth.close();
+  }
+  const next = join(parent, 'old.json');
+  rollbackPlan(dir, next);
+  const rows = JSON.parse(readFileSync(next, 'utf8')).devices;
+  expect(rows).toContainEqual(expect.objectContaining({ epoch: 'old', checked: false }));
+  expect(() => rollbackPlan(dir, join(dir, 'bad.json'))).toThrow('OUTPUT_INSIDE_SERVER');
+  writeFileSync(report, JSON.stringify(plan));
+  await expect(rollback(dir, parent, report, 'none')).rejects.toThrow('UNCONFIRMED_DEVICES');
+  for (const row of plan.devices) if (row.state === 'revoked') row.epoch = 'old';
+  writeFileSync(report, JSON.stringify(plan));
+  await expect(rollback(dir, parent, report, { file: report })).rejects.toThrow('INVALID_SETTINGS_FILE');
+  expect(readdirSync(parent).some(name => name.startsWith('postshelf-backup-'))).toBe(false);
+});
+
+it('画像だけの追加で再確認を求め、衝突したキーには提示した実体の選択を必須にする', async () => {
+  const { dir, mapping, report, plan } = await rollbackFixture();
+  writeFileSync(report, JSON.stringify(plan));
+  const other = new Blob([image, new Uint8Array([0])]);
+  const path = join(parent, 'another.gif');
+  writeFileSync(path, new Uint8Array(await other.arrayBuffer()));
+  const hash = await sha256(other);
+  await indexImages(dir, { account: mapping[1].id, key: imageKey(media), file: path, hash });
+  const run = () => rollback(dir, parent, report, 'none');
+  await expect(run()).rejects.toThrow('INVENTORY_CHANGED');
+  const next = join(parent, 'new.json');
+  rollbackPlan(dir, next);
+  plan.images = JSON.parse(readFileSync(next, 'utf8')).images;
+  for (const selected of [null, '0'.repeat(64)]) {
+    plan.images.conflicts[0].selected = selected;
+    writeFileSync(report, JSON.stringify(plan));
+    await expect(run()).rejects.toThrow('IMAGE_CONFLICT');
+  }
+  plan.images.conflicts[0].selected = hash;
+  writeFileSync(report, JSON.stringify(plan));
+  const { output } = await run();
+  const archive = await inspectBackup(await openAsBlob(join(output, 'library.postshelf')));
+  expect(archive.refs.get(imageKey(media))).toBe(hash);
+});
+
+it('出力の公開に失敗しても退避は残し、途中の出力を片付ける', async () => {
+  const { dir, report, plan } = await rollbackFixture();
+  writeFileSync(report, JSON.stringify(plan));
+  const rename = vi.mocked(renameSync);
+  const original = rename.getMockImplementation()!;
+  rename.mockImplementationOnce(original).mockImplementationOnce(() => { throw new Error('FAILED'); });
+  await expect(rollback(dir, parent, report, 'none')).rejects.toThrow('FAILED');
+  const files = readdirSync(parent);
+  expect(files.some(name => name.startsWith('postshelf-backup-'))).toBe(true);
+  expect(files.some(name => name.includes('rollback-'))).toBe(false);
+});
+
+it('移行原本があれば画像索引なしの切り戻しを拒否し、転送途中も判定を保留する', async () => {
+  const { dir } = await rollbackFixture();
+  const path = join(dir, 'images.sqlite');
+  const index = new DatabaseSync(path);
+  try {
+    index.exec('CREATE TABLE transfers(done INTEGER, expires INTEGER)');
+    index.prepare('INSERT INTO transfers VALUES(0,?)').run(Date.now() + 60000);
+  } finally {
+    index.close();
+  }
+  const next = join(parent, 'images.json');
+  expect(() => rollbackPlan(dir, next)).toThrow('TRANSFER_PENDING');
+  renameSync(path, join(parent, 'disabled.sqlite'));
+  expect(() => rollbackPlan(dir, next)).toThrow('IMAGE_INDEX_REQUIRED');
+});
+
+it('登録のない台帳では追加の確認が必要で、原本画像の索引漏れも退避前に止める', async () => {
+  const { dir } = await indexedFixture();
+  await indexImages(dir);
+  const db = new DatabaseSync(join(dir, 'library.sqlite'));
+  try {
+    new Devices(join(dir, 'devices.sqlite'), db).close();
+  } finally {
+    db.close();
+  }
+  const index = new DatabaseSync(join(dir, 'images.sqlite'));
+  try {
+    index.exec('DELETE FROM refs');
+  } finally {
+    index.close();
+  }
+  const report = join(parent, 'report.json');
+  rollbackPlan(dir, report);
+  const plan = JSON.parse(readFileSync(report, 'utf8'));
+  Object.assign(plan, { writesStopped: true, allProfilesChecked: true });
+  writeFileSync(report, JSON.stringify(plan));
+  const run = () => rollback(dir, parent, report, 'none');
+  await expect(run()).rejects.toThrow('UNCONFIRMED_DEVICES');
+  plan.noCurrentRegistrationsConfirmed = true;
+  writeFileSync(report, JSON.stringify(plan));
+  await expect(run()).rejects.toThrow('IMAGE_INDEX_INCOMPLETE');
+  expect(readdirSync(parent).some(name => name.startsWith('postshelf-backup-'))).toBe(false);
+});
+
+it('本人アイコンの所有者を旧版で特定できなければ退避前に止まる', async () => {
+  const { dir, mapping, plan } = await rollbackFixture();
+  const index = new DatabaseSync(join(dir, 'images.sqlite'));
+  try {
+    const unassigned = mapping.find(row => row.handle === 'unknown')!;
+    index.prepare('INSERT INTO profiles VALUES (?,?,?)').run(unassigned.id, imageKey(media), 'new');
+  } finally {
+    index.close();
+  }
+  const report = join(parent, 'profile.json');
+  rollbackPlan(dir, report);
+  plan.images = JSON.parse(readFileSync(report, 'utf8')).images;
+  writeFileSync(report, JSON.stringify(plan));
+  await expect(rollback(dir, parent, report, 'none')).rejects.toThrow('PROFILE_MISMATCH');
+  expect(readdirSync(parent).some(name => name.startsWith('postshelf-backup-'))).toBe(false);
 });

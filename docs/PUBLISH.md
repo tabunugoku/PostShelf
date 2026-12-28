@@ -20,6 +20,8 @@ CSP の緩和、Native Messaging の接続先変更、配布物の不足・余�
 
 1. Node.js 24 で `npm ci`、`npm ci --prefix mcp` の後、`npm run release:check` を実行する。
    内部で `npm run verify` を1回実行し、通常版の検査に加えて Server 候補版をビルド・検査する。
+   公開前に v2.2.2 タグのある環境で `node scripts/parity-reference.mjs --rollback` も必ず実行し、
+   旧版での復元・画像の再読込・仕分けキーの照合に失敗したら公開を止める。
    CI と正式版のリリースも同じ手順を使う。通常版の zip、MCP ホストの公開範囲は変えない。
 2. `reports/server-candidate/<版>/` に拡張と Server の ZIP、SHA256SUMS.txt を作る。
    これは非公開の動作確認用で、同じ版番号の公開済み ZIP を置き換えない。

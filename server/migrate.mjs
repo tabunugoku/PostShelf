@@ -1,9 +1,15 @@
-import { activate, exportGeneration, preview, stage } from './migration.ts';
+import { activate, exportGeneration, preview, rollback, rollbackPlan, stage } from './migration.ts';
 import { indexImages } from './images.ts';
 
 async function run() {
   const [action, path, value, confirm, ...extra] = process.argv.slice(2);
   if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('NODE_24_REQUIRED');
+  if (action === 'rollback-plan' && path && value && confirm === undefined) return rollbackPlan(path, value);
+  if (action === 'rollback' && path && value && confirm && extra.length === 2) {
+    const [flag, option] = extra;
+    if (flag === '--settings' && ['none', 'source'].includes(option)) return rollback(path, value, confirm, option);
+    if (flag === '--settings-file' && option) return rollback(path, value, confirm, { file: option });
+  }
   if (action === 'images' && path && value === '--confirm' && !confirm && !extra.length) {
     return indexImages(path);
   }

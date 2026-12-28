@@ -150,7 +150,7 @@ export function protectImages(root: string, mode: 'backup' | 'collect') {
 }
 
 async function snapshot(
-  input: string, stage: string, includeImages: boolean, migrating: boolean, hold: { guard?: DatabaseSync },
+  input: string, stage: string, includeImages: boolean, alreadyLocked: boolean, hold: { guard?: DatabaseSync },
 ) {
   if (!lstatSync(input).isFile()) throw new Error('INVALID_SOURCE');
   const source = new DatabaseSync(input, { readOnly: true });
@@ -162,8 +162,8 @@ async function snapshot(
       return;
     }
     // 画像 API も library.sqlite の書き込みロックを先に取る。バックアップ自体は別接続で行う。
-    // 移行時は移行元で既に BEGIN IMMEDIATE を取得している。
-    const lock = migrating ? undefined : new DatabaseSync(input);
+    // 移行・切り戻し時は元の DB で既に BEGIN IMMEDIATE を取得している。
+    const lock = alreadyLocked ? undefined : new DatabaseSync(input);
     try {
       lock?.exec('PRAGMA busy_timeout = 3000; PRAGMA trusted_schema = OFF; BEGIN IMMEDIATE');
       await backup(source, stage);
@@ -214,11 +214,25 @@ export function restoreEdited(source: string, parent: string, transform: Transfo
   return copySnapshot('restore', source, parent, false, undefined, undefined, transform);
 }
 
+/** 切り戻しの照合から出力まで、投稿と画像の変更を同じロックで防ぐ。 */
+export async function withFrozenLibrary<T>(
+  file: string, parent: string, work: (db: DatabaseSync, save: () => Promise<string>) => Promise<T>,
+) {
+  if (!lstatSync(file).isFile()) throw new Error('INVALID_SOURCE');
+  const db = new DatabaseSync(file);
+  try {
+    db.exec('PRAGMA trusted_schema = OFF; BEGIN IMMEDIATE');
+    return await work(db, () => copySnapshot('backup', file, parent, true));
+  } finally {
+    db.close();
+  }
+}
+
 async function copySnapshot(
   mode: 'backup' | 'backup-db' | 'restore',
   source: string,
   parent: string,
-  migrating: boolean,
+  alreadyLocked: boolean,
   report?: { images: number; missing: number | null },
   hooks?: { started(dir: string): void; inspect(db: DatabaseSync): void },
   transform?: Transform,
@@ -233,7 +247,7 @@ async function copySnapshot(
   const hold: { guard?: DatabaseSync } = {};
   try {
     hooks?.started(dir);
-    const catalog = mode === 'restore' ? undefined : await snapshot(input, stage, mode === 'backup', migrating, hold);
+    const catalog = mode === 'restore' ? undefined : await snapshot(input, stage, mode === 'backup', alreadyLocked, hold);
     const expected = mode === 'restore' ? await copyForRestore(input, stage) : undefined;
     chmodSync(stage, 0o600);
 

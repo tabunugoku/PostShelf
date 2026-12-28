@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   constants, createReadStream, createWriteStream, linkSync, lstatSync, mkdtempSync, openAsBlob, readFileSync,
-  realpathSync, rmSync, statfsSync, unlinkSync, writeFileSync,
+  realpathSync, renameSync, rmSync, statfsSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -15,7 +15,8 @@ import { portableSettings } from '../src/shared/settings';
 import { ARCHIVE_ID, RECENT_ID } from '../src/shared/query';
 import { preferencesFormat } from './preferences';
 import { accountIdOf, ALL_FOLDER_ID, INBOX_ID, UNKNOWN_ACCOUNT_ID } from '../src/shared/libraryModels';
-import { verifyDatabase } from './src/recovery';
+import { captureCatalog, selectLive, type Catalog } from './src/imageRecovery';
+import { withFrozenLibrary, verifyDatabase } from './src/recovery';
 import { SCHEMA } from './src/schema.mjs';
 import { libraryProof } from './proof';
 import { transaction } from './src/transaction.mjs';
@@ -238,9 +239,7 @@ async function seal(dir: string) {
 
 /** 画像を含む原本を世代ごとに保管する。承認前はサーバーから開けない。 */
 export async function stage(file: string, parent: string) {
-  const root = lstatSync(parent);
-  check(root.isDirectory() && (!process.getuid || (root.uid === process.getuid() && !(root.mode & 0o022))),
-    'PRIVATE_DIRECTORY_REQUIRED');
+  privateDirectory(parent);
   const bytes = regular(file);
   capacity(parent, bytes);
 
@@ -394,17 +393,23 @@ export async function exportGeneration(
   const { data, backup } = await readGeneration(dir, mode);
   if (mode === 'export-db') {
     // 自分で出力したファイルを次回の移行原本と取り違えない。別名で参照した親も照合する。
-    const path = relative(realpathSync(dir), realpathSync(dirname(output)));
-    check(isAbsolute(path) || path === '..' || path.startsWith('..' + sep), 'OUTPUT_INSIDE_SERVER');
+    outsideServer(dir, dirname(output));
   }
+  const selected = selectPreferences(choice ?? (backup?.prefs ? 'source' : 'none'), backup?.prefs);
+  return writeGeneration(output, data, selected, backup);
+}
+
+async function writeGeneration(
+  output: string, data: ExportData, selected: ReturnType<typeof selectPreferences>,
+  backup?: Pick<Awaited<ReturnType<typeof inspect>>, 'refs' | 'blobs'>,
+) {
   const verifiedCounts = counts(data);
   data.exportedAt = Date.now();
   const posts = json(data);
-  const selected = selectPreferences(choice ?? (backup?.prefs ? 'source' : 'none'), backup?.prefs);
   const prefs = selected.prefs && currentFolders(selected.prefs, data);
   const original = selected.prefs;
   const removedFolderReferences = original && prefs
-    ? Number(original.lastFolderId !== prefs.lastFolderId) +
+    ? Number(original.lastFolderId !== undefined && original.lastFolderId !== prefs.lastFolderId) +
       (original.folderTreeCollapsed?.length ?? 0) - prefs.folderTreeCollapsed.length +
       (original.triageKeyFolders ?? []).filter((id, index) => id && !prefs.triageKeyFolders[index]).length
     : 0;
@@ -446,4 +451,180 @@ export async function exportGeneration(
     await file.close();
     rmSync(temp, { force: true });
   }
+}
+
+function privateDirectory(parent: string) {
+  const root = lstatSync(parent);
+  check(root.isDirectory() && (!process.getuid || (root.uid === process.getuid() && !(root.mode & 0o022))),
+    'PRIVATE_DIRECTORY_REQUIRED');
+}
+
+function imageInventory(dir: string, db: DatabaseSync, catalog?: Catalog) {
+  if (!catalog) return null;
+  const index = new DatabaseSync(join(dir, 'images.sqlite'), { readOnly: true });
+  try {
+    if (index.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='transfers'").get()) {
+      check(!index.prepare('SELECT 1 FROM transfers WHERE done=0 AND expires>?').get(Date.now()), 'TRANSFER_PENDING');
+    }
+  } finally {
+    index.close();
+  }
+  return imageSummary(db, catalog);
+}
+
+function imageSummary(db: DatabaseSync, catalog: Catalog) {
+  const counts = selectLive(db, catalog);
+  const byKey = new Map<string, { account: string; hash: string }[]>();
+  for (const { key, account, hash } of catalog.links) {
+    const rows = byKey.get(key) ?? [];
+    rows.push({ account, hash });
+    byKey.set(key, rows);
+  }
+  const conflicts = [...byKey].filter(([, rows]) => rows.some(row => row.hash !== rows[0].hash))
+    .map(([key, options]) => ({ key, options, selected: null as string | null }));
+  // 旧索引から読むときに仮発行するプロフィールの世代は照合に使わない。
+  const profiles = catalog.profiles.map(row => [row.account, row.key]);
+  const proof = createHash('sha256').update(JSON.stringify([profiles, catalog.links])).digest('hex');
+  return { ...counts, proof, conflicts };
+}
+
+function inventory(
+  dir: string, db: DatabaseSync, devices: DatabaseSync, confirmed: boolean, catalog?: Catalog,
+) {
+  const { server_id: serverId, epoch } = db.prepare('SELECT server_id,epoch FROM metadata').get()!;
+  const accounts = db.prepare(`
+    SELECT id,handle,coalesce(max(seq),0) AS cursor FROM accounts
+    LEFT JOIN account_links ON id=account_links.account LEFT JOIN changes ON id=changes.account
+    GROUP BY id ORDER BY id`).all().map(row => ({ ...row }));
+  const rows = devices.prepare(`
+    SELECT id,name,account,state,json_extract(realm,'$[1]') AS epoch FROM devices
+    WHERE json_extract(realm,'$[0]')=? AND role='browser' ORDER BY id
+  `).all(serverId);
+  return {
+    serverId, epoch, accounts, images: imageInventory(dir, db, catalog),
+    writesStopped: confirmed, allProfilesChecked: confirmed,
+    ...(rows.some(row => row.epoch === epoch) ? {} : { noCurrentRegistrationsConfirmed: confirmed }),
+    devices: rows.map(row => ({
+      ...row, checked: confirmed, pending: confirmed ? 0 : null, conflicts: confirmed ? 0 : null,
+    })),
+  };
+}
+
+/** 端末でしか分からない件数は未記入にする。解除済みの登録も省かない。 */
+export function rollbackPlan(dir: string, file: string) {
+  outsideServer(dir, dirname(file));
+  privateDirectory(dirname(file));
+  const library = join(dir, active);
+  const auth = join(dir, 'devices.sqlite');
+  regular(library);
+  regular(auth);
+  const db = new DatabaseSync(library);
+  try {
+    db.exec('PRAGMA trusted_schema = OFF; BEGIN IMMEDIATE');
+    const devices = new DatabaseSync(auth);
+    try {
+      devices.exec('PRAGMA trusted_schema = OFF; BEGIN IMMEDIATE');
+      const plan = inventory(dir, db, devices, false, captureCatalog(dir));
+      writeFileSync(file, JSON.stringify(plan, null, 2), { flag: 'wx', mode: 0o600 });
+      return { registrations: plan.devices.length };
+    } finally {
+      devices.close();
+    }
+  } finally {
+    db.close();
+  }
+}
+
+function outsideServer(dir: string, parent: string) {
+  const path = relative(realpathSync(dir), realpathSync(parent));
+  check(isAbsolute(path) || path === '..' || path.startsWith('..' + sep), 'OUTPUT_INSIDE_SERVER');
+}
+
+function liveReferences(db: DatabaseSync, data: ExportData, choices: Map<string, string>, catalog?: Catalog) {
+  const refs = new Map<string, string>();
+  if (catalog) {
+    const handles = new Map(db.prepare('SELECT account,handle FROM account_links').all()
+      .map(row => [row.account, row.handle]));
+    for (const { account, key } of catalog.profiles) {
+      const profile = data.accounts.find(row => row.id === handles.get(account));
+      check(profile, 'PROFILE_MISMATCH');
+      profile.avatar = key;
+    }
+    for (const { key, hash } of catalog.links) {
+      // 旧版の画像キーにはアカウントの区別がない。
+      if (choices.has(key) && choices.get(key) !== hash) continue;
+      refs.set(key, hash);
+    }
+    check(referencedImages(data, refs).size === refs.size, 'IMAGE_REFERENCE_MISMATCH');
+  }
+  return refs;
+}
+
+async function savedImages(
+  root: string, db: DatabaseSync, expected: ReturnType<typeof imageInventory>, refs: Map<string, string>,
+) {
+  const blobs = new Map<string, Blob>();
+  const path = join(root, 'images.json');
+  check(Boolean(lstatSync(path, { throwIfNoEntry: false })) === !!expected, 'IMAGE_INDEX_REQUIRED');
+  if (expected) {
+    const catalog: Catalog = JSON.parse(readFileSync(path, 'utf8'));
+    check(isDeepStrictEqual(imageSummary(db, catalog), expected), 'INVENTORY_CHANGED');
+    for (const hash of new Set(refs.values())) blobs.set(hash, await openAsBlob(join(root, 'images', hash)));
+  }
+  return { refs, blobs };
+}
+
+/** 全登録の申告を再照合し、同世代の退避から旧版用のファイルを一組だけ公開する。 */
+export async function rollback(dir: string, parent: string, report: string, choice: Selection) {
+  privateDirectory(parent);
+  outsideServer(dir, parent);
+  regular(report);
+  const submitted = JSON.parse(readFileSync(report, 'utf8').replace(/^\uFEFF/, ''));
+  const auth = join(dir, 'devices.sqlite');
+  regular(auth);
+  return withFrozenLibrary(join(dir, active), parent, async (db, save) => {
+    const devices = new DatabaseSync(auth);
+    try {
+      devices.exec('PRAGMA trusted_schema = OFF; BEGIN IMMEDIATE');
+      const catalog = captureCatalog(dir);
+      const expected = inventory(dir, db, devices, true, catalog);
+      check(submitted?.serverId === expected.serverId && submitted.epoch === expected.epoch &&
+        isDeepStrictEqual(submitted.accounts, expected.accounts) && submitted.images?.proof === expected.images?.proof,
+        'INVENTORY_CHANGED');
+      const choices = new Map<string, string>();
+      for (const [i, row] of (expected.images?.conflicts ?? []).entries()) {
+        const selected = submitted.images?.conflicts?.[i]?.selected;
+        check(row.options.some(option => option.hash === selected), 'IMAGE_CONFLICT');
+        choices.set(row.key, selected);
+        submitted.images.conflicts[i].selected = null;
+      }
+      check(isDeepStrictEqual(submitted, expected), 'UNCONFIRMED_DEVICES');
+      const mode = lstatSync(join(dir, source), { throwIfNoEntry: false }) ? 'export' : 'export-db';
+      const { data, backup } = await readGeneration(dir, mode);
+      const selected = selectPreferences(choice, backup?.prefs);
+      const refs = liveReferences(db, data, choices, catalog);
+      if (backup) {
+        for (const key of referencedImages(data, backup.refs).keys()) {
+          check(refs.has(key), 'IMAGE_INDEX_INCOMPLETE');
+        }
+      }
+      const snapshotPath = await save();
+      const images = await savedImages(dirname(snapshotPath), db, expected.images, refs);
+      const temp = mkdtempSync(join(resolve(parent), '.rollback-'));
+      const output = join(resolve(parent), 'rollback-' + randomUUID());
+      try {
+        const result = await writeGeneration(join(temp, 'library.postshelf'), data, selected, images);
+        const posts = join(temp, 'bookmarks.json');
+        writeFileSync(posts, JSON.stringify(data), { mode: 0o600, flag: 'wx', flush: true });
+        check(isDeepStrictEqual(JSON.parse(readFileSync(posts, 'utf8')), data), 'READBACK_MISMATCH');
+        renameSync(temp, output);
+        return { snapshotPath, output, ...result };
+      } catch (error) {
+        rmSync(temp, { recursive: true, force: true });
+        throw error;
+      }
+    } finally {
+      devices.close();
+    }
+  });
 }
