@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { service } from '../server/src/service.mjs';
+import { matchesRuntime, service } from '../server/src/service.mjs';
 
 const mock = vi.hoisted(() => ({
   os: 'linux',
@@ -99,7 +99,10 @@ it('launchd の引数は XML で個別に渡し、状態名だけを返す', asy
   await service('install', data);
   const [, [action, domain, path]] = mock.launch.mock.calls[0];
   expect([action, domain]).toEqual(['bootstrap', 'gui/501']);
-  expect(readFileSync(path, 'utf8')).toContain('sample &amp; $(echo)');
+  const plist = readFileSync(path, 'utf8');
+  expect(plist).toContain('sample &amp; $(echo)');
+  expect(plist).toContain('<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>');
+  expect(plist).toContain('<key>ThrottleInterval</key><integer>30</integer>');
   expect(await service('status', data)).toBe('running');
   await service('stop', data);
   expect(mock.launch.mock.calls.at(-1)?.[1][0]).toBe('bootout');
@@ -111,11 +114,14 @@ it('Windows は固定スクリプトで本人のログオン時に限定し、�
   const [, args, options] = mock.launch.mock.calls[0];
   const script = args.at(-1);
   expect(script).toContain('Stop timeout');
+  expect(script).toContain('RestartCount = 3');
+  expect(script).toContain('RestartInterval = [TimeSpan]::FromMinutes(1)');
+  expect(script).toContain("MultipleInstances = 'IgnoreNew'");
   expect(script).toContain('-RunLevel Limited');
   expect(script).toContain('-AtLogOn -User $sid');
   expect(script).not.toContain('-Force');
   expect(script).not.toContain(data);
-  expect(options.env.PSHELF_ARGS).toBe('"' + join(data, 'runtime', 'server', 'cli.mjs') + '" serve "' + data + '"');
+  expect(options.env.PSHELF_ARGS).toBe('"' + join(data, 'runtime', 'server', 'cli.mjs') + '" supervise "' + data + '"');
   expect(options.shell).toBe(false);
 });
 
@@ -139,4 +145,33 @@ it('停止に失敗した場合は再試行用の定義と実体を残す', asyn
   await expect(service('uninstall', data)).rejects.toThrow('SERVICE_COMMAND_FAILED');
   expect(existsSync(unit)).toBe(true);
   expect(existsSync(join(data, 'runtime', 'service.json'))).toBe(true);
+});
+
+it('旧版の launchd 登録は旧定義と照合して解除する', async () => {
+  mock.os = 'darwin';
+  await service('install', data);
+  const path = mock.launch.mock.calls[0][1][2];
+  const marker = join(data, 'runtime', 'service.json');
+  const record = JSON.parse(readFileSync(marker, 'utf8'));
+  delete record.restart;
+  writeFileSync(marker, JSON.stringify(record));
+  await expect(service('uninstall', data)).rejects.toThrow('SERVICE_DEFINITION_CHANGED');
+  const old = readFileSync(path, 'utf8').split('\n').filter(line => !/KeepAlive|ThrottleInterval/.test(line));
+  writeFileSync(path, old.join('\n'));
+  await service('uninstall', data);
+  expect(existsSync(path)).toBe(false);
+});
+
+it('旧 Windows タスクは serve のまま解除し、常駐コードの更新漏れを検出する', async () => {
+  mock.os = 'win32';
+  await service('install', data);
+  const marker = join(data, 'runtime', 'service.json');
+  const record = JSON.parse(readFileSync(marker, 'utf8'));
+  delete record.restart;
+  writeFileSync(marker, JSON.stringify(record));
+  expect(matchesRuntime(data)).toBe(true);
+  writeFileSync(join(data, 'runtime', 'server', 'cli.mjs'), 'old');
+  expect(matchesRuntime(data)).toBe(false);
+  await service('uninstall', data);
+  expect(mock.launch.mock.calls.at(-1)?.[2].env.PSHELF_ARGS).toContain('" serve "');
 });

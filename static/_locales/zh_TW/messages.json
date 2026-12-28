@@ -1997,5 +1997,8 @@
   },
   "serverExportPreferences": {
     "message": "匯出此裝置的目前設定（僅限可移轉的設定）"
+  },
+  "serverOperationsGuide": {
+    "message": "在伺服器電腦上執行以下指令，查看連線、撤銷註冊、重新註冊、診斷、更新和移除的說明（日文和英文）。"
   }
 }

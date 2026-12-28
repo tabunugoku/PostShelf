@@ -4,7 +4,10 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { withCleanup } from './cleanup.mjs';
+
+const supervised = !!process.channel;
 
 function defaultDirectory() {
   const home = homedir();
@@ -37,9 +40,80 @@ function daily(dir) {
   return setInterval(tick, 3600000).unref();
 }
 
+// Windows のタスクは終了コード 1 でも完了扱いになることがある。短時間の失敗は 3 回まで再試行する。
+async function supervise(dir) {
+  let failures = 0;
+  for (;;) {
+    const started = Date.now();
+    const child = spawn(process.execPath, [process.argv[1], 'serve', dir], {
+      windowsHide: true,
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    });
+    const [code] = await once(child, 'exit');
+    if (code === 0) return;
+    if (Date.now() - started >= 300000) failures = 0;
+    failures++;
+    if (failures > 3) throw new Error('RESTART_LIMIT');
+    await delay(10000);
+  }
+}
+
+// 診断は失敗の理由も固定した分類で返す。OS の応答やファイル内の文字列をそのまま表示しない。
+async function diagnose(dir) {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { BETA_VERSION } = await import('./src/version.mjs');
+  const { VERSION } = await import('./src/schema.mjs');
+  const { destination } = await import('./src/destination.mjs');
+  const { verifyDatabase } = await import('./src/recovery.ts');
+  const { service, matchesRuntime } = await import('./src/service.mjs');
+  const { backupWarning } = await import('./src/libraryApi.ts');
+  const file = join(dir, 'library.sqlite');
+  const result = {
+    version: BETA_VERSION, node: process.versions.node, platform: process.platform,
+    runtimeMatches: matchesRuntime(dir),
+    configuration: 'invalid', database: 'unavailable', service: 'unknown', backupWarning: backupWarning(file),
+  };
+  try {
+    const config = join(dir, 'server.json');
+    check(lstatSync(config).isFile());
+    const { port, proxy } = JSON.parse(readFileSync(config, 'utf8'));
+    destination(port, proxy);
+    result.configuration = proxy ? 'serve' : 'local';
+  } catch {
+    // 設定が壊れていても他の項目は調べる。
+  }
+  try {
+    check(lstatSync(file).isFile());
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      db.exec('PRAGMA trusted_schema = OFF; BEGIN');
+      result.database = verifyDatabase(db) === VERSION ? 'ok' : 'migration-required';
+    } finally {
+      db.close();
+    }
+  } catch {
+    // ロック競合でも本文やエラーの詳細は返さない。
+  }
+  try {
+    const state = (await service('status', dir)).toLowerCase();
+    if (['running', 'active'].includes(state)) result.service = 'running';
+    if (['ready', 'stopped', 'inactive', 'not running'].includes(state)) result.service = 'stopped';
+    if (['failed', 'disabled', 'not-installed'].includes(state)) result.service = state;
+  } catch {
+    // 常駐登録を照合できない場合は unknown を保つ。
+  }
+  console.log(JSON.stringify(result));
+}
+
 async function main() {
   if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('NODE_24_REQUIRED');
   const [action, directory = '-', ...args] = process.argv.slice(2);
+  if (action === 'help') {
+    check(['ja', 'en', '-'].includes(directory) && !args.length);
+    const lang = directory === '-' ? 'ja' : directory;
+    console.log(readFileSync(new URL('../docs/SERVER_OPERATIONS.' + lang + '.md', import.meta.url), 'utf8'));
+    return;
+  }
   const dir = directory === '-' ? defaultDirectory() : directory;
   check(isAbsolute(dir));
   const config = join(dir, 'server.json');
@@ -57,6 +131,14 @@ async function main() {
   const stat = lstatSync(dir);
   if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077)))) {
     throw new Error('PRIVATE_DIRECTORY_REQUIRED');
+  }
+  if (action === 'supervise') {
+    check(process.platform === 'win32' && !args.length);
+    return supervise(dir);
+  }
+  if (action === 'diagnose') {
+    check(!args.length);
+    return diagnose(dir);
   }
   if (['start', 'stop', 'status', 'uninstall'].includes(action)) {
     check(args.length === 0);
@@ -119,12 +201,23 @@ async function main() {
           server.close();
           server.closeAllConnections();
         };
+        // タスクの停止で監視側だけが終了しても、子を残さない。
+        if (supervised) process.once('disconnect', stop);
         process.once('SIGINT', stop);
         process.once('SIGTERM', stop);
-        console.log('READY', endpoint);
-        const timer = daily(dir);
-        await once(server, 'close');
-        clearInterval(timer);
+        let timer;
+        try {
+          console.log('READY', endpoint);
+          timer = daily(dir);
+          const closed = once(server, 'close');
+          if (supervised && !process.connected) stop();
+          await closed;
+        } finally {
+          clearInterval(timer);
+          process.off('disconnect', stop);
+          if (supervised && process.connected) process.disconnect();
+          if (server.listening) stop();
+        }
       } else if (action === 'mcp-token' || action === 'mcp-reissue') {
         const replace = action === 'mcp-reissue' ? args.shift() : undefined;
         const [name, account, scopes, days, confirm] = args;
@@ -153,6 +246,7 @@ async function main() {
 try {
   await main();
 } catch (error) {
-  console.error(/^[A-Z0-9_]+$/.test(error.message) ? error.message : error.code ?? 'SERVER_FAILED');
+  const reason = /^[A-Z0-9_]+$/.test(error.message) ? error.message : error.code ?? 'SERVER_FAILED';
+  console.error(process.argv[2] === 'diagnose' ? 'DIAGNOSTICS_UNAVAILABLE' : reason);
   process.exitCode = 1;
 }

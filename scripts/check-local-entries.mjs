@@ -11,7 +11,7 @@ const base = 'chrome-extension://' + 'a'.repeat(32) + '/';
 
 const previous = JSON.parse(readFileSync('test/fixtures/parity-update.json', 'utf8')).local;
 
-async function check(page, serverMode, existing = false) {
+async function check(page, serverMode, existing = false, failSettings = false) {
   const overlay = page === 'overlay.html';
   const content = page === 'content';
   const html = content ? '<main></main>' : read(page.split(/[?#]/)[0]);
@@ -37,8 +37,13 @@ async function check(page, serverMode, existing = false) {
     let listening = false;
     const data = existing ? structuredClone(previous) : {};
     if (serverMode) data.serverMode = serverMode;
+    let rejected = false;
     const storage = {
       get: async key => {
+        if (failSettings && Array.isArray(key) && key.includes('settings')) {
+          rejected = true;
+          throw new Error('SETTINGS_UNAVAILABLE');
+        }
         if (key == null) return structuredClone(data);
         const keys = typeof key === 'string' ? [key] : Array.isArray(key) ? key : Object.keys(key);
         return Object.fromEntries(keys.filter(k => k in data).map(k => [k, structuredClone(data[k])]));
@@ -118,6 +123,8 @@ async function check(page, serverMode, existing = false) {
     }
     if (page === 'settings.html?registration') {
       assert.ok(doc.querySelector('.pair'));
+      assert.equal(rejected, failSettings);
+      assert.ok(doc.body.textContent.includes(messages.serverOperationsGuide.message));
       if (serverMode === 'pending') assert.ok(doc.querySelector('input[name=code]'));
       else assert.ok(doc.body.textContent.includes(messages.serverFreeze.message));
     }
@@ -139,6 +146,7 @@ async function check(page, serverMode, existing = false) {
   }
 }
 
+await check('settings.html?registration', 'pending', false, true);
 const surfaces = ['popup.html', 'sidepanel.html', 'overlay.html', 'content'];
 for (const page of [...surfaces, 'manager.html', 'manager.html#settings', 'settings.html#device',
   'settings.html?registration']) {

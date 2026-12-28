@@ -1997,5 +1997,8 @@
   },
   "serverExportPreferences": {
     "message": "Exportar la configuración actual de este dispositivo (solo ajustes transferibles)"
+  },
+  "serverOperationsGuide": {
+    "message": "Ejecuta el siguiente comando en el equipo del servidor para consultar las instrucciones de conexión, revocación y renovación del registro, diagnóstico, actualización y desinstalación (en japonés e inglés)."
   }
 }

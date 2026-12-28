@@ -1997,5 +1997,8 @@
   },
   "serverExportPreferences": {
     "message": "この端末の現在の設定を書き出す（移行できる項目のみ）"
+  },
+  "serverOperationsGuide": {
+    "message": "接続、登録の失効・再登録、診断、更新、撤去の手順は、サーバーの PC で次のコマンドを実行して確認できます（日本語・英語）。"
   }
 }

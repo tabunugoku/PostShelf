@@ -1,4 +1,5 @@
 import { render } from 'preact';
+import { OperationsGuide } from './OperationsGuide';
 import { useEffect, useState } from 'preact/hooks';
 import { clearStorageError, reportStorageError, useStorageError } from '../../src/manager/errorBus';
 import { capturePreferences } from '../preferences';
@@ -162,6 +163,7 @@ function Options({ local }: { local: boolean }) {
         <a href="settings.html?registration">{t('serverEndpoint')} · {t('settings')}</a>
         <a href="manager.html">{t('openManager')}</a>
       </div>
+      <OperationsGuide />
       {page && <p>@{page.handle} · {page.scopes?.join(', ')}</p>}
       {error && <p role="alert">{error}</p>}
       {page?.backupWarning && <p role="alert">{t('serverBackupWarning')}</p>}

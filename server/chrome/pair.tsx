@@ -1,6 +1,8 @@
 import { render } from 'preact';
+import { OperationsGuide } from './OperationsGuide';
 import { useEffect, useState } from 'preact/hooks';
-import { t } from '../../src/shared/strings';
+import { applyLanguage, setDocumentLang, t } from '../../src/shared/strings';
+import { getSettings } from '../../src/shared/settings';
 import { Compare, Prepare } from './switch';
 import {
   beta, mode, current, disconnect, defaultEndpoint, normalizeEndpoint, pair, registrationOptions,
@@ -87,6 +89,7 @@ function Pair() {
   return <main class="pair">
     <h1>PostShelf Server</h1>
     <code>{location.origin}</code>
+    {beta && <OperationsGuide />}
     <output>{submitError}</output>
     {beta && !active && target === 'pending' ? <label>
       {t('serverEndpoint')}
@@ -189,4 +192,14 @@ function Pair() {
   </main>;
 }
 
-render(<Pair />, document.body);
+async function mount() {
+  if (beta) {
+    // 端末設定が読めなくても登録の再開とキャンセルは表示する。
+    const language = await getSettings().then(settings => settings.language, () => 'auto' as const);
+    await applyLanguage(language);
+    setDocumentLang();
+  }
+  render(<Pair />, document.body);
+}
+
+void mount();

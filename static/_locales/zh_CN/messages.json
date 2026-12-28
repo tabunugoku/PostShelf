@@ -1997,5 +1997,8 @@
   },
   "serverExportPreferences": {
     "message": "导出此设备的当前设置（仅限可迁移的设置）"
+  },
+  "serverOperationsGuide": {
+    "message": "在服务器电脑上运行以下命令，查看连接、撤销注册、重新注册、诊断、更新和卸载的说明（日语和英语）。"
   }
 }

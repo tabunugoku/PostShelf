@@ -1997,5 +1997,8 @@
   },
   "serverExportPreferences": {
     "message": "Exporter les paramètres actuels de cet appareil (paramètres transférables uniquement)"
+  },
+  "serverOperationsGuide": {
+    "message": "Sur l’ordinateur du serveur, exécutez la commande suivante pour consulter les instructions de connexion, de révocation et de renouvellement des inscriptions, de diagnostic, de mise à jour et de désinstallation (en japonais et en anglais)."
   }
 }

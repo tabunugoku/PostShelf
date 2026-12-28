@@ -332,8 +332,8 @@ export function libraryRequest(
   });
 }
 
-// ブラウザには退避先のパスや障害の詳細を渡さない。
-function backupWarning(file: string) {
+/** ブラウザと診断には退避先のパスや障害の詳細を渡さない。 */
+export function backupWarning(file: string) {
   try {
     const path = join(dirname(file), 'backup.json');
     const status = JSON.parse(readFileSync(path, 'utf8'));

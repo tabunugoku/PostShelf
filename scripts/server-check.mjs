@@ -14,6 +14,7 @@ import {
 
 const server = [
   'LICENSE', 'THIRD_PARTY_NOTICES.md', 'reports/migrate.mjs',
+  'docs/SERVER_OPERATIONS.ja.md', 'docs/SERVER_OPERATIONS.en.md',
   'server/cli.mjs', 'server/db.mjs', 'server/cleanup.mjs',
   ...['accounts.ts', 'destination.mjs', 'devices.ts', 'libraryApi.ts', 'listener.ts', 'mcp.ts',
     'accountData.ts', 'imageApi.ts', 'imageSchema.ts', 'imageRecovery.ts', 'maintenance.ts', 'recovery.ts', 'schema.mjs', 'service.mjs', 'sqlite.ts',
@@ -103,6 +104,14 @@ export function smokeServer(entries) {
     const data = join(cwd, 'data');
     execFileSync(process.execPath, ['server/cli.mjs', 'init', data], { cwd });
     execFileSync(process.execPath, ['server/cli.mjs', 'devices', data], { cwd });
+    for (const lang of ['ja', 'en']) {
+      const help = execFileSync(process.execPath, ['server/cli.mjs', 'help', lang], { cwd, encoding: 'utf8' });
+      for (const action of ['issue', 'revoke', 'diagnose', 'restore', 'uninstall']) {
+        if (!help.includes(action)) throw new Error('INCOMPLETE_OPERATIONS_GUIDE');
+      }
+    }
+    const report = execFileSync(process.execPath, ['server/cli.mjs', 'diagnose', data], { cwd, encoding: 'utf8' });
+    if (JSON.parse(report).database !== 'ok') throw new Error('INVALID_DIAGNOSIS');
     const db = join(data, 'library.sqlite');
     for (const name of ['backups', 'restored', 'preview']) mkdirSync(join(cwd, name), { mode: 0o700 });
     const snapshot = execFileSync(process.execPath, ['server/db.mjs', 'backup', db, join(cwd, 'backups')],

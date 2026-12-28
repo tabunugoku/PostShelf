@@ -3,6 +3,11 @@
 Node.js 24 以上を使う。架空データ専用。配布版 Chrome 拡張の保存先、権限、通信先は変更していない。
 この接続試験では端末登録と個別の権限判定までを扱う。beta.3 は[同期手順](SERVER_SYNC.md)を参照。旧試作の保存と分類の試験には [Phase 1D の手順](SERVER_CHROME.md) を使う。
 
+6F 対応版の拡張には [日本語](SERVER_OPERATIONS.ja.md) と [English](SERVER_OPERATIONS.en.md) の手順を使う。
+`node server/cli.mjs help ja` または `node server/cli.mjs help en` で同じ内容を表示する。
+`node server/cli.mjs diagnose DIR` はローカルの設定・DB・常駐状態と日次退避の警告だけを返す。
+下記の probe は旧試験専用。
+
 ## 初期化と手動起動
 
 リポジトリのルートで実行する。保存先を省略するか `-` にすると、次の個人用ディレクトリを使う。

@@ -1997,5 +1997,8 @@
   },
   "serverExportPreferences": {
     "message": "이 기기의 현재 설정 내보내기(이전 가능한 항목만)"
+  },
+  "serverOperationsGuide": {
+    "message": "서버 컴퓨터에서 다음 명령을 실행하면 연결, 등록 해지 및 재등록, 진단, 업데이트, 제거 방법을 확인할 수 있습니다(일본어 및 영어)."
   }
 }

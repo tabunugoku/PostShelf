@@ -1997,5 +1997,8 @@
   },
   "serverExportPreferences": {
     "message": "Export current settings from this device (transferable settings only)"
+  },
+  "serverOperationsGuide": {
+    "message": "On the server computer, run the following command for instructions on connecting, revoking and renewing registrations, diagnostics, updates, and removal (Japanese and English)."
   }
 }

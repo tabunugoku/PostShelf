@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, cpSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync,
+} from 'node:fs';
 import { homedir, platform, userInfo } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +14,22 @@ export const sharedLibraryFiles = [
   'library.ts', 'libraryAccess.ts', 'libraryModels.ts', 'libraryFill.ts', 'mcpSearch.ts', 'folderRules.ts',
   'segments.ts', 'media.ts', 'avatar.ts',
 ];
+
+// 配布版と候補版の版番号が同じでも、旧常駐コードを検出する。
+/** 実行用コピーを現在の CLI 一式と比較する。未導入なら null を返す。 */
+export function matchesRuntime(data) {
+  const runtime = join(data, 'runtime');
+  try {
+    const files = [
+      'server/cli.mjs', 'server/cleanup.mjs',
+      ...readdirSync(join(source, 'src')).map(name => join('server', 'src', name)),
+      ...sharedLibraryFiles.map(name => join('src', 'shared', name)),
+    ];
+    return files.every(file => readFileSync(join(source, '..', file)).equals(readFileSync(join(runtime, file))));
+  } catch {
+    return existsSync(join(runtime, 'service.json')) ? false : null;
+  }
+}
 
 function run(command, args, env = process.env, allowed = []) {
   const result = spawnSync(command, args, { shell: false, encoding: 'utf8', env, windowsHide: true });
@@ -70,7 +88,7 @@ function linux(action, name, argv) {
   return ctl('daemon-reload');
 }
 
-function mac(action, name, argv) {
+function mac(action, name, argv, restart) {
   const path = join(homedir(), 'Library', 'LaunchAgents', name + '.plist');
   const content = [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -79,6 +97,11 @@ function mac(action, name, argv) {
     '<key>ProgramArguments</key><array>',
     ...argv.map((arg) => '<string>' + xml(arg) + '</string>'),
     '</array><key>RunAtLoad</key><true/>',
+    // 従来の定義とはバイト単位で照合するため、旧登録の操作時には追加しない。
+    ...(restart ? [
+      '<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>',
+      '<key>ThrottleInterval</key><integer>30</integer>',
+    ] : []),
     '</dict></plist>',
     '',
   ].join('\n');
@@ -110,6 +133,9 @@ if ($env:PSHELF_ACTION -eq 'install') {
   $owner = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
   $options = @{
     ExecutionTimeLimit = [TimeSpan]::Zero
+    RestartCount = 3
+    RestartInterval = [TimeSpan]::FromMinutes(1)
+    MultipleInstances = 'IgnoreNew'
     AllowStartIfOnBatteries = $true
     DontStopIfGoingOnBatteries = $true
   }
@@ -141,14 +167,14 @@ switch ($env:PSHELF_ACTION) {
 }
 `;
 
-function windows(action, name, [node, cli, , data]) {
+function windows(action, name, [node, cli, , data], restart) {
   const shell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   return run(shell, ['-NoProfile', '-NonInteractive', '-Command', taskScript], {
     ...process.env,
     PSHELF_NAME: name,
     PSHELF_ACTION: action,
     PSHELF_NODE: node,
-    PSHELF_ARGS: '"' + cli + '" serve "' + data + '"',
+    PSHELF_ARGS: '"' + cli + (restart ? '" supervise "' : '" serve "') + data + '"',
   });
 }
 
@@ -165,7 +191,7 @@ export async function service(action, dataDir) {
   const marker = join(runtime, 'service.json');
   let record;
   if (action === 'install') {
-    record = { layout: 2, os, data, node: process.execPath, id: randomUUID() };
+    record = { layout: 2, restart: true, os, data, node: process.execPath, id: randomUUID() };
   } else {
     try {
       record = JSON.parse(readFileSync(marker, 'utf8'));
@@ -200,13 +226,19 @@ export async function service(action, dataDir) {
     for (const file of sharedLibraryFiles) {
       copyFileSync(join(source, '..', 'src', 'shared', file), join(shared, file));
     }
+    const docs = join(runtime, 'docs');
+    mkdirSync(docs, { mode: 0o700 });
+    for (const lang of ['ja', 'en']) {
+      const guide = 'SERVER_OPERATIONS.' + lang + '.md';
+      copyFileSync(join(source, '..', 'docs', guide), join(docs, guide));
+    }
     for (const file of ['cli.mjs', 'cleanup.mjs']) {
       copyFileSync(join(source, file), join(app, file));
     }
     cpSync(join(source, 'src'), join(app, 'src'), { recursive: true, dereference: true });
     writeFileSync(marker, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
   }
-  const result = manage(action, name, argv);
+  const result = manage(action, name, argv, record.restart === true);
   if (action === 'uninstall') {
     // 利用者が追加したファイルも消さず、次回の導入先を空ける。
     renameSync(runtime, join(data, 'runtime-' + record.id));
