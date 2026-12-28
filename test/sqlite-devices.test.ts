@@ -209,6 +209,49 @@ it('プロキシ設定時は指定した Host と HTTPS 転送が揃ったとき
   }
 });
 
+it('遠隔経路でも未登録と失効を拒否し、ローカル専用の待受には転送を許さない', async ({ onTestFinished }) => {
+  const remote = 'https://sample.example.ts.net';
+  const proxy = await listen(devices, 0, remote);
+  onTestFinished(async () => {
+    proxy.close();
+    await once(proxy, 'close');
+  });
+  const addr = proxy.address();
+  if (!addr || typeof addr === 'string') throw new Error('NO_PORT');
+  expect(addr.address).toBe('127.0.0.1');
+  const target = destination(addr.port);
+  const forwarded = (url: string, token: string) => new Promise<number | undefined>((resolve, reject) => {
+    const body = JSON.stringify({ account: 'a', scope: 'read' });
+    const req = request(url + '/v1/check', {
+      method: 'POST',
+      headers: {
+        Host: url === target ? new URL(remote).host : new URL(url).host,
+        'X-Forwarded-Proto': 'https',
+        Authorization: 'Bearer ' + token,
+        Origin: origin,
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body),
+      },
+    }, res => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+  expect(await forwarded(target, 'a'.repeat(43))).toBe(401);
+  const grant = devices.issue(name, 'browser', 'a', 'read', remote, origin, 1);
+  const reply = devices.request(true, grant.code, remote, origin, { name, endpoint: remote, account: 'a' });
+  if (!reply.body?.token) throw new Error('PAIR_FAILED');
+  const token = reply.body.token;
+  expect(await forwarded(target, token)).toBe(200);
+  devices.revoke(grant.id);
+  expect(await forwarded(target, token)).toBe(401);
+  const local = await (await pair(issue().code)).json();
+  expect((await check(local.token)).status).toBe(200);
+  expect(await forwarded(endpoint, local.token)).toBe(403);
+});
+
 it('任意の公開先や AI への管理権限を拒否する', () => {
   expect(() => destination(17323, 'https://example.invalid')).toThrow();
   expect(() => devices.issue(name, 'agent', 'a', 'read,delete', endpoint, '-', 1)).toThrow();
