@@ -15,9 +15,9 @@
     "release:check": "node scripts/release-check.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10",
+    "@biomejs/biome": "2.6.12",
     "@types/chrome": "^0.3.10",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "esbuild": "^0.28.2",
     "fake-indexeddb": "^6.2.9",
     "jsdom": "^26.0.0",
