@@ -28,7 +28,7 @@ export interface Settings {
   autoCollect: AutoCollectSettings;
   /**
    * 長いポストの全文を取得する (v24)。既定はオン。保存した時点で、たたまれたポストのページを裏のタブで開いて読む
-   * (間隔・上限あり。CLAUDE.md の「守ること」の例外)。オフのときは、たたまれた分だけを保存する。保存データに無くても、オンとして扱う
+   * (間隔・上限あり。AGENTS.md の「守ること」の例外)。オフのときは、たたまれた分だけを保存する。保存データに無くても、オンとして扱う
    */
   fullText: boolean;
   fullTextSpeed: 'slow' | 'standard';
@@ -46,7 +46,7 @@ export interface Settings {
   sidebarWidth?: number;
   /** x.com の保存ポップオーバーの「最近使った」フォルダ (v28)。最大 RECENT_FOLDERS 件、新しい順。無い・不正な値は空として扱う */
   recentFolderIds?: string[];
-  /** 新しいバージョンを確かめる (v73)。既定はオフ。オンのときだけ GitHub の決まった URL を読む (CLAUDE.md の「守ること」の例外) */
+  /** 新しいバージョンを確かめる (v73)。既定はオフ。オンのときだけ GitHub の決まった URL を読む (AGENTS.md の「守ること」の例外) */
   updateCheck: boolean;
   /** AI エージェント連携 (MCP、v86)。既定はオフ。オンにすると、任意の権限 nativeMessaging を求めて、ホストを起動する */
   mcpBridge: boolean;

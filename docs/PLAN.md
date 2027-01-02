@@ -100,7 +100,7 @@ X のブックマークフォルダは Premium 限定で、名前/アイコン/�
 
 ## マイルストーン
 M1 骨組み + フォルダ CRUD / M2 content script / M3 manager / M4 取り込み + エクスポート / M5 仕上げ
-(CLAUDE.md に詳細)
+(AGENTS.md に詳細)
 
 ## 検証
 - ビルドして `chrome://extensions` で読み込み

@@ -12,7 +12,7 @@ export const INSTALL_URL = `${REPO_URL}/blob/main/docs/INSTALL.md`;
 export const RELEASES_URL = `${REPO_URL}/releases/latest`;
 
 /**
- * 更新の確認 (v73) で読む、最新のリリースの情報。外部通信なしの方針の唯一の例外 (CLAUDE.md の「守ること」)。
+ * 更新の確認 (v73) で読む、最新のリリースの情報。外部通信なしの方針の唯一の例外 (AGENTS.md の「守ること」)。
  * 設定でオンにしたときだけ GET で読む。`scripts/checks.mjs` の ALLOWED_NETWORK_URLS と同じ文字列にする
  */
 export const RELEASES_API_URL = 'https://api.github.com/repos/tabunugoku/PostShelf/releases/latest';

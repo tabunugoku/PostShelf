@@ -76,7 +76,7 @@ P は互換性の基盤、R は先に直す不具合と制約。4 と 6 は P04b
 
 | ID | 前提 | 変更範囲 | 合格条件 | 状態・PR |
 |---|---|---|---|---|
-| 6D-0 | P04b | 所有者の承認を得て CLAUDE.md と constraints-reviewer に Server 通信の許可範囲を明記し、popup の説明も現行に合わせる。 通信先、任意権限、CSP、拡張 ID、Server 配布物を scripts/checks.mjs とリリース CI で検査 | 権限を一括許可せず、接続先を限定。対応ランタイムで npm run verify と npm run release:check を候補成果物にも適用 | [許可範囲承認済み・検査実装](PUBLISH.md)。実機未確認 |
+| 6D-0 | P04b | 所有者の承認を得て AGENTS.md と constraints-reviewer に Server 通信の許可範囲を明記し、popup の説明も現行に合わせる。 通信先、任意権限、CSP、拡張 ID、Server 配布物を scripts/checks.mjs とリリース CI で検査 | 権限を一括許可せず、接続先を限定。対応ランタイムで npm run verify と npm run release:check を候補成果物にも適用 | [許可範囲承認済み・検査実装](PUBLISH.md)。実機未確認 |
 | 6D-1 | 6D-0 | 同一 PC と Tailscale Serve HTTPS に限定。代替 VPN は今回の公開条件から除外 | 所有者による[公開条件の変更](POSTSHELF_SERVER.md)の承認。未登録・失効・遠隔無効の拒否を検査 | 承認済み・自動試験済み。実機未確認 |
 | 6D | 6D-1、P03、6B-3、6C-1b、6C-2 | 統合前に未選択時の popup・管理画面・設定・X の通信と権限要求を自動試験。非公開の候補ビルドで通常版に選択式の保存先を統合、配布検査 | 同一 ID の更新で意図しない権限追加・Server 接続なし。未登録・登録途中・失効・接続断も検証 | [候補版に統合](SERVER_SYNC.md)。[更新と失効後の再登録](MANUAL_TEST.md#chrome-rc-update)を一部実測 |
 | 6E-1 | R03、P05、6C-1、4C-1 | 可搬設定をどの時点・端末から出すか定義し、移行元の設定と区別 | 設定なし・変更済み・削除したフォルダ参照を試験。端末固有設定・認証は移送しない | [設定選択を実装](SERVER_MIGRATION.md)・実機未確認 |

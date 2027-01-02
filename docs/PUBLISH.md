@@ -66,7 +66,7 @@ CSP の緩和、Native Messaging の接続先変更、配布物の不足・余�
 手元で zip だけ作るときは `npm run build && npm run package` (`release/postshelf-<version>.zip`。`release/` は `.gitignore`)。
 
 ## ブックマークの自動取り込み (v15) の方針とリスク
-CLAUDE.md の「守ること」の例外として、**ユーザーが確認ダイアログで同意して開始した取り込みに限る**自動スクロールを入れている (`src/content/autocollect.ts`)。
+AGENTS.md の「守ること」の例外として、**ユーザーが確認ダイアログで同意して開始した取り込みに限る**自動スクロールを入れている (`src/content/autocollect.ts`)。
 - 自動では始まらない (インストール直後・アカウント切替直後・ページを開いただけでは案内を出すだけ)。開始のコマンドには `consent: true` が要り、無ければ動かない。設定「自動取り込みを使う」(既定はオン) をオフにすれば、案内も開始ボタンも出ない
 - X の非公開 API / GraphQL は呼ばない。`fetch` / `XMLHttpRequest` も使わない (テストで確認)。外部へ送らない
 - 速度を抑える (ゆっくり: 2〜4 秒、標準: 1〜2.5 秒)。いつでも一時停止・停止。X のエラー・制限の表示を検知したら止まる (セレクタは `src/shared/selectors.ts` の `xError`。**実機未確認**)。再開は、ユーザーが押したときだけ

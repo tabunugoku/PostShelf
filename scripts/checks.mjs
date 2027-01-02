@@ -50,7 +50,7 @@ export function checkMcpVersion(manifest, mcpPkg, hostSource) {
   return errors;
 }
 
-/** リリースノートの節。英語が先で、日本語の原文は折りたたむ (CLAUDE.md の「リリース」) */
+/** リリースノートの節。英語が先で、日本語の原文は折りたたむ (AGENTS.md の「リリース」) */
 export const RELEASE_NOTES_HEADINGS = ['## Added', '## Fixed', '<summary>日本語 (Japanese)</summary>', '## 追加', '## 修正'];
 
 export function checkReleaseNotes(notes) {
