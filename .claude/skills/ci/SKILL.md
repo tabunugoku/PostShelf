@@ -16,7 +16,7 @@ argument-hint: [status|download] [branch]
    - `gh run list --branch <branch> -L 5`
    - 実行中なら `gh run watch <id> --exit-status` で待つ (ポーリングしない)。失敗していたら `gh run view <id> --log-failed` で原因を読む。
 2. 前回確認したところ (なければ origin/main) からの差分を読む: `git diff --stat <base> origin/<branch>` と、src・static・docs・テストの差分の本文。
-3. 頼んだ項目が実装されているかを、項目ごとに確かめる。あわせて、CLAUDE.md の「守ること」に反していないかを確かめる (サブエージェント `constraints-reviewer` に差分の範囲を渡してよい)。
+3. 頼んだ項目が実装されているかを、項目ごとに確かめる。あわせて、AGENTS.md の「守ること」に反していないかを確かめる (サブエージェント `constraints-reviewer` に差分の範囲を渡してよい)。
 4. 報告 (表で短く): 項目ごとの判定 (OK / 指摘)、CI の結果、気になる点 (実機で確かめたいこと)。まとめて push されて CI が最後のコミットでしか動いていない場合はそう書く。
 5. 最後に「次の一手」を 1 行。例: 「CI 成果物をダウンロードして」と送ってください。
 

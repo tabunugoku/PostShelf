@@ -1,5 +1,5 @@
 # 依存の更新の確認。PR を増やしすぎないよう、月 1 回・種類ごとに 1 つの PR にまとめる
-# マージは利用者が指示したときだけ (CLAUDE.md の「進め方」)
+# マージは利用者が指示したときだけ (AGENTS.md の「進め方」)
 version: 2
 updates:
   - package-ecosystem: npm
