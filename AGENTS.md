@@ -49,7 +49,7 @@ v2〜v93 は実装済み。バージョン 2.2.2 の変更点と更新手順は 
 - 対応言語は 8 言語 (ja, en, zh_CN, zh_TW, ko, es, pt_BR, fr。`chrome.i18n`, `static/_locales/*`、`docs/I18N.md`)。UI 文字列は直書きせず `t()` 経由。`_locales` の文言は、ユーザーが選んだものだけ変える (編集の前に確認が出る)。足す・変える文言は、8 言語の案を `docs/V<番号>_TRANSLATIONS.md` に書いて提案し、勝手に `_locales` へ入れない (完了後は `docs/archive/translations/` へ移動する)。キーの集合と placeholders は 8 言語で一致させる (`test/i18n.test.ts`)
 
 ## コードとコメントの書き方
-どのエージェント (Gemini・Claude・Codex・クラウドのセッション) が書いても、同じ見た目にそろえる。
+どのエージェント (Antigravity・Codex・クラウドのセッション) が書いても、同じ見た目にそろえる。
 
 - **整形**: インデントは 2 スペース、文末はセミコロン、文字列は単引用符 (`'...'`)。複数の文を 1 行に詰めない (`if (a) b(); c();` のような書き方、`;` でつないだ複数の文、1 行の長い JSX や三項演算子の入れ子)。1 行はおよそ 120 字まで。超えるときは、引数・属性・条件を 1 つずつ改行する。ただし、もとから長い 1 行の定数 (例: `DEFAULT_SETTINGS`) は、触る必要がなければ、そのままにする
 - **JSX**: 属性が 3 つ以上、またはイベントの処理が複数行になるときは、属性を 1 行に 1 つずつ書く。イベントの処理は `onClick={(e) => { ... }}` と、中を改行して書く
@@ -65,53 +65,39 @@ v2〜v93 は実装済み。バージョン 2.2.2 の変更点と更新手順は 
 ## 進め方
 - 1 項目 1 コミット。各コミットで `npm run verify` が通る状態を保つ。main へのマージは、ユーザーが指示したときだけ
 - 実機で確かめられないことは、`docs/MANUAL_TEST.md` に「実機未確認」のチェック項目として残す。実機で確かめたら、ユーザーが印をつける
-- 補助ツール (`.claude/`・`.githooks/`): スキル `ci` (CI の確認と成果物のダウンロード)、エージェント `constraints-reviewer` (規約差分点検)。フックは Claude 用の `.claude/hooks/locales-guard.sh` に加え、全エージェント共通の `.githooks/pre-commit` (`scripts/locales-guard.mjs`、`git config core.hooksPath .githooks` で有効化) を置く
+- 補助ツール (`.claude/`・`.githooks/`): スキル `ci` (CI の確認と成果物のダウンロード)、エージェント `constraints-reviewer` (規約差分点検)。フックは全エージェント共通の `.githooks/pre-commit` (`scripts/locales-guard.mjs`、`git config core.hooksPath .githooks` で有効化) を置く
 
 ## 開発体制 (Orca のオーケストレーション)
-タスクの難易度に応じた 3 段階ルーティングで動かす。Codex もこのファイルを読む (`~/.codex/config.toml` の `project_doc_fallback_filenames`)。
+2027-01-02 付で Claude Pro (`--agent claude`) を解約したため、開発指揮・設計・実装・レビュー (敵対的レビューを含む) は **Antigravity (`--agent antigravity`) と Codex (`--agent codex`) の両エージェント体制** で行う。Antigravity・Codex ともこのファイル (`AGENTS.md`) を読む。
+
+タスクの難易度に応じた 3 段階ルーティングで動かす。
 
 | 難易度 | 対象タスク | 実装 | レビュー |
 |---|---|---|---|
-| L1 (小規模・定型・文書) | 単発バグ修正、文書更新、小規模テスト | Orchestrator 単体 (計画→実行 2 フェーズ、子 worktree なし) | セルフレビュー ＋ `npm run verify` |
+| L1 (小規模・定型・文書) | 単発バグ修正、文書更新、小規模テスト | 開発指揮エージェント単体 (計画→実行 2 フェーズ、子 worktree なし) | セルフレビュー ＋ `npm run verify` |
 | L2 (中規模・独立並列) | 独立 UI 部品、独立テスト追加、並走改修 | Orca 子 worktree (`--worktree new-child`) で並列 (定型は軽量モデル、複雑ロジックは上位モデル) | 統括の差分点検 (`constraints-reviewer` 観点) |
 | L3 (高リスク・設計) | 設計変更、並行制御 (`storage.ts`)、セキュリティ境界 (`mcpbridge.ts` / `mcp/`)、サイト/UI 刷新 | 上位モデルで実装 (これらの箇所に軽量モデルは使わない) | 実装と異なる系列の別ワーカーが敵対的レビューを行う |
 
-### ワーカーの選び方
+### エージェントとモデルの選び方
 
-契約は Antigravity (Gemini 枠と 3rd-party `3p` 枠の 2 系統) と ChatGPT Plus (`codex`) を継続し、Claude Pro (`claude`) は 2027-01-02 で解約予定。統括は原則 `--agent antigravity --model gemini-4-neon` (L1 単体作業では `gemini-pro-orchestrator-neon` も可) とし、Antigravity の Gemini 枠が制限中のときは `--agent codex --model gpt-6.3-astra` で代行する (ただし L3 の実装とレビューを別系列に分ける原則は維持する)。
+契約枠は Antigravity (`antigravity`: Gemini 枠と 3rd-party `3p` 枠の 2 系統) と Codex (`codex`: ChatGPT Plus) の 2 エージェント体制を使う (`--agent claude` は使わない)。
 
-2027-01-02 までは Claude Pro 枠を優先消化し、次の組み合わせを使う。
-
-| 担当 | Orca の起動オプション |
-|---|---|
-| L2 の定型作業 | `--agent claude --model claude-haiku-5-5` (枠枯渇時は `--agent codex --model gpt-6-luna`) |
-| L2 の複雑な処理 | `--agent claude --model claude-sonnet-5-5` (負荷分散に `--agent codex --model gpt-6.2-sol`) |
-| L3 の実装 | `--agent claude --model claude-opus-5-5` (最難関は `claude-fable-5-2`) または `--agent codex --model gpt-6.3-astra` |
-| L3 で Claude 系が実装した場合のレビュー | `--agent codex --model gpt-6.3-astra` または `gpt-6.2-sol` |
-| L3 で GPT 系が実装した場合のレビュー | `--agent claude --model claude-opus-5-5` (または `--agent antigravity --model gemini-4-neon`) |
-| L3 で Gemini 系が実装した場合のレビュー | `--agent codex --model gpt-6.3-astra` (または `--agent claude --model claude-opus-5-5`) |
-
-2027-01-03 以降は Antigravity (Gemini 枠・`3p` 枠) と Codex (ChatGPT Plus) の 3 枠で次の組み合わせを使う。Antigravity の `3p` 枠 (`claude-opus-5-5` / `claude-sonnet-5-5`) は定型作業には使わず、L2 の複雑処理や L3 の実装・レビューに温存する。
-
-| 担当 | Orca の起動オプション |
-|---|---|
-| L2 の定型作業 | `--agent codex --model gpt-6-luna` (Gemini 枠で回す場合は `--agent antigravity --model gemini-4-hydrogen`) |
-| L2 の複雑な処理 | `--agent codex --model gpt-6.2-sol` (UI・文言系や負荷分散は `--agent antigravity --model claude-sonnet-5-5`、画面検証系は `--agent codex --model gpt-6.1-terra`) |
-| L3 の実装 | `--agent codex --model gpt-6.3-astra` (設計・文脈重視や GPT 枠温存時は `--agent antigravity --model claude-opus-5-5` または `gemini-4-neon`) |
-| L3 で GPT 系が実装した場合のレビュー | `--agent antigravity --model gemini-4-neon` または `--agent antigravity --model claude-opus-5-5` (`3p` 枠) |
-| L3 で Gemini 系が実装した場合のレビュー | `--agent codex --model gpt-6.3-astra` (または `gpt-6.2-sol`) |
-| L3 で Claude 系 (`3p` 枠) が実装した場合のレビュー | `--agent codex --model gpt-6.3-astra` (または `gpt-6.2-sol`) |
-
-起動前に `orca agent models --agent <agent> --environment local` で指定した ID が一覧にあるか確かめる。
-指定のモデルが使えない場合は、同じ系列の同等以上のモデルを選ぶ。L3 で実装とレビューを別系列に分けられない場合は、レビュー未完了と明記して統括に戻す。
+- **使用するモデル種類は開発指揮エージェント (統括) が決定する**: タスクの性質 (定型・UI・文言・画面検証・設計・複雑ロジック・敵対的レビュー) や各枠の空き状況に応じて、開発指揮エージェントが適切なエージェントとモデル種類 (系列・グレード) を選ぶ。
+- **モデルごとの最新世代を使う**: 開発指揮・設計・実装・レビューのすべてで、選んだモデル種類の中で利用可能な **最新の世代** を選ぶ (マイナー版も比較する。例: Astra 6.3 と 6.2 が使える場合は 6.3 を選ぶ、Sol 6.2 と 6.1 が使える場合は 6.2 を選ぶ、Luna 6 と 5.6 が使える場合は 6 を選ぶ)。
+- **起動前の確認**: ワーカー起動やレビュー依頼のたびに `orca agent models --agent antigravity --environment local` / `orca agent models --agent codex --environment local` で利用可能なモデル一覧を確認し、最新世代のモデル ID を `--model` に渡す。既存ワーカーが旧世代なら新しいワーカーを起動する。
+- **枠の使い分けの目安**:
+  - **開発指揮 (統括)**: 原則 Antigravity の Gemini 上位モデル (L1 単体作業では Orchestrator 系も可) とし、Antigravity の Gemini 枠が制限中のときは Codex の上位モデルで代行する (ただし L3 の実装とレビューを別系列に分ける原則は維持する)。
+  - **Antigravity の `3p` 枠 (Claude Opus / Sonnet)**: 定型作業には使わず、L2 の複雑処理や L3 の設計・実装・レビューに温存する。
+  - **L3 の敵対的レビュー**: 実装と異なる系列の別ワーカーを必須とする (GPT 系で実装した場合は Gemini 系または Claude Opus 系、Gemini 系または Claude 系で実装した場合は GPT 系)。
+- **最新世代が使えない場合**: 別のモデル種類・別系列の最新世代を試す (L3 では実装と異なる系列を維持する)。条件を満たせないときに旧世代へ自動で下げず、理由と未完了を統括・利用者に報告する。レビュー時は実際に使ったモデル名と版を結果とあわせて報告する。
 
 ### レビューと統合
 
 - **レビュー収束ゲート**: 敵対的レビューは原則最大 2 ラウンドとし、指摘を Blocker (仕様違反・データ消失・権限逸脱) と Follow-up (改善・範囲外ケース) に分ける。セキュリティ・AST 検査タスクでは着工前に脅威モデル (対象範囲と範囲外) を明文化する
 - **UI・文言タスク**: 関連スキルと実ブラウザ確認を最初からワーカーの spec に含める
-- **別ワーカーでのレビュー**: 敵対的レビューを別ワーカーで起動するときは、設計の経緯を渡さず、差分・`CLAUDE.md`・計画の本文だけを読ませる
+- **別ワーカーでのレビュー**: 敵対的レビューを別ワーカーで起動するときは、設計の経緯を渡さず、差分・`AGENTS.md`・計画の本文だけを読ませる
 - **コミットと push は統括が行う**: ワーカーにはコミットも push もさせない。spec には「コミットと push はしない」と書く。統括が差分を読んでから 1 項目 1 コミットにそろえ、各コミットで `npm run verify` を通す
-- **`static/_locales` を変えるのは統括だけ**: 利用者が文言を承認したあとに限る。`.claude/hooks/locales-guard.sh` に加え、`.githooks/pre-commit` で全エージェントの誤コミットを防ぐ
+- **`static/_locales` を変えるのは統括だけ**: 利用者が文言を承認したあとに限る。`.githooks/pre-commit` で全エージェントの誤コミットを防ぐ
 - **並行**: 互いに触るファイルが重ならない Task だけを並べる。Task ごとに `--worktree new-child` で別の worktree にし、担当外のファイルを触らせない。完了の通知を受けてから次へ進む
 
 ## リリース

@@ -3,7 +3,7 @@ import { checkStagedLocales } from '../scripts/locales-guard.mjs';
 
 describe('scripts/locales-guard', () => {
   it('allows commits that do not touch static/_locales/', () => {
-    expect(checkStagedLocales(['src/shared/storage.ts', 'CLAUDE.md'], {})).toBeNull();
+    expect(checkStagedLocales(['src/shared/storage.ts', 'AGENTS.md'], {})).toBeNull();
   });
 
   it('rejects staged static/_locales/ files when ALLOW_LOCALES_EDIT is not set', () => {
