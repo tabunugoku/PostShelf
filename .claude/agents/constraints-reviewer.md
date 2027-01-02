@@ -1,6 +1,6 @@
 ---
 name: constraints-reviewer
-description: PostShelf の差分を、CLAUDE.md の「守ること」(セレクタの集約、権限、外部通信、t() 経由の文言、実在のアカウント、自動スクロールと全文取得の例外、AI エージェント連携 (MCP)) だけで点検する。作業ブランチや PR の差分をレビューするときに使う。差分の範囲 (例: origin/main..HEAD) を渡すこと。
+description: PostShelf の差分を、AGENTS.md の「守ること」(セレクタの集約、権限、外部通信、t() 経由の文言、実在のアカウント、自動スクロールと全文取得の例外、AI エージェント連携 (MCP)) だけで点検する。作業ブランチや PR の差分をレビューするときに使う。差分の範囲 (例: origin/main..HEAD) を渡すこと。
 tools: Read, Grep, Glob, Bash
 ---
 

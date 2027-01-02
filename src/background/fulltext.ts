@@ -1,5 +1,5 @@
 /**
- * 長いポストの全文の取得 (v24)。CLAUDE.md の「守ること」の例外: 保存した時点で、たたまれたポストのページを裏のタブで開いて読む。
+ * 長いポストの全文の取得 (v24)。AGENTS.md の「守ること」の例外: 保存した時点で、たたまれたポストのページを裏のタブで開いて読む。
  *
  * 動かすのは「ポストのページを、裏のタブ (active: false) で開いて読んで閉じる」ことだけ。
  * タイムラインの「さらに表示」は押さない。いま見ているタブは移動も操作もしない。自動のスクロールもしない。
@@ -310,7 +310,7 @@ export class FullTextQueue {
         await this.wait(slot.readyAt - this.d.now());
         if (this.aborted) break;
         const r = await this.fetchOne(item, b.snapshot.url, slot, plan.tabs);
-        // 完了時刻を起点に間隔を計る (CLAUDE.md / PLAN.md の「各ワーカーは完了後に間隔をあける」仕様を維持)
+        // 完了時刻を起点に間隔を計る (AGENTS.md / PLAN.md の「各ワーカーは完了後に間隔をあける」仕様を維持)
         slot.readyAt = this.d.now() + plan.gapMinMs + Math.round(this.d.random() * (plan.gapMaxMs - plan.gapMinMs));
         if (this.aborted || r === 'abort' || r === 'limit') break;
         if (r === 'ok') {
